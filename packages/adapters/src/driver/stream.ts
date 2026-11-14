@@ -84,6 +84,10 @@ async function* body<I extends string>(
       yield { kind: "text", text: redact(event.text) };
     } else if (event.kind === "unrecognised") {
       yield { kind: "unrecognised", payload: redactValue(event.payload, redact) };
+    } else if (event.kind === "tool-call") {
+      yield { kind: "tool", id: event.id, name: event.name, class: event.class, target: event.target };
+    } else if (event.kind === "tool-refused") {
+      yield { kind: "refused", id: event.id, tool: event.name, source: "permission", reason: event.reason, text: null };
     }
   }
   const done = await run.done;

@@ -45,6 +45,7 @@ export const SdkMcp = {
   EnvPrefix: "AGENT_MCP_BEARER_",
   ExpandOpen: "${",
   ExpandClose: "}",
+  FailedStatus: "failed",
 } as const;
 
 export const SdkOutput = { JsonSchema: "json_schema", StructuredTool: "StructuredOutput" } as const;
@@ -92,6 +93,11 @@ export const SdkField = {
   StructuredOutput: "structured_output",
   ApiErrorStatus: "api_error_status",
   Event: "event",
+  ToolUseId: "tool_use_id",
+  ToolName: "tool_name",
+  PermissionDenials: "permission_denials",
+  McpServers: "mcp_servers",
+  Status: "status",
 } as const;
 
 export const SdkStreamType = { MessageStart: "message_start", MessageDelta: "message_delta" } as const;

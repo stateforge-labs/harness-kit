@@ -57,6 +57,10 @@ export const ClaudeBlockType = {
   Thinking: "thinking",
 } as const;
 
+export const ClaudeReason = {
+  PermissionDenied: "permission-denied",
+} as const;
+
 export const ClaudeTrigger = {
   Auto: "auto",
   Manual: "manual",
