@@ -23,9 +23,17 @@ function stdioServer(endpoint: McpStdioEndpoint): Record<string, unknown> {
   return server;
 }
 
+function allowedTools(stdio: readonly McpStdioEndpoint[]): string[] {
+  return stdio.flatMap((endpoint) => endpoint.allow.map((tool) => endpoint.name + OpenCodePermissionField.ToolSeparator + tool));
+}
+
 function stdioConfig(denied: readonly string[], stdio: readonly McpStdioEndpoint[]): string {
   const servers = Object.fromEntries(stdio.map((endpoint) => [endpoint.name, stdioServer(endpoint)]));
-  const permissions = denied.length > 0 ? { [OpenCodePermissionField.List]: denied.map((action) => opencodeRule(action, OpenCodePermissionField.Deny)) } : {};
+  const rules = [
+    ...allowedTools(stdio).map((action) => opencodeRule(action, OpenCodePermissionField.Allow)),
+    ...denied.map((action) => opencodeRule(action, OpenCodePermissionField.Deny)),
+  ];
+  const permissions = rules.length > 0 ? { [OpenCodePermissionField.List]: rules } : {};
   return JSON.stringify({ ...permissions, [OpenCodeMcpField.Mcp]: { [OpenCodeMcpField.Servers]: servers } });
 }
 

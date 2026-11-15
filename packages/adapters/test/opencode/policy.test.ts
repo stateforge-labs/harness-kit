@@ -65,6 +65,17 @@ describe("opencodePolicy", () => {
   test("the policy never adds the pure flag", () => {
     expect(applied(TOOLS_OFF).args).not.toContain("--pure");
   });
+
+  test("allow comes before the denies", () => {
+    const config = JSON.parse(applied({ ...TOOLS_OFF, mcp: [PROBE] }).env[EnvVar.OpenCodeConfigContent] ?? "{}") as { permissions: unknown[] };
+    expect(config.permissions[0]).toEqual({ action: "probe_record_colour", resource: "*", effect: "allow" });
+    expect(config.permissions.slice(1)).toEqual(OpenCodeBuiltinActions.map((action) => ({ action, resource: "*", effect: "deny" })));
+  });
+
+  test("no allow, permissions as today", () => {
+    const config = JSON.parse(applied({ ...TOOLS_OFF, mcp: [{ ...PROBE, allow: [] }] }).env[EnvVar.OpenCodeConfigContent] ?? "{}") as { permissions: unknown[] };
+    expect(config.permissions).toEqual(OpenCodeBuiltinActions.map((action) => ({ action, resource: "*", effect: "deny" })));
+  });
 });
 
 describe("opencodeCli invocation under a tool policy", () => {

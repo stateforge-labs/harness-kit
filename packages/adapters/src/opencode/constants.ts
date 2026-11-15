@@ -161,8 +161,10 @@ export const OpenCodePermissionField = {
   Action: "action",
   Resource: "resource",
   Effect: "effect",
+  Allow: "allow",
   Deny: "deny",
   Any: "*",
+  ToolSeparator: "_",
 } as const;
 
 export const OpenCodeMcpField = {
