@@ -211,7 +211,7 @@ CLI engine:
 | `builtin-tools-off` | supported | emulated: read-only sandbox, --ignore-user-config and --disable features; apply_patch and MCP resource tools remain | emulated: permissions deny rules in OPENCODE_CONFIG_CONTENT hide read, edit, glob, grep, shell, subagent, webfetch, websearch, execute and question; the model still lists skill, experimental_image_generate, opencode_models, opencode_session_move, opencode_session_rename, opencode_worktree_create, opencode_worktree_list (opencode v2.2.6, 2026-11-09); whether those leftovers can run is untested |
 | `mcp-none` | supported | emulated: --ignore-user-config drops configured MCP servers; MCP resource tools remain | unmeasured: does a deny on the MCP resource tools plus an empty config directory leave no MCP server tool callable in a headless run? |
 | `mcp-allowlist` | unsupported: engine-limit | unsupported: engine-limit | unsupported: engine-limit |
-| `mcp-stdio` | supported | unsupported: not-implemented | unsupported: not-implemented |
+| `mcp-stdio` | supported | supported | unsupported: not-implemented |
 | `closed-env` | supported | unmeasured: does a closed environment with only CODEX_HOME and PATH keep a headless run working? | unmeasured: does a closed environment keep an OpenCode headless run working? |
 | `base-url` | supported | unmeasured: which config key or variable points a codex run at another base url? | unmeasured: which config key points an OpenCode run at another base url? |
 | `resume` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |

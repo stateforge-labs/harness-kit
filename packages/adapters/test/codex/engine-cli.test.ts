@@ -5,15 +5,29 @@ import { codexCli } from "../../src/codex/engines/cli.ts";
 import { CODEX_UNUSED_FEATURES } from "../../src/codex/exec.ts";
 import type { CodexCredential } from "../../src/core/credential.ts";
 import { secret } from "../../src/core/secret.ts";
-import { resolveTools, TOOLS_DEFAULT, TOOLS_OFF } from "../../src/core/policy.ts";
+import { resolveTools, TOOLS_DEFAULT, TOOLS_OFF, type McpStdioEndpoint, type ToolPolicy } from "../../src/core/policy.ts";
 import type { EngineInput, ResolvedOptions } from "../../src/driver/port.ts";
 import { adaptersFixtures } from "../support/fixtures.ts";
 import { type InterpretRaw, interpretRaw } from "../support/interpret.ts";
+import { PLACEHOLDER_OUT_FILE } from "../../src/driver/constants.ts";
+import { routedRig } from "../runtime/support.ts";
 
 const headless = join(adaptersFixtures, "codex", "headless");
 const stdout = readFileSync(join(headless, "codex-exec-stdout.txt"), "utf8");
 const last = readFileSync(join(headless, "codex-last.md"), "utf8");
 const credential: CodexCredential = { mode: "api-key", key: secret("sk-test") };
+const PROBE: McpStdioEndpoint = { kind: "stdio", name: "probe", command: "bun", args: ["server.mjs", "log"], env: {}, allow: ["record_colour"] };
+const REQUEST = { instructions: "x", input: "y" };
+
+function hasConfig(args: readonly string[], value: string): boolean {
+  return args.some((arg, i) => arg === "-c" && args[i + 1] === value);
+}
+
+function planArgs(tools: ToolPolicy): readonly string[] {
+  const { runtime } = routedRig({ stdout: "" });
+  const planned = runtime.headless("codex", { credential, tools } as never).plan(REQUEST);
+  return planned.ok && planned.value.engine === "cli" ? planned.value.args : [];
+}
 const base: ResolvedOptions = {
   model: null,
   effort: null,
@@ -119,5 +133,26 @@ describe("codexCli interpret", () => {
   test("has no line reader and no help probe", () => {
     expect(codexCli.parseLine("anything")).toEqual([]);
     expect(codexCli.helpArgs).toBeNull();
+  });
+});
+
+describe("codex stdio mcp", () => {
+  test("stdio endpoint adds per-run mcp_servers keys", () => {
+    const args = planArgs({ ...TOOLS_DEFAULT, mcp: [PROBE] } as ToolPolicy);
+    expect(hasConfig(args, 'mcp_servers.probe.command="bun"')).toBe(true);
+    expect(hasConfig(args, 'mcp_servers.probe.args=["server.mjs","log"]')).toBe(true);
+    expect(hasConfig(args, 'mcp_servers.probe.default_tools_approval_mode="approve"')).toBe(true);
+  });
+
+  test("no endpoint leaves argv as today", () => {
+    const args = planArgs(TOOLS_DEFAULT);
+    expect(args.some((arg) => arg.startsWith("mcp_servers."))).toBe(false);
+    expect(args).toEqual(["exec", "--color", "never", "-o", PLACEHOLDER_OUT_FILE, "-"]);
+  });
+
+  test("approval key is always set", () => {
+    const args = planArgs({ ...TOOLS_DEFAULT, mcp: [{ ...PROBE, allow: [], env: { A: "1" } }] } as ToolPolicy);
+    expect(hasConfig(args, 'mcp_servers.probe.default_tools_approval_mode="approve"')).toBe(true);
+    expect(hasConfig(args, 'mcp_servers.probe.env.A="1"')).toBe(true);
   });
 });

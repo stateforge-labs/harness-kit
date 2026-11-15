@@ -111,6 +111,15 @@ export const CodexCli = {
   Version: "--version",
 } as const;
 
+export const CodexMcpKey = {
+  Servers: "mcp_servers",
+  Command: "command",
+  Args: "args",
+  Env: "env",
+  Approval: "default_tools_approval_mode",
+  Approve: '"approve"',
+} as const;
+
 export const CodexFile = {
   Schema: "output-schema.json",
 } as const;
