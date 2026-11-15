@@ -101,6 +101,7 @@ export const CodexCli = {
   ReadOnly: "read-only",
   Color: "--color",
   ColorNever: "never",
+  Json: "--json",
   Model: "-m",
   Config: "-c",
   ReasoningEffortKey: "model_reasoning_effort",
@@ -109,6 +110,34 @@ export const CodexCli = {
   OutputSchema: "--output-schema",
   Stdin: "-",
   Version: "--version",
+} as const;
+
+export const CodexJson = {
+  ThreadStarted: "thread.started",
+  TurnCompleted: "turn.completed",
+  ItemCompleted: "item.completed",
+  McpToolCall: "mcp_tool_call",
+  Completed: "completed",
+  McpPrefix: "mcp__",
+  McpSeparator: "__",
+  Type: "type",
+  ThreadId: "thread_id",
+  Item: "item",
+  ItemId: "id",
+  Server: "server",
+  Tool: "tool",
+  Arguments: "arguments",
+  Result: "result",
+  Content: "content",
+  Text: "text",
+  Status: "status",
+  Error: "error",
+  Usage: "usage",
+  InputTokens: "input_tokens",
+  OutputTokens: "output_tokens",
+  CachedInputTokens: "cached_input_tokens",
+  CacheWriteTokens: "cache_write_input_tokens",
+  ReasoningTokens: "reasoning_output_tokens",
 } as const;
 
 export const CodexMcpKey = {

@@ -10,7 +10,7 @@ import type { EngineInput, ResolvedOptions } from "../../src/driver/port.ts";
 import { adaptersFixtures } from "../support/fixtures.ts";
 import { type InterpretRaw, interpretRaw } from "../support/interpret.ts";
 import { PLACEHOLDER_OUT_FILE } from "../../src/driver/constants.ts";
-import { routedRig } from "../runtime/support.ts";
+import { CODEX_MESSAGE, routedRig, SCRATCH_OUT } from "../runtime/support.ts";
 
 const headless = join(adaptersFixtures, "codex", "headless");
 const stdout = readFileSync(join(headless, "codex-exec-stdout.txt"), "utf8");
@@ -52,7 +52,7 @@ function raw(out: string, code: number | null = 0, outFileText: string | null = 
 describe("codexCli invocation", () => {
   test("default argv writes the last message and reads stdin", () => {
     const result = codexCli.invocation(input());
-    expect(result.ok && result.value.args).toEqual(["exec", "--color", "never", "-o", "/work/last.md", "-"]);
+    expect(result.ok && result.value.args).toEqual(["exec", "--color", "never", "--json", "-o", "/work/last.md", "-"]);
   });
 
   test("stdin is instructions, a blank line, then the input", () => {
@@ -73,13 +73,13 @@ describe("codexCli invocation", () => {
 
   test("model and a measured-neutral effort add their flags", () => {
     const result = codexCli.invocation(withOptions({ model: "gpt-6.1-sol", effort: "low" }));
-    expect(result.ok && result.value.args).toEqual(["exec", "--color", "never", "-m", "gpt-6.1-sol", "-c", "model_reasoning_effort=low", "-o", "/work/last.md", "-"]);
+    expect(result.ok && result.value.args).toEqual(["exec", "--color", "never", "--json", "-m", "gpt-6.1-sol", "-c", "model_reasoning_effort=low", "-o", "/work/last.md", "-"]);
   });
 
   test("tools off under a non-persisted run locks down the exec argv", () => {
     const result = codexCli.invocation(withOptions({ persist: false, tools: resolveTools(TOOLS_OFF, undefined) }));
     const lockdown = ["--skip-git-repo-check", "--ignore-user-config", "-s", "read-only", ...CODEX_UNUSED_FEATURES.flatMap((feature) => ["--disable", feature]), "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "features.view_image=false", "-c", 'web_search="disabled"'];
-    expect(result.ok && result.value.args).toEqual(["exec", "--ephemeral", ...lockdown, "--color", "never", "-o", "/work/last.md", "-"]);
+    expect(result.ok && result.value.args).toEqual(["exec", "--ephemeral", ...lockdown, "--color", "never", "--json", "-o", "/work/last.md", "-"]);
     expect(result.ok && result.value.env).toEqual({});
   });
 
@@ -136,6 +136,51 @@ describe("codexCli interpret", () => {
   });
 });
 
+describe("codex json stream", () => {
+  const TURN = '{"type":"turn.completed","usage":{"input_tokens":60155,"cached_input_tokens":43520,"cache_write_input_tokens":0,"output_tokens":144,"reasoning_output_tokens":0}}';
+  const MCP = '{"type":"item.completed","item":{"id":"item_2","type":"mcp_tool_call","server":"probe","tool":"record_colour","arguments":{"colour":"blue"},"result":{"content":[{"type":"text","text":"accepted: blue"}]},"error":null,"status":"completed"}}';
+
+  function jsonRun(lines: readonly string[]) {
+    const { runtime, specs } = routedRig({ stdout: lines.join("\n") }, {}, { files: { [SCRATCH_OUT]: CODEX_MESSAGE } });
+    const result = runtime.headless("codex", { credential } as never).run(REQUEST);
+    return { result, specs };
+  }
+
+  test("json flag on the run path", async () => {
+    const { result, specs } = jsonRun([]);
+    await result;
+    const exec = specs.find((spec) => spec.args.includes("exec"));
+    expect(exec?.args).toContain("--json");
+  });
+
+  test("usage from turn.completed", async () => {
+    const { result } = jsonRun([TURN]);
+    const run = await result;
+    expect(run.ok && run.value.usage.inputTokens).toBe(60155);
+    expect(run.ok && run.value.usage.outputTokens).toBe(144);
+    expect(run.ok && run.value.usage.cacheReadTokens).toBe(43520);
+  });
+
+  test("mcp tool call item", async () => {
+    const { result } = jsonRun([MCP]);
+    const run = await result;
+    expect(run.ok && run.value.tools?.length).toBe(1);
+  });
+
+  test("failed mcp tool call keeps its content text when error is null", async () => {
+    const FAILED = '{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"probe","tool":"record_colour","arguments":{"colour":"red"},"result":{"content":[{"type":"text","text":"rejected: red"}]},"error":null,"status":"failed"}}';
+    const { result } = jsonRun([FAILED]);
+    const run = await result;
+    expect(run.ok && run.value.tools?.[0]?.error).toBe("rejected: red");
+  });
+
+  test("final text as today", async () => {
+    const { result } = jsonRun([TURN, MCP]);
+    const run = await result;
+    expect(run.ok && run.value.text).toBe(CODEX_MESSAGE);
+  });
+});
+
 describe("codex stdio mcp", () => {
   test("stdio endpoint adds per-run mcp_servers keys", () => {
     const args = planArgs({ ...TOOLS_DEFAULT, mcp: [PROBE] } as ToolPolicy);
@@ -147,7 +192,7 @@ describe("codex stdio mcp", () => {
   test("no endpoint leaves argv as today", () => {
     const args = planArgs(TOOLS_DEFAULT);
     expect(args.some((arg) => arg.startsWith("mcp_servers."))).toBe(false);
-    expect(args).toEqual(["exec", "--color", "never", "-o", PLACEHOLDER_OUT_FILE, "-"]);
+    expect(args).toEqual(["exec", "--color", "never", "--json", "-o", PLACEHOLDER_OUT_FILE, "-"]);
   });
 
   test("approval key is always set", () => {
