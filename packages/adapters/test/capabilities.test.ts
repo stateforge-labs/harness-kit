@@ -44,8 +44,8 @@ describe("capability tables", () => {
       }
     });
 
-    test(`${harness} mcp-allowlist is an engine limit on the cli`, () => {
-      expect(harness === "claude" ? table["mcp-allowlist"] : table["mcp-allowlist"].cli).toEqual(harness === "claude" ? cell(ENGINE_LIMIT, supported) : ENGINE_LIMIT);
+    test(`${harness} mcp-allowlist on the cli`, () => {
+      expect(harness === "claude" ? table["mcp-allowlist"] : table["mcp-allowlist"].cli).toEqual(harness === "claude" ? cell(supported, supported) : ENGINE_LIMIT);
     });
 
     test(`${harness} mcp-stdio is supported on the claude and codex clis and unsupported elsewhere`, () => {

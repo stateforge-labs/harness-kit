@@ -9,7 +9,7 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
   [CapabilityName.SettingsSources]: cell(supported, supported),
   [CapabilityName.BuiltinToolsOff]: cell(supported, supported),
   [CapabilityName.McpNone]: cell(supported, supported),
-  [CapabilityName.McpAllowlist]: cell(unsupported(UnsupportedReason.EngineLimit), supported),
+  [CapabilityName.McpAllowlist]: cell(supported, supported),
   [CapabilityName.McpStdio]: cell(supported),
   [CapabilityName.ClosedEnv]: cell(supported, supported),
   [CapabilityName.BaseUrl]: cell(supported, supported),

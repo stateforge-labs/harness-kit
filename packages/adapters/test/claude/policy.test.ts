@@ -82,6 +82,30 @@ describe("claude runs through the policy", () => {
     expect(planned.ok && planned.value.confinement.map((c) => [c.capability, c.support.state])).toContainEqual(["mcp-stdio", "supported"]);
   });
 
+  test("allow list adds allowedTools", () => {
+    const { runtime } = routedRig({ stdout: "" });
+    const planned = runtime.headless("claude", { credential: API_KEY, tools: { ...TOOLS_OFF, mcp: [PROBE] } } as never).plan(REQUEST);
+    const args = planned.ok && planned.value.engine === "cli" ? planned.value.args : [];
+    expect(args.slice(args.indexOf("--allowedTools"), args.indexOf("--allowedTools") + 2)).toEqual(["--allowedTools", "mcp__probe__record_colour"]);
+    expect(args.slice(args.indexOf("--tools"), args.indexOf("--tools") + 2)).toEqual(["--tools", ""]);
+  });
+
+  test("listed tools outside allow are disallowed", () => {
+    const { runtime } = routedRig({ stdout: "" });
+    const endpoint: McpStdioEndpoint = { ...PROBE, listed: ["record_colour", "forbidden_tool"] };
+    const planned = runtime.headless("claude", { credential: API_KEY, tools: { ...TOOLS_OFF, mcp: [endpoint] } } as never).plan(REQUEST);
+    const args = planned.ok && planned.value.engine === "cli" ? planned.value.args : [];
+    expect(args.slice(args.indexOf("--disallowedTools"), args.indexOf("--disallowedTools") + 2)).toEqual(["--disallowedTools", "mcp__probe__forbidden_tool"]);
+  });
+
+  test("no stdio endpoint adds neither allowedTools nor disallowedTools", () => {
+    const { runtime } = routedRig({ stdout: "" });
+    const planned = runtime.headless("claude", { credential: API_KEY, tools: TOOLS_OFF } as never).plan(REQUEST);
+    const args = planned.ok && planned.value.engine === "cli" ? planned.value.args : [];
+    expect(args).not.toContain("--allowedTools");
+    expect(args).not.toContain("--disallowedTools");
+  });
+
   test("no endpoint leaves argv as today", () => {
     const { runtime } = routedRig({ stdout: "" });
     const planned = runtime.headless("claude", { credential: API_KEY, tools: TOOLS_OFF } as never).plan(REQUEST);

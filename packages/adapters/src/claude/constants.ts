@@ -190,6 +190,8 @@ export const ClaudeCli = {
   SettingSources: "--setting-sources",
   StrictMcpConfig: "--strict-mcp-config",
   McpConfig: "--mcp-config",
+  AllowedTools: "--allowedTools",
+  DisallowedTools: "--disallowedTools",
   OutputFormat: "--output-format",
   OutputJson: "json",
   StreamJson: "stream-json",

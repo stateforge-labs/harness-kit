@@ -13,7 +13,7 @@ const EXPECTED_CLI: Readonly<Record<keyof Capabilities, (typeof supported) | Ret
   [CapabilityName.SettingsSources]: supported,
   [CapabilityName.BuiltinToolsOff]: supported,
   [CapabilityName.McpNone]: supported,
-  [CapabilityName.McpAllowlist]: unsupported(UnsupportedReason.EngineLimit),
+  [CapabilityName.McpAllowlist]: supported,
   [CapabilityName.McpStdio]: supported,
   [CapabilityName.ClosedEnv]: supported,
   [CapabilityName.BaseUrl]: supported,
@@ -40,6 +40,6 @@ describe("claude capabilities", () => {
 
   test("the table covers exactly the contract names", () => {
     expect(Object.keys(CLAUDE_CAPABILITIES).sort()).toEqual(Object.keys(EXPECTED_CLI).sort());
-    expect(CLAUDE_CAPABILITIES[CapabilityName.McpAllowlist]).toEqual(cell(unsupported(UnsupportedReason.EngineLimit), supported));
+    expect(CLAUDE_CAPABILITIES[CapabilityName.McpAllowlist]).toEqual(cell(supported, supported));
   });
 });

@@ -34,6 +34,7 @@ export interface McpStdioEndpoint {
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly allow: readonly string[];
+  readonly listed?: readonly string[];
 }
 
 /** One MCP endpoint a run may use. */
