@@ -5,7 +5,7 @@ import type { CredentialOf } from "../core/credential.ts";
 import { EngineMessage } from "../core/engine-constants.ts";
 import { MeasuredState, measuredValue } from "../core/evidence.ts";
 import { CredentialUnsupportedReason, type RunFailure } from "../core/failure.ts";
-import { type ConfinementCell, confine, EnvKind, type McpEndpoint, resolveTools, ToolSetting, type EnvPolicy } from "../core/policy.ts";
+import { type ConfinementCell, confine, EnvKind, isStdioEndpoint, type McpEndpoint, resolveTools, ToolSetting, type EnvPolicy } from "../core/policy.ts";
 import { redactor } from "../core/redact.ts";
 import { fail, ok, type Result } from "../core/result.ts";
 import type { RuntimeFs } from "../core/io.ts";
@@ -172,7 +172,7 @@ function closedPolicy(options: AgentOptions): EnvPolicy {
 function bearerSlots(options: AgentOptions): Readonly<Record<string, Secret>> {
   const slots: Record<string, Secret> = {};
   (options.tools.mcp as readonly McpEndpoint[]).forEach((endpoint, index) => {
-    if (endpoint.bearer !== null) {
+    if (!isStdioEndpoint(endpoint) && endpoint.bearer !== null) {
       slots[`${BEARER_SLOT}${index}`] = endpoint.bearer;
     }
   });

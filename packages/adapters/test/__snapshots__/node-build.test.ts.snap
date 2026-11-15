@@ -8,7 +8,7 @@ import type { Drivers } from "../driver/port.ts";
 import type { RuntimeConfig } from "../driver/ports.ts";
 export { Harness, type HarnessId } from "@stateforge-labs/harness-hooks";
 export { Engine, UnsupportedReason, CapabilityName, isUsable, supportWhy, type AgentCell, type Capabilities, type Cell, type Support } from "../core/capability.ts";
-export { ConfinementAxis, EnvKind, McpWhy, ToolSetting, TOOLS_DEFAULT, TOOLS_OFF, type ConfinementCell, type EnvPolicy, type McpEndpoint, type ToolPolicy, } from "../core/policy.ts";
+export { ConfinementAxis, EnvKind, McpWhy, ToolSetting, TOOLS_DEFAULT, TOOLS_OFF, type ConfinementCell, type EnvPolicy, type McpEndpoint, type McpStdioEndpoint, type McpUrlEndpoint, type ToolPolicy, } from "../core/policy.ts";
 export { EvidenceKind, type EvidenceRef, type Measured, type Suggested } from "../core/evidence.ts";
 export { ok, fail, type Result } from "../core/result.ts";
 export { type ClaudeCredential, type CodexCredential, type CredentialByHarness, type CredentialEvidence, type CredentialOf, type CredentialSpec, type OpenCodeCredential, type PolicyNotice, type PolicyQuote, } from "../core/credential.ts";
@@ -300,13 +300,26 @@ export declare const McpWhy: {
     readonly BearerNotInArgv: "bearer-never-in-argv";
     readonly CliCannotHostEndpoint: "cli-engine-has-no-mcp-endpoint";
 };
-/** One MCP endpoint a run may use. */
-export interface McpEndpoint {
+/** One MCP endpoint a run reaches over HTTP. */
+export interface McpUrlEndpoint {
+    readonly kind?: "url";
     readonly name: string;
     readonly url: string;
     readonly bearer: Secret | null;
     readonly allow: readonly string[];
 }
+/** One MCP endpoint a run starts as a stdio child process. Env values are plain text, never a Secret. */
+export interface McpStdioEndpoint {
+    readonly kind: "stdio";
+    readonly name: string;
+    readonly command: string;
+    readonly args: readonly string[];
+    readonly env: Readonly<Record<string, string>>;
+    readonly allow: readonly string[];
+}
+/** One MCP endpoint a run may use. */
+export type McpEndpoint = McpUrlEndpoint | McpStdioEndpoint;
+export declare function isStdioEndpoint(endpoint: McpEndpoint): endpoint is McpStdioEndpoint;
 /** Which tools, MCP endpoints and settings a run may use. */
 export interface ToolPolicy {
     readonly builtins: "off" | "harness-default";

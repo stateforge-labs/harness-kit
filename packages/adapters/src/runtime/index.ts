@@ -22,6 +22,8 @@ export {
   type ConfinementCell,
   type EnvPolicy,
   type McpEndpoint,
+  type McpStdioEndpoint,
+  type McpUrlEndpoint,
   type ToolPolicy,
 } from "../core/policy.ts";
 export { EvidenceKind, type EvidenceRef, type Measured, type Suggested } from "../core/evidence.ts";

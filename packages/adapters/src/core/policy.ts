@@ -1,4 +1,4 @@
-import { type Capabilities, type CapabilityName, CapabilityName as Capability, type Engine, Engine as EngineName, SupportState, supportWhy, type Support } from "./capability.ts";
+import { type Capabilities, type CapabilityName, CapabilityName as Capability, type Engine, Engine as EngineName, isUsable, SupportState, supportWhy, type Support } from "./capability.ts";
 import { EngineMessage } from "./engine-constants.ts";
 import type { RunFailure } from "./failure.ts";
 import { fail, ok, type Result } from "./result.ts";
@@ -17,12 +17,30 @@ export const McpWhy = {
 
 const ENDPOINT_NAME_SEPARATOR = ",";
 
-/** One MCP endpoint a run may use. */
-export interface McpEndpoint {
+/** One MCP endpoint a run reaches over HTTP. */
+export interface McpUrlEndpoint {
+  readonly kind?: "url";
   readonly name: string;
   readonly url: string;
   readonly bearer: Secret | null;
   readonly allow: readonly string[];
+}
+
+/** One MCP endpoint a run starts as a stdio child process. Env values are plain text, never a Secret. */
+export interface McpStdioEndpoint {
+  readonly kind: "stdio";
+  readonly name: string;
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+  readonly allow: readonly string[];
+}
+
+/** One MCP endpoint a run may use. */
+export type McpEndpoint = McpUrlEndpoint | McpStdioEndpoint;
+
+export function isStdioEndpoint(endpoint: McpEndpoint): endpoint is McpStdioEndpoint {
+  return endpoint.kind === "stdio";
 }
 
 /** Which tools, MCP endpoints and settings a run may use. */
@@ -67,12 +85,17 @@ function wanted(tools: ResolvedTools): Asked[] {
     cells.push({ axis: ConfinementAxis.Builtins, requested: ToolSetting.Off, capability: Capability.BuiltinToolsOff });
   }
   if (tools.mcp !== ToolSetting.HarnessDefault) {
-    const none = tools.mcp.length === 0;
-    cells.push({
-      axis: ConfinementAxis.Mcp,
-      requested: none ? ToolSetting.None : tools.mcp.map((endpoint) => endpoint.name).join(ENDPOINT_NAME_SEPARATOR),
-      capability: none ? Capability.McpNone : Capability.McpAllowlist,
-    });
+    if (tools.mcp.length === 0) {
+      cells.push({ axis: ConfinementAxis.Mcp, requested: ToolSetting.None, capability: Capability.McpNone });
+    }
+    const urls = tools.mcp.filter((endpoint) => !isStdioEndpoint(endpoint));
+    const stdio = tools.mcp.filter(isStdioEndpoint);
+    if (urls.length > 0) {
+      cells.push({ axis: ConfinementAxis.Mcp, requested: urls.map((endpoint) => endpoint.name).join(ENDPOINT_NAME_SEPARATOR), capability: Capability.McpAllowlist });
+    }
+    if (stdio.length > 0) {
+      cells.push({ axis: ConfinementAxis.Mcp, requested: stdio.map((endpoint) => endpoint.name).join(ENDPOINT_NAME_SEPARATOR), capability: Capability.McpStdio });
+    }
   }
   if (tools.settings === ToolSetting.None) {
     cells.push({ axis: ConfinementAxis.Settings, requested: ToolSetting.None, capability: Capability.SettingsSources });
@@ -88,8 +111,13 @@ function endpointRefusal(tools: ResolvedTools, caps: Capabilities, engine: Engin
   if (engine !== EngineName.Cli || tools.mcp === ToolSetting.HarnessDefault || tools.mcp.length === 0) {
     return null;
   }
-  const withBearer = tools.mcp.some((endpoint) => endpoint.bearer !== null);
-  return refusal(Capability.McpAllowlist, engine, withBearer ? McpWhy.BearerNotInArgv : McpWhy.CliCannotHostEndpoint, caps[Capability.McpAllowlist][engine]);
+  const urls = tools.mcp.filter((endpoint): endpoint is McpUrlEndpoint => !isStdioEndpoint(endpoint));
+  if (urls.length > 0) {
+    const withBearer = urls.some((endpoint) => endpoint.bearer !== null);
+    return refusal(Capability.McpAllowlist, engine, withBearer ? McpWhy.BearerNotInArgv : McpWhy.CliCannotHostEndpoint, caps[Capability.McpAllowlist][engine]);
+  }
+  const stdio = caps[Capability.McpStdio][engine];
+  return isUsable(stdio) ? null : refusal(Capability.McpStdio, engine, McpWhy.CliCannotHostEndpoint, stdio);
 }
 
 export function confine(tools: ResolvedTools, caps: Capabilities, engine: Engine): Result<readonly ConfinementCell[], RunFailure> {

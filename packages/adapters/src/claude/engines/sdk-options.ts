@@ -6,7 +6,7 @@ import type { RunFailure } from "../../core/failure.ts";
 import { measuredValue } from "../../core/evidence.ts";
 import type { JsonObject } from "../../core/json.ts";
 import { neutralOrNative } from "../../core/kit.ts";
-import { ToolSetting, type McpEndpoint } from "../../core/policy.ts";
+import { isStdioEndpoint, ToolSetting, type McpEndpoint } from "../../core/policy.ts";
 import { fail, ok, type Result } from "../../core/result.ts";
 import { EnvVar } from "../../env.ts";
 import { CLAUDE_PROFILE } from "../profile.ts";
@@ -83,7 +83,7 @@ function childEnv(input: AgentRunInput, endpoints: readonly McpEndpoint[]): Resu
   const { credential, dirs, env } = input.options;
   const quiet = env.quiet === true ? measuredValue(CLAUDE_PROFILE.quiet) : null;
   const base: Record<string, string> = { ...(quiet ?? {}), ...input.env };
-  const missing = endpoints.findIndex((endpoint, index) => endpoint.bearer !== null && (base[bearerEnvName(index)] ?? "") === "");
+  const missing = endpoints.findIndex((endpoint, index) => !isStdioEndpoint(endpoint) && endpoint.bearer !== null && (base[bearerEnvName(index)] ?? "") === "");
   if (missing >= 0) {
     return fail({ kind: "invalid-config", message: SdkMessage.BearerMissing, field: SdkConfigField.ToolsMcp });
   }
@@ -100,6 +100,9 @@ function childEnv(input: AgentRunInput, endpoints: readonly McpEndpoint[]): Resu
 function mcpServers(endpoints: readonly McpEndpoint[]): Record<string, ClaudeMcpServer> {
   const out: Record<string, ClaudeMcpServer> = {};
   endpoints.forEach((endpoint, index) => {
+    if (isStdioEndpoint(endpoint)) {
+      return;
+    }
     const reference = `${SdkMcp.ExpandOpen}${bearerEnvName(index)}${SdkMcp.ExpandClose}`;
     out[endpoint.name] = {
       type: SdkMcp.ServerType,
