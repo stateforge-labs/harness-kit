@@ -25,6 +25,7 @@ export const OPENCODE_CAPABILITIES: Capabilities = {
   [CapabilityName.BuiltinToolsOff]: cell(OPENCODE_BUILTINS_OFF, OPENCODE_SDK_UNMEASURED),
   [CapabilityName.McpNone]: cell(OPENCODE_MCP_NONE),
   [CapabilityName.McpAllowlist]: cell(unsupported(UnsupportedReason.EngineLimit), OPENCODE_SDK_UNMEASURED),
+  [CapabilityName.McpStdio]: cell(unsupported(UnsupportedReason.NotImplemented)),
   [CapabilityName.ClosedEnv]: cell(OPENCODE_CLOSED_ENV, OPENCODE_SDK_UNMEASURED),
   [CapabilityName.BaseUrl]: cell(OPENCODE_BASE_URL),
   [CapabilityName.Resume]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),

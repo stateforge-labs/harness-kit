@@ -48,6 +48,7 @@ export const FAKE_CAPABILITIES: Capabilities = {
   [CapabilityName.BuiltinToolsOff]: cell(supported),
   [CapabilityName.McpNone]: cell(supported),
   [CapabilityName.McpAllowlist]: cell(unsupported(UnsupportedReason.EngineLimit)),
+  [CapabilityName.McpStdio]: cell(unsupported(UnsupportedReason.NotImplemented)),
   [CapabilityName.ClosedEnv]: cell(supported),
   [CapabilityName.BaseUrl]: cell(supported),
   [CapabilityName.Resume]: cell(SDK_NOT_BUILT),

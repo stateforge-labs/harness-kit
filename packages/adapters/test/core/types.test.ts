@@ -19,6 +19,7 @@ describe("constant objects", () => {
       BuiltinToolsOff: "builtin-tools-off",
       McpNone: "mcp-none",
       McpAllowlist: "mcp-allowlist",
+      McpStdio: "mcp-stdio",
       ClosedEnv: "closed-env",
       BaseUrl: "base-url",
       Resume: "resume",

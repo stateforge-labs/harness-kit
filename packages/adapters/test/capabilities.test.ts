@@ -48,6 +48,10 @@ describe("capability tables", () => {
       expect(harness === "claude" ? table["mcp-allowlist"] : table["mcp-allowlist"].cli).toEqual(harness === "claude" ? cell(ENGINE_LIMIT, supported) : ENGINE_LIMIT);
     });
 
+    test(`${harness} mcp-stdio is unsupported on both engines`, () => {
+      expect(table["mcp-stdio"]).toEqual(cell(NOT_IMPLEMENTED));
+    });
+
     test(`${harness} has no sdk engine built outside the agent cells`, () => {
       const agent: readonly string[] = [...AGENT_CELLS, "base-url", "mcp-none"];
       for (const name of CAPABILITY_NAMES.filter((candidate) => !agent.includes(candidate))) {

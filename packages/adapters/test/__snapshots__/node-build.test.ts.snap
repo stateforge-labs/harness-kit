@@ -246,6 +246,7 @@ export declare const CapabilityName: {
     readonly BuiltinToolsOff: "builtin-tools-off";
     readonly McpNone: "mcp-none";
     readonly McpAllowlist: "mcp-allowlist";
+    readonly McpStdio: "mcp-stdio";
     readonly ClosedEnv: "closed-env";
     readonly BaseUrl: "base-url";
     readonly Resume: "resume";

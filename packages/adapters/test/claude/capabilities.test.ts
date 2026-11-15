@@ -14,6 +14,7 @@ const EXPECTED_CLI: Readonly<Record<keyof Capabilities, (typeof supported) | Ret
   [CapabilityName.BuiltinToolsOff]: supported,
   [CapabilityName.McpNone]: supported,
   [CapabilityName.McpAllowlist]: unsupported(UnsupportedReason.EngineLimit),
+  [CapabilityName.McpStdio]: NOT_IMPLEMENTED,
   [CapabilityName.ClosedEnv]: supported,
   [CapabilityName.BaseUrl]: supported,
   [CapabilityName.Resume]: SDK_NOT_BUILT,

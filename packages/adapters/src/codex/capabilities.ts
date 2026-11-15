@@ -21,6 +21,7 @@ export const CODEX_CAPABILITIES: Capabilities = {
   [CapabilityName.BuiltinToolsOff]: cell(emulated(CODEX_TOOLS_OFF_HOW)),
   [CapabilityName.McpNone]: cell(emulated(CODEX_MCP_NONE_HOW)),
   [CapabilityName.McpAllowlist]: cell(unsupported(UnsupportedReason.EngineLimit)),
+  [CapabilityName.McpStdio]: cell(unsupported(UnsupportedReason.NotImplemented)),
   [CapabilityName.ClosedEnv]: cell(unmeasuredSupport(CODEX_CLOSED_ENV), CODEX_SDK_CLOSED_ENV),
   [CapabilityName.BaseUrl]: cell(unmeasuredSupport(CODEX_BASE_URL)),
   [CapabilityName.Resume]: cell(unmeasuredSupport(AGENT_UNMEASURED), CODEX_SDK_UNMEASURED),
