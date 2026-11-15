@@ -165,6 +165,15 @@ export const OpenCodePermissionField = {
   Any: "*",
 } as const;
 
+export const OpenCodeMcpField = {
+  Mcp: "mcp",
+  Servers: "servers",
+  Type: "type",
+  Local: "local",
+  Command: "command",
+  Environment: "environment",
+} as const;
+
 export const OpenCodeBuiltinActions: readonly string[] = [
   "read",
   "edit",

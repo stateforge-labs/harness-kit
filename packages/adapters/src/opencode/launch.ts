@@ -6,12 +6,16 @@ import { OpenCodeStreamEventType } from "./enums.ts";
 
 export const OPENCODE_BINARY = OpenCodeCli.Binary;
 
-export function opencodeDenyConfig(actions: readonly string[]): string {
-  const rules = actions.map((action) => ({
+export function opencodeRule(action: string, effect: string) {
+  return {
     [OpenCodePermissionField.Action]: action,
     [OpenCodePermissionField.Resource]: OpenCodePermissionField.Any,
-    [OpenCodePermissionField.Effect]: OpenCodePermissionField.Deny,
-  }));
+    [OpenCodePermissionField.Effect]: effect,
+  };
+}
+
+export function opencodeDenyConfig(actions: readonly string[]): string {
+  const rules = actions.map((action) => opencodeRule(action, OpenCodePermissionField.Deny));
   return JSON.stringify({ [OpenCodePermissionField.List]: rules });
 }
 

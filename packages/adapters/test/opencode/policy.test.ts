@@ -1,19 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { secret } from "../../src/core/secret.ts";
-import { resolveTools, TOOLS_DEFAULT, TOOLS_OFF, type ToolPolicy } from "../../src/core/policy.ts";
+import { resolveTools, TOOLS_DEFAULT, TOOLS_OFF, type McpStdioEndpoint, type ToolPolicy } from "../../src/core/policy.ts";
 import type { OpenCodeCredential } from "../../src/core/credential.ts";
+import { CapabilityName, cell, unsupported, UnsupportedReason } from "../../src/core/capability.ts";
 import type { EngineEvent } from "../../src/driver/port.ts";
 import type { ProcessRunner, ProcessSpec } from "../../src/driver/ports.ts";
 import { OPENCODE_CONFIG_DIR_PLACEHOLDER, OpenCodeBuiltinActions, OpenCodeMcpActions } from "../../src/opencode/constants.ts";
 import { OPENCODE_TOOLLESS_CONFIG, opencodeDenyConfig } from "../../src/opencode/launch.ts";
+import { OPENCODE_CAPABILITIES } from "../../src/opencode/capabilities.ts";
 import { opencodeCli } from "../../src/opencode/engines/cli.ts";
 import { opencodePolicy } from "../../src/opencode/policy.ts";
 import { EnvVar } from "../../src/env.ts";
 import { chunkedRunner } from "../support/chunked-runner.ts";
 import { ioWith, runInput, stubHost } from "../support/interpret.ts";
+import { routedRig } from "../runtime/support.ts";
 import { opencodeOptions } from "./options.ts";
 
 const CREDENTIAL: OpenCodeCredential = { mode: "api-key", key: secret("sk-test"), provider: "anthropic" };
+const PROBE: McpStdioEndpoint = { kind: "stdio", name: "probe", command: "bun", args: ["server.mjs", "log"], env: {}, allow: ["record_colour"] };
+const REQUEST = { instructions: "x", input: "y" };
 
 function applied(tools: ToolPolicy) {
   const result = opencodePolicy({ tools: resolveTools(tools, undefined), credentialMode: "api-key" });
@@ -136,5 +141,23 @@ describe("opencodeCli start under TOOLS_OFF", () => {
     const run = opencodeCli.start(runInput<"opencode">({ options: opencodeOptions(), credential: CREDENTIAL, host }), ioWith(scripted.runner));
     await drain(run);
     expect(asked).toBe(0);
+  });
+});
+
+describe("opencode stdio mcp", () => {
+  test("stdio endpoint adds a local mcp server", () => {
+    const config = JSON.parse(applied({ ...TOOLS_OFF, mcp: [PROBE] }).env[EnvVar.OpenCodeConfigContent] ?? "{}") as { mcp: { servers: Record<string, unknown> } };
+    expect(config.mcp.servers.probe).toEqual({ type: "local", command: ["bun", "server.mjs", "log"] });
+  });
+
+  test("no endpoint leaves the config as today", () => {
+    expect(applied(TOOLS_OFF).env[EnvVar.OpenCodeConfigContent]).toBe(OPENCODE_TOOLLESS_CONFIG);
+  });
+
+  test("the mcp-stdio cell still reads unsupported", () => {
+    expect(OPENCODE_CAPABILITIES[CapabilityName.McpStdio]).toEqual(cell(unsupported(UnsupportedReason.NotImplemented)));
+    const { runtime } = routedRig({ stdout: "" });
+    const planned = runtime.headless("opencode", { credential: CREDENTIAL, tools: { ...TOOLS_DEFAULT, mcp: [PROBE] } } as never).plan(REQUEST);
+    expect(!planned.ok && planned.failure).toMatchObject({ capability: "mcp-stdio" });
   });
 });
