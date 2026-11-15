@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { claudePolicy } from "../../src/claude/policy.ts";
 import { ClaudeQuietEnv } from "../../src/claude/constants.ts";
 import { LINUX_MAX_ARG_BYTES } from "../../src/core/limits.ts";
-import { EnvKind, resolveTools, TOOLS_DEFAULT, TOOLS_OFF, type EnvPolicy, type McpEndpoint } from "../../src/core/policy.ts";
+import { EnvKind, resolveTools, TOOLS_DEFAULT, TOOLS_OFF, type EnvPolicy, type McpEndpoint, type McpStdioEndpoint } from "../../src/core/policy.ts";
 import { secret } from "../../src/core/secret.ts";
 import type { PolicyInput } from "../../src/driver/port.ts";
 import { fixture, mentions, routedRig, SENTINEL } from "../runtime/support.ts";
@@ -10,6 +10,7 @@ import { fixture, mentions, routedRig, SENTINEL } from "../runtime/support.ts";
 const API_KEY = { mode: "api-key", key: secret(SENTINEL) } as never;
 const REQUEST = { instructions: "x", input: "y" };
 const STREAM = fixture("claude", "claude-stream-json-verbose.jsonl");
+const PROBE: McpStdioEndpoint = { kind: "stdio", name: "probe", command: "bun", args: ["server.mjs", "log"], env: {}, allow: ["record_colour"] };
 
 function policyFor(tools: Parameters<typeof resolveTools>[0], credentialMode: string) {
   const input: PolicyInput = { tools: resolveTools(tools, undefined), credentialMode };
@@ -66,6 +67,28 @@ describe("claude runs through the policy", () => {
     expect(planned.ok && planned.value.engine === "cli" && planned.value.args).toEqual(
       expect.arrayContaining(["--tools", "", "--strict-mcp-config", "--setting-sources", ""]),
     );
+  });
+
+  test("stdio endpoint adds a per-run MCP config", () => {
+    const { runtime } = routedRig({ stdout: "" });
+    const planned = runtime.headless("claude", { credential: API_KEY, tools: { ...TOOLS_DEFAULT, mcp: [PROBE] } } as never).plan(REQUEST);
+    const args = planned.ok && planned.value.engine === "cli" ? planned.value.args : [];
+    const i = args.indexOf("--strict-mcp-config");
+    expect(args.slice(i, i + 3)).toEqual([
+      "--strict-mcp-config",
+      "--mcp-config",
+      '{"mcpServers":{"probe":{"command":"bun","args":["server.mjs","log"],"env":{}}}}',
+    ]);
+    expect(planned.ok && planned.value.confinement.map((c) => [c.capability, c.support.state])).toContainEqual(["mcp-stdio", "supported"]);
+  });
+
+  test("no endpoint leaves argv as today", () => {
+    const { runtime } = routedRig({ stdout: "" });
+    const planned = runtime.headless("claude", { credential: API_KEY, tools: TOOLS_OFF } as never).plan(REQUEST);
+    const args = planned.ok && planned.value.engine === "cli" ? planned.value.args : [];
+    const i = args.indexOf("--tools");
+    expect(args.slice(i, i + 5)).toEqual(["--tools", "", "--strict-mcp-config", "--setting-sources", ""]);
+    expect(args).not.toContain("--mcp-config");
   });
 
   test("an api key with a base url injects the base url variable and never prints the key", async () => {

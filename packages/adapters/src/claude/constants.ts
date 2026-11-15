@@ -174,6 +174,13 @@ export const ClaudeWindowBasis = {
 
 export type ClaudeWindowBasis = (typeof ClaudeWindowBasis)[keyof typeof ClaudeWindowBasis];
 
+export const ClaudeMcpField = {
+  Servers: "mcpServers",
+  Command: "command",
+  Args: "args",
+  Env: "env",
+} as const;
+
 export const ClaudeCli = {
   Binary: "claude",
   Print: "-p",
@@ -182,6 +189,7 @@ export const ClaudeCli = {
   Tools: "--tools",
   SettingSources: "--setting-sources",
   StrictMcpConfig: "--strict-mcp-config",
+  McpConfig: "--mcp-config",
   OutputFormat: "--output-format",
   OutputJson: "json",
   StreamJson: "stream-json",
