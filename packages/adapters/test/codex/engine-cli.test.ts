@@ -78,7 +78,7 @@ describe("codexCli invocation", () => {
 
   test("tools off under a non-persisted run locks down the exec argv", () => {
     const result = codexCli.invocation(withOptions({ persist: false, tools: resolveTools(TOOLS_OFF, undefined) }));
-    const lockdown = ["--skip-git-repo-check", "--ignore-user-config", "-s", "read-only", ...CODEX_UNUSED_FEATURES.flatMap((feature) => ["--disable", feature])];
+    const lockdown = ["--skip-git-repo-check", "--ignore-user-config", "-s", "read-only", ...CODEX_UNUSED_FEATURES.flatMap((feature) => ["--disable", feature]), "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "features.view_image=false", "-c", 'web_search="disabled"'];
     expect(result.ok && result.value.args).toEqual(["exec", "--ephemeral", ...lockdown, "--color", "never", "-o", "/work/last.md", "-"]);
     expect(result.ok && result.value.env).toEqual({});
   });

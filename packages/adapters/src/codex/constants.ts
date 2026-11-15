@@ -118,7 +118,10 @@ export const CodexMcpKey = {
   Env: "env",
   Approval: "default_tools_approval_mode",
   Approve: '"approve"',
+  EnabledTools: "enabled_tools",
 } as const;
+
+export const CodexToolsOff: readonly string[] = ["features.shell_tool=false", "features.unified_exec=false", "features.view_image=false", 'web_search="disabled"'];
 
 export const CodexFile = {
   Schema: "output-schema.json",

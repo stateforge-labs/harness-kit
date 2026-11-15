@@ -2,7 +2,7 @@ import type { RunFailure } from "../core/failure.ts";
 import { isStdioEndpoint, type McpStdioEndpoint, ToolSetting } from "../core/policy.ts";
 import { ok, type Result } from "../core/result.ts";
 import type { PolicyApplied, PolicyInput } from "../driver/port.ts";
-import { CodexCli, CodexMcpKey } from "./constants.ts";
+import { CodexCli, CodexMcpKey, CodexToolsOff } from "./constants.ts";
 import { CODEX_UNUSED_FEATURES } from "./exec.ts";
 
 function emptyMcp(tools: PolicyInput["tools"]): boolean {
@@ -13,6 +13,10 @@ function sandboxArgs(): string[] {
   return [CodexCli.Sandbox, CodexCli.ReadOnly, ...CODEX_UNUSED_FEATURES.flatMap((feature) => [CodexCli.Disable, feature])];
 }
 
+function toolsOffArgs(): string[] {
+  return CodexToolsOff.flatMap((entry) => [CodexCli.Config, entry]);
+}
+
 function stdioArgs(endpoint: McpStdioEndpoint): string[] {
   const base = `${CodexMcpKey.Servers}.${endpoint.name}`;
   return [
@@ -20,6 +24,7 @@ function stdioArgs(endpoint: McpStdioEndpoint): string[] {
     CodexCli.Config, `${base}.${CodexMcpKey.Args}=${JSON.stringify(endpoint.args)}`,
     ...Object.entries(endpoint.env).flatMap(([key, value]) => [CodexCli.Config, `${base}.${CodexMcpKey.Env}.${key}=${JSON.stringify(value)}`]),
     CodexCli.Config, `${base}.${CodexMcpKey.Approval}=${CodexMcpKey.Approve}`,
+    ...(endpoint.allow.length > 0 ? [CodexCli.Config, `${base}.${CodexMcpKey.EnabledTools}=${JSON.stringify(endpoint.allow)}`] : []),
   ];
 }
 
@@ -32,6 +37,7 @@ export function codexPolicy(input: PolicyInput): Result<PolicyApplied, RunFailur
     ...(ignoreConfig || sandbox ? [CodexCli.SkipGitRepoCheck] : []),
     ...(ignoreConfig ? [CodexCli.IgnoreUserConfig] : []),
     ...(sandbox ? sandboxArgs() : []),
+    ...(sandbox ? toolsOffArgs() : []),
     ...stdio.flatMap(stdioArgs),
   ];
   return ok({ args, env: {} });
