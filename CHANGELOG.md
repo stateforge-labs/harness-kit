@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org).
 
+## harness-adapters 0.7.0 - 2026-11-23
+
+### `@stateforge-labs/harness-adapters`
+
+- Added the `mcp-stdio` capability: an MCP endpoint can be a stdio child process. The Claude and Codex CLI engines accept it per run; OpenCode builds the per-run config but reports the capability as not implemented, and every SDK engine reports it as not implemented. URL endpoints stay refused on the CLI.
+- Added: the Claude CLI passes `--allowedTools` for each stdio MCP endpoint, so a run can call only the tools it names, and `--disallowedTools` for listed tools outside the allow list. `mcp-allowlist` is supported on the Claude CLI.
+- Added: Claude CLI runs report tool calls, refusals and failed tool servers from the stream.
+- Added: Codex runs pass `--json` and report token usage, MCP tool calls and the session from the event stream. The final text still comes from the `-o` file.
+- Changed: Codex runs with built-in tools off also disable shell, exec, image and web search, and a stdio MCP endpoint with an allow list offers only those tools.
+- Changed: OpenCode allows each stdio MCP tool in an endpoint's allow list before the deny rules.
+
 ## harness-adapters 0.6.0 - 2026-11-16
 
 ### `@stateforge-labs/harness-adapters`
