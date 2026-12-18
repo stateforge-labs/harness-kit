@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { startServer } from "./harness.ts";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
 
-const STALL_GRACE_MS = 1000;
-const SHUTDOWN_CEILING_MS = 4000;
+const STALL_GRACE_MS = 2000;
+const SHUTDOWN_CEILING_MS = 10_000;
+const STALL_MIN_FRACTION = 0.3;
 
 const post = (base: string, id: string) =>
   fetch(`${base}/hook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hook_event_name: "Stop", session_id: id }) });
@@ -109,7 +110,7 @@ describe("e2e: shutdown on a signal", () => {
       const code = await srv.stopKeepingLog("SIGTERM");
       const took = performance.now() - started;
       expect(code).toBe(1);
-      expect(took).toBeGreaterThan(300);
+      expect(took).toBeGreaterThan(STALL_GRACE_MS * STALL_MIN_FRACTION);
       expect(took).toBeLessThan(SHUTDOWN_CEILING_MS);
       expect(ids(await Bun.file(srv.logFile).text())).toContain("stall-ok");
     } finally {

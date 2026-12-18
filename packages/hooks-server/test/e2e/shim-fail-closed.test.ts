@@ -9,6 +9,7 @@ const SHIM = shimPath;
 const DEFAULT_REASON = EnvDefault.DenyReason;
 const LATE_ANSWER_MS = 20_000;
 const TIMEOUT_CEILING_MS = 12_000;
+const KILL_DEADLINE_MS = 25_000;
 
 interface ShimRun {
   code: number | null;
@@ -27,7 +28,7 @@ async function runShim(opts: { args?: string[]; stdin: string; env?: Record<stri
     stdout: "pipe",
     stderr: "pipe",
   });
-  const timer = setTimeout(() => proc.kill(), opts.deadlineMs ?? 10_000);
+  const timer = setTimeout(() => proc.kill(), opts.deadlineMs ?? KILL_DEADLINE_MS);
   const code = await proc.exited;
   clearTimeout(timer);
   return {

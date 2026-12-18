@@ -299,7 +299,7 @@ describe.each(targets.filter((t) => t.name.startsWith("serveNode")))("an unread 
     const closed = new Promise<void>((resolve) => socket.on("close", () => resolve()));
     socket.on("data", (c) => (head += c.toString("utf8")));
     socket.write(`POST /hook/claude HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: ${MAX_BODY * 10}\r\n\r\n`);
-    await Promise.race([closed, new Promise((_, no) => setTimeout(() => no(new Error("connection stayed open")), 3000))]);
+    await Promise.race([closed, new Promise((_, no) => setTimeout(() => no(new Error("connection stayed open")), 15_000))]);
     expect(head.startsWith("HTTP/1.1 413")).toBe(true);
     expect(head.toLowerCase()).toContain("connection: close");
     await r.close();

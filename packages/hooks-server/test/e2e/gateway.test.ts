@@ -10,7 +10,7 @@ const LOADED_REFUSAL_TIMEOUT_MS = 120_000;
 const BUDGET_MS = 150;
 const LATE_LAYER_MS = 20_000;
 const BUDGET_CEILING_MS = 12_000;
-const LOADED_CEILING_MS = 15_000;
+const SERVICE_DOWN_CEILING_MS = 5_000;
 const USAGE_PATH = "/internal/v1/agent-usage";
 const PROXY = { [EnvVar.HookAdmission]: "trusted-proxy" };
 const started: RunningServer[] = [];
@@ -130,7 +130,7 @@ describe("e2e: behind a gateway (trusted-proxy)", () => {
     const started = performance.now();
     const res = await asUid(srv.base, variant(fixture("claude", "SessionStart"), {}, "gw-s5"));
     expect(await res.json()).toEqual({});
-    expect(performance.now() - started).toBeLessThan(LOADED_CEILING_MS);
+    expect(performance.now() - started).toBeLessThan(SERVICE_DOWN_CEILING_MS);
   });
 
   test("HOOK_LOG_FILE=- writes the log lines to stdout and the token never reaches the output", async () => {

@@ -259,7 +259,7 @@ describe("supervise", () => {
 
 const MIB = 1_048_576;
 const STREAM_LIMITS = { maxStdoutBytes: 8 * MIB, maxStderrBytes: 65_536 };
-const LOADED_CEILING_MS = 100_000;
+const LOADED_CEILING_MS = 25_000;
 const MAX_HEAP_GROWTH = 64 * MIB;
 const STREAM_TIMEOUT_MS = 100;
 const CHUNKS_BEFORE_TIMEOUT = 100;

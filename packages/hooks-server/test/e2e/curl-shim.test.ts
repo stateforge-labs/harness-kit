@@ -24,6 +24,7 @@ const mod = (name: string) => join(import.meta.dir, "middleware-modules", `${nam
 const REASON = "V1-DENY-REASON\nV1-DENY-HINT";
 const LATE_ANSWER_MS = 20_000;
 const TIMEOUT_CEILING_MS = 12_000;
+const KILL_DEADLINE_MS = 20_000;
 
 const preToolUse = () => JSON.stringify(variant(fixture("claude", "PreToolUse", "bash")));
 const permissionRequest = () => JSON.stringify({ hook_event_name: "PermissionRequest", session_id: `p-${crypto.randomUUID()}`, tool_name: "Bash", tool_input: { command: "ls" } });
@@ -69,7 +70,7 @@ async function run(script: string, event: string, stdin: string, env: Record<str
     stdout: "pipe",
     stderr: "pipe",
   });
-  const timer = setTimeout(() => proc.kill(), 15_000);
+  const timer = setTimeout(() => proc.kill(), KILL_DEADLINE_MS);
   const code = await proc.exited;
   clearTimeout(timer);
   return { code: proc.signalCode ? null : code, stdout: await new Response(proc.stdout).text(), stderr: await new Response(proc.stderr).text(), ms: performance.now() - started };
@@ -221,6 +222,7 @@ describe("e2e: the curl shim script, server down", () => {
       const url = `http://127.0.0.1:${srv.port}`;
       const open = await run(await install({ harness: "claude", url, timeoutMs: 1000 }), "PreToolUse", preToolUse());
       expect(answer(open)).toEqual({});
+      expect(open.code).not.toBeNull();
       expect(open.ms).toBeGreaterThan(900);
       expect(open.ms).toBeLessThan(TIMEOUT_CEILING_MS);
       const closed = await run(await install({ harness: "claude", url, timeoutMs: 1000, failClosed: true }), "PreToolUse", preToolUse());

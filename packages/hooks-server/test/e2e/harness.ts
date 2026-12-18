@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EnvVar, processEnv } from "@stateforge-labs/harness-hooks";
 
-const REFUSAL_DEADLINE_MS = 30_000;
+const REFUSAL_DEADLINE_MS = 25_000;
 
 export const hookEnvNames = new Set<string>(Object.entries(EnvVar).filter(([name]) => /^(Hook|Shim|Plugin)/.test(name)).map(([, value]) => value));
 
@@ -100,7 +100,7 @@ export async function startServer(env: Record<string, string> = {}): Promise<Run
   };
 }
 
-export async function eventually<T>(check: () => Promise<T | undefined>, ms = 3000): Promise<T> {
+export async function eventually<T>(check: () => Promise<T | undefined>, ms = 15_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await check();

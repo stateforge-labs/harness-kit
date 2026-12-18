@@ -8,7 +8,7 @@ import { answerOf, asUser, closedUrl, FakePolicyService, policyDoc, policyEnv, S
 const sessionStart = (patch: Record<string, unknown>) => variant(fixture("claude", "SessionStart", "01-startup"), patch);
 const contextOf = (body: Record<string, any>): string | undefined => body.hookSpecificOutput?.additionalContext;
 const BUILT_IN = "Delegation rules";
-const LOADED_CEILING_MS = 7000;
+const SERVICE_DOWN_CEILING_MS = 5_000;
 const SLOW_SERVICE_MS = 20_000;
 const SLOW_CEILING_MS = 12_000;
 
@@ -123,7 +123,7 @@ describe("e2e: policy at session start", () => {
       body: JSON.stringify(sessionStart(asUser("uid-down"))),
     });
     const json = await res.json();
-    expect(performance.now() - started).toBeLessThan(LOADED_CEILING_MS);
+    expect(performance.now() - started).toBeLessThan(SERVICE_DOWN_CEILING_MS);
     expect(json).toEqual({});
   });
 

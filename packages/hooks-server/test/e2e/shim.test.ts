@@ -9,6 +9,7 @@ const SHIM = shimPath;
 const SECRET = "tok-shim-never-print-me";
 const LATE_ANSWER_MS = 20_000;
 const TIMEOUT_CEILING_MS = 12_000;
+const KILL_DEADLINE_MS = 25_000;
 const LATE_RESPONSE = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
 
 interface ShimRun {
@@ -28,7 +29,7 @@ async function runShim(opts: { args?: string[]; stdin: string; env?: Record<stri
     stdout: "pipe",
     stderr: "pipe",
   });
-  const timer = setTimeout(() => proc.kill(), opts.deadlineMs ?? 10_000);
+  const timer = setTimeout(() => proc.kill(), opts.deadlineMs ?? KILL_DEADLINE_MS);
   const code = await proc.exited;
   clearTimeout(timer);
   return {
