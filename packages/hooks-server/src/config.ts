@@ -67,6 +67,7 @@ const EnvSchema = z.object({
     .string()
     .default("")
     .refine((v) => v === "" || isAbsolute(v), `${EnvVar.PolicyAssertionFile} must be an absolute path`),
+  [EnvVar.PolicyTokenScope]: z.string().trim().min(1, `${EnvVar.PolicyTokenScope} must not be empty`).default(EnvDefault.PolicyTokenScope),
   [EnvVar.PolicyTimeoutMs]: digits(EnvVar.PolicyTimeoutMs, 1, 60_000).default(EnvDefault.PolicyTimeoutMs),
   [EnvVar.PolicyDefaultTtlS]: digits(EnvVar.PolicyDefaultTtlS, 0, 86_400).default(EnvDefault.PolicyDefaultTtlS),
   [EnvVar.PolicyCacheMax]: digits(EnvVar.PolicyCacheMax, 1, 1_000_000).default(EnvDefault.PolicyCacheMax),
@@ -81,6 +82,7 @@ export interface PolicyAuthConfig {
   readonly tokenUrl: string;
   readonly clientId: string;
   readonly assertionFile: string;
+  readonly scope: string;
 }
 
 export interface PolicyConfig {
@@ -155,7 +157,7 @@ export class ServerConfig {
         : {
             url: e[EnvVar.PolicyUrl],
             caller: e[EnvVar.PolicyCaller],
-            auth: { tokenUrl: e[EnvVar.PolicyTokenUrl], clientId: e[EnvVar.PolicyClientId], assertionFile: e[EnvVar.PolicyAssertionFile] },
+            auth: { tokenUrl: e[EnvVar.PolicyTokenUrl], clientId: e[EnvVar.PolicyClientId], assertionFile: e[EnvVar.PolicyAssertionFile], scope: e[EnvVar.PolicyTokenScope] },
             timeoutMs: e[EnvVar.PolicyTimeoutMs],
             defaultTtlS: e[EnvVar.PolicyDefaultTtlS],
             cacheMax: e[EnvVar.PolicyCacheMax],

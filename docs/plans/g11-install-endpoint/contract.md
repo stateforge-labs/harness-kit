@@ -122,6 +122,8 @@ Principal in `allowed_signers`: `harness-hooks-release`.
 `HOOK_POLICY_TOKEN_URL`, `HOOK_POLICY_CLIENT_ID`, `HOOK_POLICY_ASSERTION_FILE`. When `HOOK_POLICY_URL` is set, all
 three are required (exit 2 naming the missing one). Requests to the OHS carry `authorization: Bearer <access token>` and
 `x-eng-internal-caller`. The usage sink uses the same token source.
+`HOOK_POLICY_TOKEN_SCOPE` (default `openid ohs-caller`) is sent as the form field `scope` in the `client_credentials`
+request; the `ohs-caller` scope mapping emits the claim `ohs_caller = hooks-server`.
 
 ## e2e test helpers (shared; first author owns, others import)
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   ASSERTION_TYPE,
   AuthMessage,
+  DEFAULT_TOKEN_SCOPE,
   FORM_CONTENT_TYPE,
   FormField,
   GRANT_TYPE,
@@ -26,6 +27,8 @@ export interface TokenSourceOptions {
   tokenUrl: string;
   clientId: string;
   assertionFile: string;
+  /** The OAuth scope of the request. Default: "openid ohs-caller". */
+  scope?: string;
   timeoutMs: number;
   now?: () => number;
   fetch?: typeof fetch;
@@ -88,6 +91,7 @@ export class AuthentikTokenSource implements TokenSource {
       [FormField.ClientId]: this.#options.clientId,
       [FormField.AssertionType]: ASSERTION_TYPE,
       [FormField.Assertion]: assertion,
+      [FormField.Scope]: this.#options.scope ?? DEFAULT_TOKEN_SCOPE,
     });
     let response: Response;
     try {

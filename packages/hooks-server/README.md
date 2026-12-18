@@ -77,6 +77,7 @@ invalid setting and exits with code 2. The message never contains the token.
 | `HOOK_POLICY_URL` | empty | Base URL of the policy service. Empty turns the policy middleware and the usage report off |
 | `HOOK_POLICY_CALLER` | `hooks-server` | Caller id sent as `x-eng-internal-caller` |
 | `HOOK_POLICY_TOKEN_URL`, `HOOK_POLICY_CLIENT_ID`, `HOOK_POLICY_ASSERTION_FILE` | none, all three required when `HOOK_POLICY_URL` is set | The Authentik token endpoint (`.../application/o/token/`), the OAuth client id, and the path of the file with the client assertion (a projected Kubernetes service-account token). A missing one stops the server at start (exit 2). See the Authentik token paragraph below |
+| `HOOK_POLICY_TOKEN_SCOPE` | `openid ohs-caller` | The OAuth `scope` form field of the token request. The `ohs-caller` scope mapping makes Authentik add the claim `ohs_caller = hooks-server`, which the OHS requires |
 | `HOOK_POLICY_TOKEN` | removed | There is no static token. A set `HOOK_POLICY_TOKEN` stops the server at start (exit 2) |
 | `HOOK_POLICY_TIMEOUT_MS` | `800` | Time one policy request may take |
 | `HOOK_POLICY_DEFAULT_TTL_S` | `300` | Unused: the contract requires `ttl_s` in every answer, so a policy always gives its own. Kept so that existing configs still load |
@@ -232,7 +233,7 @@ With `HOOK_POLICY_URL` set the server runs two more layers around your `HOOK_MID
 
 **Authentik token** (`src/auth/`). The policy client and the usage sink share one token source. No static secret is used.
 
-- It posts `grant_type=client_credentials`, `client_id`, `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and `client_assertion` to `HOOK_POLICY_TOKEN_URL`. The assertion is read from `HOOK_POLICY_ASSERTION_FILE` on every token request, because the kubelet rotates a projected token.
+- It posts `grant_type=client_credentials`, `client_id`, `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and `client_assertion` and `scope` (`HOOK_POLICY_TOKEN_SCOPE`) to `HOOK_POLICY_TOKEN_URL`. The assertion is read from `HOOK_POLICY_ASSERTION_FILE` on every token request, because the kubelet rotates a projected token.
 - The access token is cached until 60 s before its `exp`. One request at a time fetches a new token, so 20 hook calls make one token request.
 - Every request to the policy service carries `authorization: Bearer <token>` and `x-eng-internal-caller`. On a `401` the token is dropped, a new one is fetched, and the request is sent once more (a second `401` is a failure).
 - A token failure is a policy failure: the last good policy is used, or none, and the hook answers as it does when the service is down (fail-open). The usage sink treats it as a failed send and retries by its normal backoff.

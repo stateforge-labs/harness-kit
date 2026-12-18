@@ -91,7 +91,22 @@ describe("e2e: the OHS leg uses an Authentik token", () => {
       client_id: CLIENT_ID,
       client_assertion_type: ASSERTION_TYPE,
       client_assertion: (await Bun.file(idp.assertionFile).text()).trim(),
+      scope: "openid ohs-caller",
     });
+  });
+
+  test("the token request carries HOOK_POLICY_TOKEN_SCOPE, and openid ohs-caller by default", async () => {
+    const idp = authentik();
+    const service = await ohs(idp);
+    const uid = uidOf("ohs-scope");
+    service.documents.set(uid, policyDoc({ sessionText: "Scope rules." }));
+    await contextOf((await server(service, idp)).base, uid);
+    expect(idp.scopes).toEqual(["openid ohs-caller"]);
+    const custom = authentik();
+    const other = await ohs(custom);
+    other.documents.set(uid, policyDoc({ sessionText: "Scope rules." }));
+    await contextOf((await server(other, custom, { [EnvVar.PolicyTokenScope]: "openid other-scope" })).base, uid);
+    expect(custom.scopes).toEqual(["openid other-scope"]);
   });
 
   test(`${CALLS} hook calls, and the usage report, cause one token request`, async () => {
