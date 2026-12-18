@@ -1,11 +1,14 @@
 import { appendFileSync } from "node:fs";
+import { AuthentikTokenSource } from "../../../src/auth/index.ts";
 import { DecisionLog, type Decision } from "../../../src/decision.ts";
 import { createPolicyMiddleware, HttpRulesProvider } from "../../../src/policy/index.ts";
 import type { Identity, Middleware } from "@stateforge-labs/harness-hooks";
 
 const ENV = {
   url: "TEST_POLICY_URL",
-  token: "TEST_POLICY_TOKEN",
+  tokenUrl: "TEST_POLICY_TOKEN_URL",
+  clientId: "TEST_POLICY_CLIENT_ID",
+  assertionFile: "TEST_POLICY_ASSERTION_FILE",
   timeoutMs: "TEST_POLICY_TIMEOUT_MS",
   retryMs: "TEST_POLICY_RETRY_MS",
   decisions: "TEST_POLICY_DECISIONS",
@@ -45,7 +48,12 @@ class FileDecisionLog extends DecisionLog {
 const provider = new HttpRulesProvider({
   url: process.env[ENV.url] ?? "",
   caller: "hooks-test",
-  token: process.env[ENV.token] ?? "",
+  tokens: new AuthentikTokenSource({
+    tokenUrl: process.env[ENV.tokenUrl] ?? "",
+    clientId: process.env[ENV.clientId] ?? "",
+    assertionFile: process.env[ENV.assertionFile] ?? "",
+    timeoutMs: Number(process.env[ENV.timeoutMs] ?? 1000),
+  }),
   timeoutMs: Number(process.env[ENV.timeoutMs] ?? 1000),
   defaultTtlS: 60,
   cacheMax: 100,

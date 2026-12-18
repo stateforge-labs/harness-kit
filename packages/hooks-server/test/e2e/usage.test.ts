@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { sharedAuthentik, stopSharedAuthentik } from "./fake-authentik.ts";
 import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant, type Payload } from "./kit.ts";
 import { uidOf } from "./policy-kit.ts";
@@ -30,7 +31,6 @@ const PROJECT = "proj-x";
 const DOMAIN = "dom-y";
 const EFFORT = "high";
 const CALLER = "test-caller";
-const TOKEN = "test-token";
 const RESOLVED = "claude-haiku-5-5";
 const ALLOWED_KEYS: string[] = AGENT_USAGE_FIELDS;
 const LONG_PROJECT_HANDLE = `acme/${"p".repeat(195)}`;
@@ -111,6 +111,7 @@ const services: FakeService[] = [];
 afterAll(async () => {
   for (const s of services) s.stop();
   await Promise.all(servers.map((s) => s.stop()));
+  stopSharedAuthentik();
 });
 
 function service(script?: (index: number) => number | Promise<number>, location?: string): FakeService {
@@ -120,7 +121,7 @@ function service(script?: (index: number) => number | Promise<number>, location?
 }
 
 async function usageServer(svc: FakeService, env: Record<string, string> = {}) {
-  const srv = await startServer({ [EnvVar.HookMiddleware]: MODULE, TEST_USAGE_URL: svc.url, ...env });
+  const srv = await startServer({ [EnvVar.HookMiddleware]: MODULE, TEST_USAGE_URL: svc.url, ...sharedAuthentik().envAs({ tokenUrl: "TEST_USAGE_TOKEN_URL", clientId: "TEST_USAGE_CLIENT_ID", assertionFile: "TEST_USAGE_ASSERTION_FILE" }), ...env });
   servers.push(srv);
   const post = async (body: Payload): Promise<Response> => {
     const res = await fetch(`${srv.base}/hook/claude`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -274,7 +275,8 @@ describe("e2e: agent usage join", () => {
     expect(hit?.path).toBe(ENDPOINT_PATH);
     expect(hit?.headers.get("content-type")).toBe("application/json");
     expect(hit?.headers.get("x-eng-internal-caller")).toBe(CALLER);
-    expect(hit?.headers.get("x-eng-internal-token")).toBe(TOKEN);
+    expect(sharedAuthentik().isValid(hit?.headers.get("authorization")?.replace(/^Bearer /, "") ?? "")).toBe(true);
+    expect(hit?.headers.get("x-eng-internal-token")).toBeNull();
   });
 
   test("a queued batch is flushed by the timer when flushMs elapses", async () => {

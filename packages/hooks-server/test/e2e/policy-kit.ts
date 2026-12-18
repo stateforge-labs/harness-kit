@@ -3,13 +3,15 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { sharedAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
 import { hookEnvNames } from "./harness.ts";
 import { POLICY_MAX_BODY_BYTES, POLICY_RESOLVE_PATH } from "../../src/policy/constants.ts";
 import type { EffectivePolicy } from "../../src/policy/index.ts";
 
 export const SERVER_ROOT = join(import.meta.dir, "..", "..");
 export const MIDDLEWARE_MODULE = join(import.meta.dir, "middleware-modules", "policy-identity.ts");
-export const TOKEN = "policy-token-7f3a91c2";
+export const USAGE_PATH = "/internal/v1/agent-usage";
+export const TEST_AUTH_NAMES = { tokenUrl: "TEST_POLICY_TOKEN_URL", clientId: "TEST_POLICY_CLIENT_ID", assertionFile: "TEST_POLICY_ASSERTION_FILE" } as const;
 export const uidOf = (name: string): string => {
   const h = createHash("sha256").update(name).digest("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -38,7 +40,14 @@ export class FakePolicyService {
   failStatus: number | null = null;
   declareOversize = false;
   delayMs = 0;
+  /** While above zero, the next requests are answered 401 before anything else, as an OHS does with a rejected token. */
+  unauthorizedNext = 0;
+  readonly authentik: FakeAuthentik;
   #server: ReturnType<typeof Bun.serve> | undefined;
+
+  constructor(authentik: FakeAuthentik = sharedAuthentik()) {
+    this.authentik = authentik;
+  }
 
   async start(): Promise<FakePolicyService> {
     this.#server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => this.#handle(req) });
@@ -61,7 +70,14 @@ export class FakePolicyService {
     const body = (await req.json()) as Record<string, any>;
     this.requests.push({ path: new URL(req.url).pathname, headers: Object.fromEntries(req.headers.entries()), body });
     if (this.delayMs > 0) await Bun.sleep(this.delayMs);
+    const bearer = /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+    if (this.unauthorizedNext > 0) {
+      this.unauthorizedNext--;
+      return new Response("unauthorized", { status: 401 });
+    }
+    if (bearer === undefined || !this.authentik.isValid(bearer)) return new Response("unauthorized", { status: 401 });
     if (this.failStatus !== null) return new Response("upstream detail", { status: this.failStatus });
+    if (new URL(req.url).pathname === USAGE_PATH) return Response.json({ stored: body.records?.length ?? 0 });
     if (new URL(req.url).pathname !== POLICY_RESOLVE_PATH) return new Response("{}", { status: 404 });
     if (this.declareOversize) return new Response("{}", { status: 200, headers: { "content-length": String(POLICY_MAX_BODY_BYTES + 1) } });
     const doc = this.documents.get(body.principal?.uid);
@@ -78,7 +94,8 @@ export async function closedUrl(): Promise<string> {
 
 export function policyEnv(service: FakePolicyService | string, extra: Record<string, string> = {}): Record<string, string> {
   const url = typeof service === "string" ? service : service.url;
-  return { [EnvVar.HookMiddleware]: MIDDLEWARE_MODULE, TEST_POLICY_URL: url, TEST_POLICY_TOKEN: TOKEN, ...extra };
+  const authentik = typeof service === "string" ? sharedAuthentik() : service.authentik;
+  return { [EnvVar.HookMiddleware]: MIDDLEWARE_MODULE, TEST_POLICY_URL: url, ...authentik.envAs(TEST_AUTH_NAMES), ...extra };
 }
 
 export function asUser(uid: string, claims: Record<string, string> = {}): Record<string, unknown> {

@@ -2,7 +2,7 @@ import { isAbsolute } from "node:path";
 import { EnvDefault, EnvVar, isEnabled, processEnv, type EnvSource } from "@stateforge-labs/harness-hooks";
 import { AdmissionMode } from "@stateforge-labs/harness-hooks/endpoint";
 import { z } from "zod";
-import { ADMISSION_MODES, CLAIM_NAME, HEADER_NAME } from "./constants.ts";
+import { ADMISSION_MODES, CLAIM_NAME, HEADER_NAME, REMOVED_POLICY_TOKEN } from "./constants.ts";
 import { isLoopbackHost } from "./net.ts";
 
 export type AdmissionName = (typeof ADMISSION_MODES)[number];
@@ -54,7 +54,15 @@ const EnvSchema = z.object({
     .default("")
     .refine((v) => v === "" || URL.canParse(v), `${EnvVar.PolicyUrl} must be an absolute URL`),
   [EnvVar.PolicyCaller]: z.string().min(1, `${EnvVar.PolicyCaller} must not be empty`).default(EnvDefault.PolicyCaller),
-  [EnvVar.PolicyToken]: z.string().default(""),
+  [EnvVar.PolicyTokenUrl]: z
+    .string()
+    .default("")
+    .refine((v) => v === "" || URL.canParse(v), `${EnvVar.PolicyTokenUrl} must be an absolute URL`),
+  [EnvVar.PolicyClientId]: z.string().default(""),
+  [EnvVar.PolicyAssertionFile]: z
+    .string()
+    .default("")
+    .refine((v) => v === "" || isAbsolute(v), `${EnvVar.PolicyAssertionFile} must be an absolute path`),
   [EnvVar.PolicyTimeoutMs]: digits(EnvVar.PolicyTimeoutMs, 1, 60_000).default(EnvDefault.PolicyTimeoutMs),
   [EnvVar.PolicyDefaultTtlS]: digits(EnvVar.PolicyDefaultTtlS, 0, 86_400).default(EnvDefault.PolicyDefaultTtlS),
   [EnvVar.PolicyCacheMax]: digits(EnvVar.PolicyCacheMax, 1, 1_000_000).default(EnvDefault.PolicyCacheMax),
@@ -65,10 +73,16 @@ const EnvSchema = z.object({
   [EnvVar.UsageTimeoutMs]: digits(EnvVar.UsageTimeoutMs, 1, 60_000).default(EnvDefault.UsageTimeoutMs),
 });
 
+export interface PolicyAuthConfig {
+  readonly tokenUrl: string;
+  readonly clientId: string;
+  readonly assertionFile: string;
+}
+
 export interface PolicyConfig {
   readonly url: string;
   readonly caller: string;
-  readonly token: string;
+  readonly auth: PolicyAuthConfig;
   readonly timeoutMs: number;
   readonly defaultTtlS: number;
   readonly cacheMax: number;
@@ -102,6 +116,9 @@ export class ServerConfig {
   readonly usage: UsageConfig;
 
   constructor(env: EnvSource = processEnv()) {
+    if (env[REMOVED_POLICY_TOKEN] !== undefined) {
+      throw new ConfigError(`${REMOVED_POLICY_TOKEN} is no longer supported: the policy service is called with an Authentik token (set ${EnvVar.PolicyTokenUrl}, ${EnvVar.PolicyClientId} and ${EnvVar.PolicyAssertionFile})`);
+    }
     const parsed = EnvSchema.safeParse(env);
     if (!parsed.success) throw new ConfigError(parsed.error.issues.map((i) => i.message).join("; "));
     const e = parsed.data;
@@ -132,7 +149,7 @@ export class ServerConfig {
         : {
             url: e[EnvVar.PolicyUrl],
             caller: e[EnvVar.PolicyCaller],
-            token: e[EnvVar.PolicyToken],
+            auth: { tokenUrl: e[EnvVar.PolicyTokenUrl], clientId: e[EnvVar.PolicyClientId], assertionFile: e[EnvVar.PolicyAssertionFile] },
             timeoutMs: e[EnvVar.PolicyTimeoutMs],
             defaultTtlS: e[EnvVar.PolicyDefaultTtlS],
             cacheMax: e[EnvVar.PolicyCacheMax],
@@ -144,6 +161,14 @@ export class ServerConfig {
       retries: e[EnvVar.UsageRetries],
       timeoutMs: e[EnvVar.UsageTimeoutMs],
     };
+    if (this.policy !== undefined) {
+      const missing = [
+        [EnvVar.PolicyTokenUrl, this.policy.auth.tokenUrl],
+        [EnvVar.PolicyClientId, this.policy.auth.clientId],
+        [EnvVar.PolicyAssertionFile, this.policy.auth.assertionFile],
+      ].filter(([, value]) => value === "");
+      if (missing.length > 0) throw new ConfigError(`${missing.map(([name]) => name).join(", ")} must be set when ${EnvVar.PolicyUrl} is set`);
+    }
     if (this.admission === AdmissionMode.Token && this.token === "") {
       throw new ConfigError(`${EnvVar.HookAdmission}=${AdmissionMode.Token} needs ${EnvVar.HookToken}`);
     }
