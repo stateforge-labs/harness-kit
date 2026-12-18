@@ -39,13 +39,19 @@ Evidence: read-only verification of Authentik 2026.11.0 and the gateway (see the
 `HOOK_HEADERS_HELPER` is no longer written by install.sh and is ignored in `client.env`. The process environment may
 still set it (developer install `scripts/install.ts`); when it is set, the shim uses the helper and not the agent.
 
+## Environment (process env only, no `client.env`)
+
+`HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE` and `HOOK_KEYRING_TOOL` are test seams: they are ignored unless `HOOK_TEST_SEAMS=1`. See ADR 0007,
+"Environment: what the clients read, and the test seams".
+
 ## Files and paths
 
 | Name | Path |
 | --- | --- |
-| socket dir | `$XDG_RUNTIME_DIR/harness-hooks/` when `XDG_RUNTIME_DIR` is set, else `${TMPDIR:-/tmp}/harness-hooks-<uid>/` (mode 0700, owned by the user, checked before use) |
+| socket dir | `$XDG_RUNTIME_DIR/harness-hooks/` when `XDG_RUNTIME_DIR` is set and absolute (a relative value is ignored everywhere), else `${TMPDIR:-/tmp}/harness-hooks-<uid>/` (mode 0700, owned by the user, checked before use) |
 | socket | `<socket dir>/agent.sock` (mode 0600) |
-| agent start lock | `<socket dir>/start.lock` (mkdir lock) |
+| agent start lock | `<socket dir>/start.lock` (mkdir lock; a stale one is taken over with one `rename`) |
+| agent listen lock | `<socket dir>/listen.lock` (mkdir lock, held by an agent while it removes a stale socket and listens) |
 | notice stamps | `<socket dir>/notice-<harness>-<session id>` |
 | refresh token, keyring | Linux: `secret-tool` with attributes `service harness-hooks` `issuer <issuer>`; macOS: `security` generic password, service `harness-hooks`, account `<issuer>`. Used only when the tool exists and a store/lookup round trip works |
 | refresh token, file | `$CONF/refresh-token` (`$CONF` = `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks`), mode 0600, dir 0700, JSON `{"issuer","client_id","refresh_token"}`; used when no keyring works. `HOOK_TOKEN_STORE=file|keyring` forces one (tests) |
@@ -66,11 +72,14 @@ still set it (developer install `scripts/install.ts`); when it is set, the shim 
 ## Agent socket protocol (newline-delimited JSON over the unix socket, one request per connection)
 
 - Request `{"op":"token"}` -> `{"ok":true,"authorization":"Bearer <jwt>","exp":<epoch s>}` or
-  `{"ok":false,"reason":"not_logged_in"|"refresh_failed"}`.
+  `{"ok":false,"reason":"not_logged_in"|"refresh_failed"}`. `refresh_failed` carries `"definitive":true` when the provider refused the
+  refresh token (only a new login helps); without it the cause may be an outage. A request waits for the stored login to load, so a
+  stored login is never answered as `not_logged_in` just after the agent started.
 - `{"op":"status"}` -> `{"ok":true,"user":"<preferred_username>","exp":<epoch s>}` or `{"ok":false,"reason":...}`.
-- `{"op":"set","access_token":..,"refresh_token":..,"expires_in":..}` -> `{"ok":true}` (login hands over tokens).
+- `{"op":"set","access_token":..,"refresh_token":..,"expires_in":..,"issuer"?:..,"client_id"?:..}` -> `{"ok":true}` (login hands over tokens;
+  an `issuer` that is not https or loopback answers `bad_request`).
 - `{"op":"forget"}` -> `{"ok":true}` (drops the access token; the next `token` refreshes; the shim sends it after a 401).
-- `{"op":"stop"}` -> `{"ok":true}`, then exits.
+- `{"op":"stop"}` -> `{"ok":true}`, then exits once a refresh in flight has finished (and its rotated refresh token is stored).
 - The agent refreshes when the access token has under 120 s left (and at start from the stored refresh token), stores a
   rotated refresh token, keeps the access token only in memory, and exits after `HOOK_AGENT_IDLE_S` (default 28800) with
   no request. It refuses to start if the socket dir is not 0700 and ours, and removes a stale socket.
@@ -81,6 +90,8 @@ still set it (developer install `scripts/install.ts`); when it is set, the shim 
   `HOOK_TOKEN` only in loopback developer setups as today.
 - Agent call: connect, `token`, read one line, all within the hook deadline. Connect fails: start the agent detached
   (start lock), retry connect until the deadline. On 401/403 from the server: send `forget`, no retry in this call.
+- The agent token goes only to an https `HOOK_URL` (or http on a loopback host); otherwise it is "no token" with the notice
+  `harness-hooks: login unavailable (insecure_url)`.
 - No token: fallback answer plus the notice once per harness session (Claude: `systemMessage` in the JSON answer;
   Codex: stderr line on a SessionStart answer if allowed, else nothing; OpenCode: `client.app.log`/toast if available,
   else stderr once).

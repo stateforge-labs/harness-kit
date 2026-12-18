@@ -455,22 +455,27 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
 - **Agent** (`harness-hooks agent`, in the foreground; the shim starts it detached): it holds the access token in memory only. It refreshes
   when the token has under 120 s left, stores whatever refresh token comes back, and exits after `HOOK_AGENT_IDLE_S` (default 28800 s) with
   no request. It listens on `agent.sock` (mode 0600) in a socket directory that must be 0700, owned by the user:
-  `$XDG_RUNTIME_DIR/harness-hooks/` when `XDG_RUNTIME_DIR` is set, else `${TMPDIR:-/tmp}/harness-hooks-<uid>/`. It refuses to start if the
-  directory is not ours or not 0700, and it removes a stale socket.
+  `$XDG_RUNTIME_DIR/harness-hooks/` when `XDG_RUNTIME_DIR` is set and absolute, else `${TMPDIR:-/tmp}/harness-hooks-<uid>/`. It refuses to start
+  if the directory is not ours or not 0700, and it removes a stale socket (under `listen.lock`, only after a failed probe). It loads the stored
+  refresh token before it answers, reads the store again before each refresh, and finishes a refresh in flight before it exits.
 - **Refresh token storage**: the OS keyring (`secret-tool` with `service harness-hooks` and `issuer <issuer>` on Linux; `security` on macOS)
   when the tool exists and a store and lookup round trip works; otherwise `$CONF/refresh-token`, mode 0600 in a 0700 directory, as JSON
-  `{"issuer","client_id","refresh_token"}`. `HOOK_TOKEN_STORE=file|keyring` forces one (tests).
+  `{"issuer","client_id","refresh_token"}`. `HOOK_TOKEN_STORE=file|keyring` forces one. On macOS the secret goes to `security -i` on stdin, never argv.
 - **Socket protocol** (one newline-delimited JSON request per connection): `token` returns `{"ok":true,"authorization":"Bearer <jwt>","exp"}`
   or `{"ok":false,"reason":"not_logged_in"|"refresh_failed"}`; `status` returns the user and `exp`; `set` takes the tokens from a login;
   `forget` drops the access token, so the next `token` refreshes (the shim sends it after a 401 or 403); `stop` exits the agent.
 - **Shim order**: `HOOK_HEADERS_HELPER` from the process environment if set (developer install only); else the agent; else a static
   `HOOK_TOKEN` only in the loopback developer setup. With no token the hook answers its fallback and shows one notice per harness session
-  (`harness-hooks: not logged in; run 'harness-hooks login'`), then never blocks.
+  (`harness-hooks: not logged in; run 'harness-hooks login'`; `harness-hooks: login unavailable (<reason>)` when a login would not help), then never
+  blocks. The token is sent only to an https `HOOK_URL` (or loopback http).
 - **Fail open**: the login, the agent and the refresh never block a hook. The access token goes to the gateway as `authorization: Bearer`
   and nowhere else; no token or identity is written to `client.env`, the plugin, the settings or the log.
 - **Install**: `install.sh` takes `--issuer <url>` (required) and `--client-id` (default `mcp-gateway`), writes `HOOK_AUTH_ISSUER` and
   `HOOK_AUTH_CLIENT_ID` to `client.env`, and links `~/.local/bin/harness-hooks`. With `--login-file <f>` it runs
-  `harness-hooks login --import <f>` after the swap; the file is the bootstrap's 0600 token response, and the import deletes it.
+  `harness-hooks login --import <f>` after the swap; the file is the bootstrap's 0600 token response, and the import deletes it. A swap (and a
+  rollback) stops a running agent, so the next hook starts the one of the new bundle.
+- **Test seams**: `HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE` and `HOOK_KEYRING_TOOL` work only with `HOOK_TEST_SEAMS=1`, from the process environment
+  alone (ADR 0007, "Environment").
 
 ### OHS leg: policy and usage (no login)
 

@@ -76,7 +76,9 @@ your token, and nothing (no helper, no identity, no token) is written to the ins
 
 **Log in once.** The bootstrap does the first login itself: it prints a verification URL and a code, you approve in a browser on any
 device, and it continues. You do not run a helper and you do not copy a token. Later, when the login has expired (the refresh token lasts
-30 days), a hook says `harness-hooks: not logged in; run 'harness-hooks login'` once per session, and that command logs you in again:
+30 days), a hook says `harness-hooks: not logged in; run 'harness-hooks login'` once per session, and that command logs you in again. When a login
+would not help (the agent cannot be started, the identity provider is down, `HOOK_URL` is not https) the hook says
+`harness-hooks: login unavailable (<reason>)` instead:
 
 ```sh
 harness-hooks login            # device flow: prints a URL and a code
@@ -87,6 +89,14 @@ harness-hooks logout           # deletes the stored refresh token and stops the 
 
 Until you log in the hooks do nothing and never block a session. The access token is held in memory by the agent; the refresh token is in
 the OS keyring when one works, and otherwise in a file that only you can read (`$XDG_CONFIG_HOME/harness-hooks/refresh-token`, mode 0600).
+The token is sent only to an `https` gateway URL (or `http` on `127.0.0.1`, `localhost` or `[::1]`); any other `HOOK_URL` gets no token.
+
+**Environment.** The clients read the process environment, and `client.env` only for `HOOK_URL`, `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`,
+`HOOK_AUTH_SCOPE`, `HOOK_RUNTIME`, `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS` and `HOOK_PLUGIN_TIMEOUT_MS`. The process environment wins, so do not
+set client variables in a project-level settings `env` block. `HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE` and `HOOK_KEYRING_TOOL` are test seams and
+do nothing unless `HOOK_TEST_SEAMS=1` is set too; never set any of them, or `HOOK_HEADERS_HELPER`, in a shared file
+([ADR 0007](docs/decisions/0007-one-authentik-login-per-person-a-local-agent-holds-the-token.md#environment-what-the-clients-read-and-the-test-seams)).
+A relative `XDG_RUNTIME_DIR` is ignored.
 
 The bundle is not signed. The gateway checks the Authentik JWT on every download, and the manifest's sha256 values guard against a
 corrupt download. The bootstrap does these steps in order, and `install.sh` is not run before step 4 passes:
@@ -100,7 +110,7 @@ The snippet is [`docs/install-bootstrap.sh`](docs/install-bootstrap.sh). Copy it
 URL and the Authentik issuer. Everything after those two arguments goes to `install.sh`:
 
 ```sh
-sh install-bootstrap.sh https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/           # log in; check and print the plan; writes nothing
+sh install-bootstrap.sh https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/           # says what --apply would do; no login, no request, writes nothing
 sh install-bootstrap.sh https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/ --apply   # install and wire each harness it finds
 ```
 
