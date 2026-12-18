@@ -48,6 +48,21 @@ An independent review of the first draft is in the study's `evidence/review-sonn
   its identity argument, the env-claim pairs and the runtime path. No artifact carries a token or an identity (F12).
 - Only the **eng hook set** is served. `WorktreeCreate` and `WorktreeRemove` are never served (F11).
 
+## Owner decisions (2026-12-18, after the plan)
+
+1. No fixed token anywhere. The OHS leg uses Authentik from the start (G11.10). `HOOKS_SERVER_OHS_TOKEN` is never
+   created, and phase 21 deploys with Authentik only. The readers-first static-token option in Order is withdrawn.
+2. G11.1 to G11.10 ship now as one harness-kit MR. Agents build it in parallel, each in its own worktree branch, merged
+   into the integration branch `feat/g11-install-endpoint`. Two Sonnet reviews of the whole MR come before it is called
+   ready. Tests are end to end only, through the real server.
+3. Cross-repo parts of G11.10:
+   - The eng-platform `OhsRoutes` JWT check and the ADR-0038 amendment go through the integration lead.
+   - The k3s-homelab parts are one MR: the projected token volume, the issuer exposure, the egress, and the Authentik
+     source and provider if k3s-homelab manages Authentik. Otherwise exact manual steps are written for the owner.
+4. Settings: by default `install.sh` never writes `~/.claude/settings.json`; it prints the `extraKnownMarketplaces` and
+   `enabledPlugins` lines. It writes settings only with an explicit `--claude-config-dir <dir>` that points at a test
+   agent's config directory, which the acceptance checks use. This replaces the merge step in G11.6.
+
 ## Authentication: Authentik everywhere (owner rule, 2026-12-18)
 
 1. **Every client call carries an Authentik JWT and the gateway checks it.**
