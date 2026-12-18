@@ -14,7 +14,8 @@ client_env=${HOOK_CLIENT_ENV:-$conf/client.env}
 
 # A client.env that is a symlink, not ours, or writable by others is ignored (also when its directory is).
 safe_file() {
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 1
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  [ -n "$(find "$1" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 1
   [ -z "$(find "$1" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ] || return 1
   d=$(dirname "$1")
   [ -d "$d" ] && [ -z "$(find "$d" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]

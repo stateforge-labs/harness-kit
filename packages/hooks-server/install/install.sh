@@ -137,7 +137,8 @@ env_file_get() {
 
 # A client.env that is a symlink, not ours, writable by others, or in a directory writable by others is ignored.
 safe_env_file() {
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 1
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  [ -n "$(find "$1" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 1
   [ -z "$(find "$1" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ] || return 1
   se_dir=$(dirname "$1")
   [ -z "$(find "$se_dir" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ] || return 1
@@ -145,7 +146,8 @@ safe_env_file() {
 }
 
 safe_signers_file() {
-  [ -f "$1" ] && [ -O "$1" ] || return 1
+  [ -f "$1" ] || return 1
+  [ -n "$(find -L "$1" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 1
   [ -z "$(find -L "$1" -prune -perm -002 -print 2>/dev/null)" ] || return 1
   return 0
 }
