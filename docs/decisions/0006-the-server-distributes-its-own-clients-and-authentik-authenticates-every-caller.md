@@ -1,4 +1,4 @@
-# The server distributes its own clients, signed, and Authentik authenticates every caller
+# The server distributes its own clients, and Authentik authenticates every caller
 
 Status: **accepted** (owner decisions recorded 2026-12-18 in [plan G11](../plans/g11-install-endpoint/plan.md), "Owner decisions" and
 "Authentication"). Amends nothing; it adds to [ADR 0003](0003-the-server-observes-and-never-blocks-on-its-own.md), whose clients stay
@@ -11,6 +11,10 @@ Amended on 2026-12-18 by the owner: the hooks-server to OHS leg forwards the cal
 Evidence: [install endpoint study](../research/studies/2026-12-18-g11-install-endpoint/README.md) (R-2026-12-18-01, confidence: medium), and
 [Authentik for the hooks-server to OHS leg](../research/studies/2026-12-18-ohs-caller-auth/README.md) (R-2026-12-18-02, confidence: medium;
 concluded and unchanged: it found a machine token feasible, and the owner chose otherwise).
+
+Amended on 2026-12-18 by the owner: the install bundle is **not signed**. This ADR first recorded an SSH signature over the manifest, a pinned
+`allowed_signers` key and a `not_after` expiry. All three are dropped (see "Why the bundle is not signed" below). The `manifest.json`
+`serial` and the per-file sha256 and size stay.
 
 ## Context and Problem Statement
 
@@ -28,41 +32,41 @@ The study scored eight options with the same criteria. Option E was the only one
 already has, and keeps the clients in step with the server.
 
 - **A. Claude through a URL marketplace.** Rejected for now. The catalogue and the zips would sit on the server, and the helper would run
-  inside Claude on every background refresh. No signature covers that code (F4, F9). Kept for a later managed fleet, where managed settings
+  inside Claude on every background refresh. Nothing but the gateway login would stand between the server and that code (F4, F9). Kept for a later managed fleet, where managed settings
   declare the marketplace and its helper.
 - **B. Native channels only** (Codex, Gemini and pi from git, OpenCode from npm). Rejected: each machine would need a GitLab credential besides
   the gateway login, and the built artifacts would live apart from the image.
 - **C. One package** (`bunx` or a compiled binary, 109 MB per platform). Rejected: nothing tells a client that a new version exists, versions
   drift from the server, and registry access is a second credential.
 - **D. Dotfiles only** (today's path). Rejected as the install route: it needs a checkout on each machine. Dotfiles keep their role: the
-  public `allowed_signers` line and the bootstrap snippet.
+  the bootstrap snippet.
 - **`http` hooks instead of the shim.** Rejected: no harness refreshes a rotating JWT for a hook, so the token expires inside a session.
 - **`mcp_tool` hooks through the MCP route.** Rejected for now: Claude skips them at `SessionStart` and refuses an unreadable `PreToolUse`
   answer, and hooks-server would have to speak MCP.
 - **A local relay daemon** on each machine. Kept as a follow-up, if the phase 21 stop rule (median hook time over 500 ms) fires.
-- **E. Chosen.** The server serves a read-only, signed install bundle under `/install/`. A bootstrap verifies the signature, then runs
-  `install.sh`, which wires each harness it finds.
+- **E. Chosen.** The server serves a read-only install bundle under `/install/`, behind the gateway's Authentik check. A bootstrap checks
+  `install.sh` against the manifest's sha256, then runs it, and `install.sh` wires each harness it finds.
 
 ## Decision Outcome
 
-**The server serves its own clients as a signed, read-only bundle, and every client call on every route authenticates with an Authentik JWT
+**The server serves its own clients as a read-only bundle, and every client call on every route authenticates with an Authentik JWT
 that the gateway checks. No other scheme exists for clients. On the server-to-server leg, hooks-server forwards the caller's identity to the
 OHS and has no login of its own.**
 
 ### Distribution (option E)
 
-1. **The bundle is built from the image's commit and signed before the image is built.** `build-install` writes `manifest.json` (every file
-   with its sha256, the package version, a `serial` that only goes up, the commit, and a `not_after` date 90 days after the build). CI
-   signs it with `ssh-keygen -Y sign` (namespace `harness-hooks-install`) on protected tags only. Images from `main` carry an unsigned
-   bundle, which `install.sh` refuses. Phase 21 deploys tag images only.
+1. **The bundle is built from the image's commit, and images from `main` and from tags carry the same bundle.** `build-install` writes
+   `manifest.json` (every file with its sha256 and size, the package version, a `serial` that only goes up, the commit and the build
+   time). Nothing signs it, and there is no protected-tag rule for the bundle. Phase 21 still deploys tag images only (its own rule).
 2. **hooks-server serves the bundle read-only.** `GET` and `HEAD` on `/install/<path>` answer only the paths in the manifest, plus the
-   manifest and its signature. There is no upload path and no per-request templating: every served byte is in the signed manifest.
-3. **`install.sh` verifies before it writes.** It verifies the signature against a pinned `allowed_signers` (principal
-   `harness-hooks-release`), refuses an expired manifest and a lower serial, checks each file's sha256, and only then installs into
-   `~/.local/share/harness-hooks/versions/<serial>/`. Every write is a temp file plus a rename.
+   manifest. There is no upload path and no per-request templating: every served byte is in the manifest.
+3. **`install.sh` checks before it writes.** It refuses a serial lower than the installed one (unless `--allow-downgrade`; `--rollback`
+   goes back by hand), checks each file's sha256 and size against the manifest, and only then installs into
+   `~/.local/share/harness-hooks/versions/<serial>/`. Every write is a temp file plus a rename. The sha256 values guard against a corrupt
+   or truncated download; they are not a trust anchor, because the manifest comes from the same server as the files.
 4. **The Claude Code install is a directory marketplace, not a URL marketplace.** It points at `current/claude-marketplace`. No helper runs
    inside Claude, and Claude never fetches code from the server.
-5. **A signed refresh runs at most once a day** (a stamp file), started at each harness's session start, fully detached. It does the same
+5. **A refresh runs at most once a day** (a stamp file), started at each harness's session start, fully detached. It does the same
    checks and leaves `current` unchanged on any failure.
 
 ### Owner decisions (2026-12-18)
@@ -93,9 +97,8 @@ OHS and has no login of its own.**
    configuration error (exit 2).
 3. **No second scheme for clients.** `client.env` has no token key, and the shim never sends `HOOK_TOKEN` when a header helper is
    configured. `HOOK_TOKEN` remains only for the loopback developer install of `scripts/install.ts`, which never runs behind the gateway.
-4. **The SSH signature is for integrity only.** It proves that a bundle came from the release pipeline unchanged. It never grants access.
-   The server never checks it, and the gateway does not know it. `allowed_signers` is a public key, not a credential. A valid signature
-   with no valid JWT still gets `401` at the gateway.
+4. **There is no signature, so the gateway login is the only gate on the bundle.** The bundle is code that runs on each machine, and
+   the Authentik JWT on every `/hooks/install/*` request decides who may download it. A request with no valid JWT gets `401` at the gateway.
 5. **Server to server: the OHS leg forwards the caller's identity, and hooks-server has no login.**
    - The gateway has logged the person in and written `x-eng-uid`, `x-eng-user`, `x-eng-groups` and `x-eng-locale`. hooks-server forwards
      those to the projects-mcp OHS, with the project in the body, as an internal call named by the plain header
@@ -108,29 +111,42 @@ OHS and has no login of its own.**
    - This replaces the machine-token decision first recorded here (G11.10, study R-2026-12-18-02). The eng-platform `OhsRoutes` change and
      the k3s-homelab NetworkPolicy are outside this repository; `HOOKS_SERVER_OHS_TOKEN` is never created.
 
+### Why the bundle is not signed (owner decision, 2026-12-18)
+
+The first version of this ADR signed the manifest with an SSH key held in CI, pinned the public key on each machine and expired the
+manifest after 90 days. The owner dropped it. The reasons:
+
+- Every download is already authenticated with the same Authentik JWT as every other call, and the manifest's sha256 values catch a corrupt
+  download.
+- The signature added key handling (a CI file variable, a pinned `allowed_signers` file on each machine, rotation by hand, a
+  protected-tag-only rule) and protected against nothing that a compromised server could not also do. The bundle is baked into the image
+  at build time, so whoever can change the image can change the bundle, and whoever controls the repository or CI could sign it anyway.
+- `not_after` without a signature protects nothing: whoever can rewrite the manifest can rewrite the date. It is dropped with the signature.
+
 ### Threat boundary
 
-The signature defends against a compromised **server, cluster or registry**: the route is read-only, the bundle is baked in at build time,
-and the install refuses anything that does not verify against a key pinned outside the server (F9).
+The install path trusts the server it downloads from, behind the gateway. A compromised **server, cluster, registry, repository or CI
+pipeline** can serve any client to every machine that installs or refreshes next. Nothing on the machine can tell, because the manifest
+and the files come from the same place. This is accepted for a one-operator lab. A signature checked against a key held outside the server
+is the upgrade if the lab grows (study open question 6, not scheduled); it is not planned.
 
-It does **not** defend against a compromised **repository or CI pipeline**. Whoever can make a protected tag can sign any client, and the
-signing key is a protected CI file variable. This is accepted for a one-operator lab. An offline maintainer signing key is the upgrade
-(study open question 6, not scheduled).
+What still holds: only an authenticated caller can download anything; a corrupt or truncated download is refused (sha256 and size); a
+lower serial is refused unless `--allow-downgrade`, so a stale or replayed manifest does not roll a machine back by accident.
 
 ### Consequences
 
 - Good: a machine with no checkout gets the three harnesses from one command. The clients stay in step with the server image. No secret
   is written to any installed file, and the only credential a machine holds is the one it already has for MCP.
-- Good: a valid signature without a JWT is refused at the gateway, so the signature never acts as a credential.
+- Good: no signing key, no pinned key file, no rotation, no `ssh-keygen` on the machine, and one bundle for `main` and for tags.
 - Cost: hooks-server now serves files, in addition to answering hooks.
 - Cost: every client changes only when the refresh runs, at most daily, or by hand. A blocked refresh leaves a machine on an old version;
   `client_skew` in the server log shows it.
-- Cost: a fresh machine accepts any signed bundle that has not expired, so the manifest needs an expiry.
+- Cost: a machine trusts what the server gives it. A compromised server can serve any client (see "Threat boundary").
 - Cost: Codex needs one `/hooks` approval per machine, and the Codex `hooks.json` must stay byte-stable across versions.
 - Good: hooks-server holds no credential for the OHS. No token source, no rotation, no Authentik egress from the server.
 - Cost: the OHS trusts the forwarded identity and the network. Any pod that can reach the OHS can name any person, so the NetworkPolicy
   (OHS ingress from hooks-server only, hooks-server ingress from the gateway only) is the control, and the operator checks it.
-- Not covered: a compromised repository or CI (above); the Claude plugin cache when Claude runs without the network (it loads installed
+- Not covered: a compromised server, repository or CI (above); the Claude plugin cache when Claude runs without the network (it loads installed
   plugins from its cache).
 
 ### Rules the clients keep
@@ -147,12 +163,12 @@ The decision holds if the acceptance checks in [plan G11](../plans/g11-install-e
 - **A2** policy works through the gateway with the installed client;
 - **A3** with hooks-server at 0 replicas, every session starts and each hook answers `{}` within 5 s;
 - **A4** no `eyJ` JWT is found in any installed file, `client.env`, the plugin cache or the settings;
-- **A5** a tampered bundle, an unsigned `main` bundle and an expired manifest are refused, and the installed version keeps working;
+- **A5** a tampered file and a lower serial are refused, and the installed version keeps working;
 - **A6** a new tag reaches all three harnesses, and `client_skew` goes back to false;
 - **A7** the median hook time is under 500 ms;
 - **A8** through the gateway, `POST /hooks/hook/claude` and `GET /hooks/install/manifest.json` with no token, an expired token, a static
-  string as bearer, or a valid signature file with no JWT all get `401`; a request from outside the NetworkPolicy cannot connect; and the
+  string as bearer all get `401`; a request from outside the NetworkPolicy cannot connect; and the
   hooks-server Deployment has no `HOOK_TOKEN`.
 
-The e2e tests in `packages/hooks-server/test/e2e/` cover the server and the install path with the real server, a test signing key and a
+The e2e tests in `packages/hooks-server/test/e2e/` cover the server and the install path with the real server and a
 prefix-stripping proxy that plays the gateway's part.

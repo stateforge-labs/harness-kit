@@ -80,7 +80,7 @@ lint:shell:
   needs: []
   script:
     - shellcheck --version
-    - shellcheck ci/*.sh ci/lib/*.sh packages/hooks-server/install/*.sh packages/hooks-server/install/harness-hooks packages/hooks-server/scripts/*.sh docs/install-bootstrap.sh
+    - shellcheck ci/*.sh ci/lib/*.sh packages/hooks-server/install/*.sh packages/hooks-server/install/harness-hooks docs/install-bootstrap.sh
 
 lint:typecheck:
   extends: .bun
@@ -130,8 +130,8 @@ build:install:
   extends: .bun
   stage: build
   needs: []
-  # The bun image has no git. The build time is the pipeline's creation time, so not_after is that plus 90 days, and every
-  # job of one pipeline builds the same bytes. CI_COMMIT_SHA gives the commit.
+  # The bun image has no git. The build time is the pipeline's creation time, so every job of one pipeline
+  # builds the same bytes. CI_COMMIT_SHA gives the commit.
   script:
     - export SOURCE_DATE_EPOCH="$(date -u -d "$CI_PIPELINE_CREATED_AT" +%s)"
     - BUN_OPTIONS=--conditions=stateforge-source bun packages/hooks-server/scripts/build-install.ts --out install-bundle
@@ -139,26 +139,6 @@ build:install:
     paths:
       - install-bundle/
     expire_in: 30 days
-
-# Protected tags only: the image build below then carries a signed bundle. Images from main carry an unsigned one,
-# which install.sh refuses. HOOK_INSTALL_SIGNING_KEY is a protected CI file variable holding an ed25519 private key.
-sign:install:
-  image: ${IMAGE_PROXY}/library/node:22.23.3-bookworm
-  tags:
-    - kubernetes
-  stage: build
-  needs:
-    - job: build:install
-      artifacts: true
-  script:
-    - test -n "$HOOK_INSTALL_SIGNING_KEY" || { echo "HOOK_INSTALL_SIGNING_KEY is not set" >&2; exit 1; }
-    - sh packages/hooks-server/scripts/sign-install.sh install-bundle "$HOOK_INSTALL_SIGNING_KEY"
-  artifacts:
-    paths:
-      - install-bundle/
-    expire_in: 30 days
-  rules:
-    - if: $CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED == "true"
 
 build:image:
   needs:
@@ -185,9 +165,6 @@ publish:image:
     - job: test:unit
     - job: build:install
       artifacts: true
-    - job: sign:install
-      artifacts: true
-      optional: true
   variables:
     IMAGE_REF: "${IMAGE_NAME}:main-${CI_PIPELINE_IID}"
     VERIFY_TAG: "main-${CI_PIPELINE_IID}"

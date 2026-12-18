@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { EnvVar, processEnv } from "@stateforge-labs/harness-hooks";
 import { eventually, hookEnvNames, startServer, type RunningServer } from "./harness.ts";
-import { buildBundle, installKit, SIGNATURE_NAMESPACE, SIGNER_PRINCIPAL, type InstallKit } from "./install-kit.ts";
+import { buildBundle, installKit, type InstallKit } from "./install-kit.ts";
 import { fixture, variant } from "./kit.ts";
 
 const RUN_SHIM = join(import.meta.dir, "..", "..", "install", "run-shim.sh");
@@ -90,15 +91,16 @@ describe("e2e: build-install", () => {
     for (const [path, bytes] of ta) expect(tb.get(path)).toBe(bytes);
 
     const manifest = JSON.parse(Buffer.from(ta.get("manifest.json")!, "base64").toString("utf8")) as {
-      schema: number; name: string; version: string; serial: number; commit: string; built_at: string; not_after: string;
+      schema: number; name: string; version: string; serial: number; commit: string; built_at: string;
       files: { path: string; sha256: string; size: number }[];
     };
-    expect(manifest).toMatchObject({ schema: 1, name: "harness-hooks", serial: 7, built_at: "2026-12-18T00:00:00Z", not_after: "2027-03-18T00:00:00Z" });
+    expect(manifest).toMatchObject({ schema: 1, name: "harness-hooks", serial: 7, built_at: "2026-12-18T00:00:00Z" });
+    expect(manifest).not.toHaveProperty("not_after");
     expect(manifest.commit).toMatch(/^[0-9a-f]{40}$/);
     const paths = manifest.files.map((f) => f.path);
     expect(paths).toEqual([...paths].sort());
     expect(paths).not.toContain("manifest.json");
-    expect(paths).not.toContain("manifest.json.sig");
+    expect(ta.has("manifest.json.sig")).toBe(false);
     expect(new Set(paths)).toEqual(new Set([...ta.keys()].filter((p) => p !== "manifest.json")));
     for (const f of manifest.files) {
       const bytes = await readFile(join(a.out, f.path));
@@ -110,12 +112,11 @@ describe("e2e: build-install", () => {
     }
   });
 
-  test("the commit time and the expiry window come from the flags and SOURCE_DATE_EPOCH", async () => {
-    const a = await buildBundle({ serial: 1, epoch: "1000000000", notAfterDays: 1 });
+  test("the build time comes from SOURCE_DATE_EPOCH", async () => {
+    const a = await buildBundle({ serial: 1, epoch: "1000000000" });
     dirs.push(a.root);
-    const manifest = JSON.parse(await readFile(join(a.out, "manifest.json"), "utf8")) as { built_at: string; not_after: string };
+    const manifest = JSON.parse(await readFile(join(a.out, "manifest.json"), "utf8")) as { built_at: string };
     expect(manifest.built_at).toBe("2001-09-09T01:46:40Z");
-    expect(manifest.not_after).toBe("2001-09-10T01:46:40Z");
   });
 
   test("two serials give different plugin versions of <package version>+<serial>, and the manifest carries the serial", async () => {
@@ -159,7 +160,7 @@ describe("e2e: build-install", () => {
     for (const event of ["SessionStart", "SubagentStart", "SubagentStop"]) expect(codex[event]![0]!.matcher).toBeUndefined();
   });
 
-  test("in a CI image with no git the build needs only CI_COMMIT_SHA and SOURCE_DATE_EPOCH, and not_after is that time plus 90 days", async () => {
+  test("in a CI image with no git the build needs only CI_COMMIT_SHA and SOURCE_DATE_EPOCH", async () => {
     const root = await tempDir();
     const noGit = join(root, "empty-path");
     await mkdir(noGit);
@@ -168,25 +169,23 @@ describe("e2e: build-install", () => {
     const built = await run([process.execPath, script, "--out", join(root, "out")], "", { ...env, SOURCE_DATE_EPOCH: "1800000000" });
     expect(built.stderr).toBe("");
     expect(built.code).toBe(0);
-    const manifest = JSON.parse(await readFile(join(root, "out", "manifest.json"), "utf8")) as { serial: number; commit: string; built_at: string; not_after: string };
-    expect(manifest).toMatchObject({ serial: 41, commit: "ab".repeat(20), built_at: "2027-01-15T08:00:00Z", not_after: "2027-04-15T08:00:00Z" });
+    const manifest = JSON.parse(await readFile(join(root, "out", "manifest.json"), "utf8")) as { serial: number; commit: string; built_at: string };
+    expect(manifest).toMatchObject({ serial: 41, commit: "ab".repeat(20), built_at: "2027-01-15T08:00:00Z" });
     const unset = await run([process.execPath, script, "--out", join(root, "out2")], "", env);
     expect(unset.code).toBe(2);
     expect(unset.stderr).toContain("SOURCE_DATE_EPOCH");
     expect(unset.stderr).not.toContain("Executable not found");
   });
 
-  test("the bundle is signed with ssh-keygen under the install namespace, and a changed manifest byte fails the check", async () => {
+  test("the bundle is not signed, and a changed byte in a listed file no longer matches its manifest sha256", async () => {
     const k = await kit(31);
-    const manifest = await readFile(join(k.dir, "manifest.json"));
-    const verify = async (bytes: Uint8Array, namespace = SIGNATURE_NAMESPACE) => {
-      const proc = Bun.spawn(["ssh-keygen", "-Y", "verify", "-f", k.allowedSigners, "-I", SIGNER_PRINCIPAL, "-n", namespace, "-s", join(k.dir, "manifest.json.sig")], { stdin: bytes, stdout: "pipe", stderr: "pipe" });
-      await new Response(proc.stdout).text();
-      return await proc.exited;
-    };
-    expect(await verify(manifest)).toBe(0);
-    expect(await verify(Buffer.from(manifest.toString("utf8").replace('"serial": 31', '"serial": 32')))).not.toBe(0);
-    expect(await verify(manifest, "other-namespace")).not.toBe(0);
+    expect(existsSync(join(k.dir, "manifest.json.sig"))).toBe(false);
+    const manifest = JSON.parse(await readFile(join(k.dir, "manifest.json"), "utf8")) as { files: { path: string; sha256: string }[] };
+    const entry = manifest.files.find((f) => f.path === "install.sh")!;
+    const bytes = await readFile(join(k.dir, "install.sh"));
+    const sha = (data: Uint8Array) => new Bun.CryptoHasher("sha256").update(data).digest("hex");
+    expect(sha(bytes)).toBe(entry.sha256);
+    expect(sha(Buffer.concat([bytes, Buffer.from("# tampered\n")]))).not.toBe(entry.sha256);
   });
 });
 

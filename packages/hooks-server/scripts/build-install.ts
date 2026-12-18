@@ -4,16 +4,13 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { ENG_HOOKS, HOOK_TIMEOUT_S } from "./lib/client-config.ts";
 
-// Build the install bundle that hooks-server serves under /install/: bun scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--not-after-days 90]
-// not_after is the build time (SOURCE_DATE_EPOCH, else the commit time) plus 90 days. Two builds of one commit, serial and time give byte-equal files. Signing is a separate step (sign-install.sh).
+// Build the install bundle that hooks-server serves under /install/: bun scripts/build-install.ts --out <dir> [--serial N] [--commit SHA]
+// built_at is SOURCE_DATE_EPOCH, else the commit time. Two builds of one commit, serial and time give byte-equal files. The bundle is not signed: the gateway authenticates every download, and the manifest sha256 values guard against a corrupt one.
 
-const Flag = { Out: "--out", Serial: "--serial", Commit: "--commit", NotAfterDays: "--not-after-days" } as const;
+const Flag = { Out: "--out", Serial: "--serial", Commit: "--commit" } as const;
 const NAME = "harness-hooks";
 const OWNER = "stateforge-labs";
 const MANIFEST = "manifest.json";
-const SIGNATURE = "manifest.json.sig";
-const DEFAULT_NOT_AFTER_DAYS = 90;
-const SECONDS_PER_DAY = 86_400;
 const STATE_PLACEHOLDER = "@STATE@";
 const VERSION_DEFINE = "__HARNESS_HOOKS_VERSION__";
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
@@ -57,11 +54,10 @@ function git(...args: string[]): string {
   }
 }
 
-const out = option(Flag.Out) ?? fail(`usage: build-install.ts ${Flag.Out} <dir> [${Flag.Serial} N] [${Flag.Commit} SHA] [${Flag.NotAfterDays} 90]`);
+const out = option(Flag.Out) ?? fail(`usage: build-install.ts ${Flag.Out} <dir> [${Flag.Serial} N] [${Flag.Commit} SHA]`);
 const serial = wholeNumber(Flag.Serial, option(Flag.Serial) ?? process.env.CI_PIPELINE_IID ?? "0");
 const commit = (option(Flag.Commit) ?? process.env.CI_COMMIT_SHA ?? git("rev-parse", "HEAD")).toLowerCase();
 if (!COMMIT_PATTERN.test(commit)) fail(`commit must be 40 hex characters, got "${commit}"`);
-const notAfterDays = wholeNumber(Flag.NotAfterDays, option(Flag.NotAfterDays) ?? String(DEFAULT_NOT_AFTER_DAYS));
 const epoch = wholeNumber("SOURCE_DATE_EPOCH", process.env.SOURCE_DATE_EPOCH ?? (git("show", "-s", "--format=%ct", commit) || fail("no build time: set SOURCE_DATE_EPOCH (CI sets it from CI_PIPELINE_CREATED_AT), or run inside a git checkout")));
 const iso = (seconds: number): string => new Date(seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -132,6 +128,6 @@ for (const [path, content] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b 
 }
 await writeFile(
   join(out, MANIFEST),
-  json({ schema: 1, name: NAME, version, serial, commit, built_at: iso(epoch), not_after: iso(epoch + notAfterDays * SECONDS_PER_DAY), files: entries }),
+  json({ schema: 1, name: NAME, version, serial, commit, built_at: iso(epoch), files: entries }),
 );
-console.log(`build-install: ${entries.length} files, ${NAME} ${clientVersion}, commit ${commit.slice(0, 12)}, into ${out} (${MANIFEST} is not signed; ${SIGNATURE} comes from sign-install.sh)`);
+console.log(`build-install: ${entries.length} files, ${NAME} ${clientVersion}, commit ${commit.slice(0, 12)}, into ${out}`);

@@ -10,7 +10,6 @@ import {
   INSTALL_SH,
   install,
   installArgs,
-  makeKey,
   makeMachine,
   serialOf,
   sh,
@@ -21,14 +20,12 @@ import {
 
 afterAll(cleanupAll);
 
-const KEY = makeKey();
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/;
 
 async function fresh(opts: { serial?: number; harnesses?: string[] } = {}) {
   const front = await startFront();
   const m = makeMachine(opts.harnesses);
-  m.signers(KEY);
-  await front.plug(buildBundle({ serial: opts.serial ?? 1, key: KEY }));
+  await front.plug(buildBundle({ serial: opts.serial ?? 1 }));
   return { front, m };
 }
 
@@ -44,7 +41,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const { front, m } = await fresh();
     const r = await install(front, m, []);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain("verified: harness-hooks 0.4.0 serial 1");
+    expect(r.stdout).toContain("checked: harness-hooks 0.4.0 serial 1");
     expect(r.stdout).toContain("re-run with --apply");
     nothingWritten(m);
   });
@@ -197,46 +194,25 @@ describe("e2e: install.sh through the gateway stand-in", () => {
   test("a bundle without a login agent still installs the files but reports that the login was not stored, and exits 1", async () => {
     const front = await startFront();
     const m = makeMachine();
-    m.signers(KEY);
-    await front.plug(buildBundle({ serial: 1, key: KEY, edit: (dir) => rmSync(join(dir, "agent", "harness-hooks.mjs")) }));
+    await front.plug(buildBundle({ serial: 1, edit: (dir) => rmSync(join(dir, "agent", "harness-hooks.mjs")) }));
     const r = await install(front, m);
     expect(r.code).not.toBe(0);
   });
 
   test("an install refused for one of these reasons writes nothing", async () => {
-    const other = makeKey();
-    const cases: Array<{ name: string; setup: (f: Awaited<ReturnType<typeof startFront>>) => Promise<void>; machine?: (m: ReturnType<typeof makeMachine>) => void; error: RegExp }> = [
-      { name: "wrong key", setup: async (f) => f.plug(buildBundle({ serial: 1, key: other })), error: /signature is not valid/ },
-      { name: "wrong namespace", setup: async (f) => f.plug(buildBundle({ serial: 1, key: KEY, namespace: "git" })), error: /signature is not valid/ },
-      { name: "unsigned bundle", setup: async (f) => f.plug(buildBundle({ serial: 1, key: null })), error: /manifest\.json\.sig/ },
-      { name: "expired manifest", setup: async (f) => f.plug(buildBundle({ serial: 1, key: KEY, days: -1 })), error: /expired/ },
-      {
-        name: "manifest changed after signing",
-        setup: async (f) =>
-          f.plug(
-            buildBundle({
-              serial: 1,
-              key: KEY,
-              afterSign: (dir) => writeFileSync(join(dir, "manifest.json"), readFileSync(join(dir, "manifest.json"), "utf8").replace('"version": "0.4.0"', '"version": "0.4.1"')),
-            }),
-          ),
-        error: /signature is not valid/,
-      },
+    const cases: Array<{ name: string; setup: (f: Awaited<ReturnType<typeof startFront>>) => Promise<void>; error: RegExp }> = [
       {
         name: "tampered file",
         setup: async (f) => {
-          await f.plug(buildBundle({ serial: 1, key: KEY }));
+          await f.plug(buildBundle({ serial: 1 }));
           f.tamper("shim/hook-shim.mjs", "// evil\n");
         },
         error: /hook-shim\.mjs does not match/,
       },
-      { name: "missing allowed_signers", setup: async (f) => f.plug(buildBundle({ serial: 1, key: KEY })), machine: (m) => rmSync(join(m.confDir, "allowed_signers")), error: /allowed_signers not found/ },
     ];
     for (const c of cases) {
       const front = await startFront();
       const m = makeMachine();
-      m.signers(KEY);
-      c.machine?.(m);
       await c.setup(front);
       const r = await install(front, m);
       expect({ name: c.name, code: r.code }).toEqual({ name: c.name, code: 1 });
@@ -245,24 +221,11 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     }
   });
 
-  test("an allowed_signers with two keys accepts a bundle signed by either", async () => {
-    const second = makeKey();
-    for (const key of [KEY, second]) {
-      const front = await startFront();
-      const m = makeMachine();
-      m.signers(KEY, second);
-      await front.plug(buildBundle({ serial: 3, key }));
-      const r = await install(front, m);
-      expect(r.code).toBe(0);
-      expect(serialOf(m)).toBe("3");
-    }
-  });
-
   test("a lower serial is refused unless --allow-downgrade; a higher one swaps current and hooks.json stays byte-identical; --rollback restores", async () => {
     const { front, m } = await fresh({ serial: 2 });
     await install(front, m);
     const hooksBefore = readFileSync(join(m.home, ".codex", "hooks.json"));
-    await front.plug(buildBundle({ serial: 1, key: KEY }));
+    await front.plug(buildBundle({ serial: 1 }));
     const lower = await install(front, m);
     expect(lower.code).toBe(1);
     expect(lower.stderr).toContain("lower than the installed serial 2");
@@ -270,7 +233,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const forced = await install(front, m, ["--apply", "--allow-downgrade"]);
     expect(forced.code).toBe(0);
     expect(serialOf(m)).toBe("1");
-    await front.plug(buildBundle({ serial: 3, key: KEY }));
+    await front.plug(buildBundle({ serial: 3 }));
     const up = await install(front, m);
     expect(up.code).toBe(0);
     expect(serialOf(m)).toBe("3");
@@ -291,7 +254,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const { front, m } = await fresh({ serial: 1 });
     await install(front, m);
     const before = snapshot(m.stateDir);
-    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    await front.plug(buildBundle({ serial: 2 }));
     front.fail(["opencode/harness-hooks.js"]);
     const failing = await install(front, m);
     expect(failing.code).toBe(1);
@@ -302,7 +265,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const down = await install(front, m);
     expect(down.code).toBe(1);
     expect(snapshot(m.stateDir)).toBe(before);
-    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    await front.plug(buildBundle({ serial: 2 }));
     if (process.getuid?.() !== 0) {
       chmodSync(m.stateDir, 0o555);
       const locked = await install(front, m);
@@ -496,17 +459,19 @@ describe("e2e: the bootstrap snippet (device flow against the fake Authentik)", 
     front.tamper("install.sh", `#!/bin/sh\ntouch '${marker}'\n`);
     const r = await sh(boot(front, m, "--apply"), m.env);
     expect(r.code).not.toBe(0);
-    expect(r.stderr).toContain("does not match the signed manifest");
+    expect(r.stderr).toContain("does not match the manifest sha256");
     expect(existsSync(marker)).toBe(false);
     nothingWritten(m);
   });
 
-  test("a bundle signed with a key that is not pinned is refused before install.sh is fetched to run", async () => {
+  test("neither the installer nor the bootstrap asks the server for a signature", async () => {
     const { front, m } = await fresh();
-    await front.plug(buildBundle({ serial: 1, key: makeKey() }));
-    const r = await sh(boot(front, m, "--apply"), m.env);
-    expect(r.code).not.toBe(0);
-    nothingWritten(m);
+    const viaInstall = await install(front, m);
+    expect(viaInstall.code).toBe(0);
+    const viaBootstrap = await sh(boot(front, m, "--apply"), m.env);
+    expect(viaBootstrap.code).toBe(0);
+    expect(front.requests.length).toBeGreaterThan(0);
+    expect(front.requests.filter((request) => request.includes(".sig"))).toEqual([]);
   });
 });
 

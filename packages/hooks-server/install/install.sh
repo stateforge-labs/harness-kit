@@ -1,12 +1,12 @@
 #!/bin/sh
-# harness-hooks installer. POSIX sh. Served by hooks-server at /install/install.sh and listed in the signed manifest.
+# harness-hooks installer. POSIX sh. Served by hooks-server at /install/install.sh and listed in the manifest.
 #
 #   sh install.sh --url https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/ [--login-file <f>] [--apply]
 #
-# What it does, in order: gets the access token (from --login-file, else from the login agent), fetches manifest.json and manifest.json.sig, verifies the signature
-# against allowed_signers, refuses an expired manifest or a lower serial, downloads every listed file and checks its
-# sha256, then writes versions/<serial>/, swaps the `current` link and wires the harnesses it finds.
-# The signature is for integrity only. It grants nothing; the gateway authenticates every request (Authentik JWT).
+# What it does, in order: gets the access token (from --login-file, else from the login agent), fetches manifest.json,
+# refuses a lower serial, downloads every listed file and checks its sha256 and size, then writes versions/<serial>/,
+# swaps the `current` link and wires the harnesses it finds. The gateway authenticates every request (Authentik JWT); the
+# sha256 values in the manifest only guard against a corrupt or truncated download. The bundle is not signed.
 # With --login-file it then runs `harness-hooks login --import <file>`, which stores the refresh token and deletes the file.
 #
 # Never written: a token, a JWT, ~/.claude/settings.json (unless --claude-config-dir is given). The access token is in a
@@ -15,8 +15,6 @@ set -eu
 umask 022
 
 PROG=install.sh
-NAMESPACE=harness-hooks-install
-PRINCIPAL=harness-hooks-release
 PLUGIN_KEY=harness-hooks@harness-hooks
 DEFAULT_CLIENT_ID=mcp-gateway
 DEFAULT_ENV_HEADERS='ENG_PROJECT=project,ENG_AGENT_ROLE=role'
@@ -29,8 +27,6 @@ CLIENT_ID=
 LOGIN_FILE=
 IMPORT_FAILED=0
 HARNESSES=
-ALLOWED=
-ALLOWED_GIVEN=0
 APPLY=0
 CHECK=0
 ROLLBACK=0
@@ -63,15 +59,15 @@ trap 'exit 143' TERM HUP
 usage() {
   cat <<'EOF'
 usage: install.sh --url <https base> --issuer <OIDC issuer url> [--client-id <id>] [--login-file <file>]
-                  [--harness claude,codex,opencode] [--allowed-signers <file>] [--claude-config-dir <dir>] [--apply] [--allow-downgrade] [--quiet]
-       install.sh --check [--allowed-signers <file>] [--harness ...] [--claude-config-dir <dir>]
+                  [--harness claude,codex,opencode] [--claude-config-dir <dir>] [--apply] [--allow-downgrade] [--quiet]
+       install.sh --check [--harness ...] [--claude-config-dir <dir>]
        install.sh --rollback [--apply]
        install.sh --refresh [--apply] [--quiet]     (reads HOOK_URL from client.env; the token comes from the login agent)
 
 --login-file is the 0600 file of a bootstrap login ({"access_token","refresh_token","expires_in"}). Without it the
 script asks the login agent for the token (run 'harness-hooks login' first).
 
-Without --apply the script verifies the manifest and prints what it would do. It writes nothing.
+Without --apply the script checks the manifest and prints what it would do. It writes nothing.
 EOF
 }
 
@@ -86,7 +82,6 @@ while [ "$#" -gt 0 ]; do
     --client-id) need_value "$@"; CLIENT_ID=$2; shift 2 ;;
     --login-file) need_value "$@"; LOGIN_FILE=$2; shift 2 ;;
     --harness) need_value "$@"; HARNESSES=$2; shift 2 ;;
-    --allowed-signers) need_value "$@"; ALLOWED=$2; ALLOWED_GIVEN=1; shift 2 ;;
     --claude-config-dir) need_value "$@"; CLAUDE_DIR=$2; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --check) CHECK=1; shift ;;
@@ -105,12 +100,6 @@ case ${HOME:-} in /*) ;; *) die "HOME must be an absolute path" ;; esac
 STATE=${XDG_DATA_HOME:-$HOME/.local/share}/harness-hooks
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks
 CLIENT_ENV=${HOOK_CLIENT_ENV:-$CONF/client.env}
-# The trust anchor the install was made with is recorded under $STATE, so --refresh, --check and --rollback use it too.
-if [ "$ALLOWED_GIVEN" = 0 ] && [ $((CHECK + ROLLBACK + REFRESH)) -gt 0 ] && [ -f "$STATE/allowed-signers" ]; then
-  read -r ALLOWED <"$STATE/allowed-signers" || true
-fi
-[ -n "$ALLOWED" ] || ALLOWED=$CONF/allowed_signers
-case $ALLOWED in /*) ;; *) ALLOWED=$(pwd)/$ALLOWED ;; esac
 case $STATE in *[!A-Za-z0-9._/+@-]*) die "the state directory path has characters this script does not accept: $STATE" ;; esac
 
 # ---------------------------------------------------------------- small helpers
@@ -148,13 +137,6 @@ safe_env_file() {
   [ -z "$(find "$1" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ] || return 1
   se_dir=$(dirname "$1")
   [ -z "$(find "$se_dir" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ] || return 1
-  return 0
-}
-
-safe_signers_file() {
-  [ -f "$1" ] || return 1
-  [ -n "$(find -L "$1" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 1
-  [ -z "$(find -L "$1" -prune -perm -002 -print 2>/dev/null)" ] || return 1
   return 0
 }
 
@@ -218,8 +200,6 @@ if (cmd === "manifest") {
   if (m.name !== NAME) fail("manifest name is not " + NAME);
   if (!Number.isSafeInteger(m.serial) || m.serial < 0) fail("manifest serial is not a non-negative integer");
   if (typeof m.version !== "string" || !/^[0-9A-Za-z.+-]+$/.test(m.version)) fail("manifest version is invalid");
-  const na = typeof m.not_after === "string" ? Date.parse(m.not_after) : NaN;
-  if (!Number.isFinite(na)) fail("manifest not_after is not a date");
   if (!Array.isArray(m.files) || m.files.length === 0) fail("manifest lists no files");
   const seen = new Set();
   const lines = [];
@@ -227,7 +207,7 @@ if (cmd === "manifest") {
     const p = f && f.path;
     if (typeof p !== "string" || p === "" || p.startsWith("/")) fail("manifest has an invalid path");
     for (const seg of p.split("/")) if (seg === "." || seg === ".." || !SEGMENT.test(seg)) fail("manifest path is not accepted: " + p);
-    if (p === "manifest.json" || p === "manifest.json.sig") fail("manifest lists itself");
+    if (p === "manifest.json") fail("manifest lists itself");
     if (seen.has(p)) fail("manifest lists a path twice: " + p);
     seen.add(p);
     if (typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256)) fail("manifest sha256 is invalid for " + p);
@@ -236,8 +216,6 @@ if (cmd === "manifest") {
   }
   out(`serial ${m.serial}`);
   out(`version ${m.version}`);
-  out(`not_after ${m.not_after}`);
-  out(`expired ${na <= Date.now() ? 1 : 0}`);
   for (const l of lines) out(l);
 } else if (cmd === "login-headers") {
   // login-headers <login file> <out file>: the curl header file (0600) for the access token in a bootstrap's login file. Never prints a value.
@@ -363,10 +341,6 @@ fetch() { # <relative path> <out file>
   fi
 }
 
-verify_sig() { # <manifest> <signature>
-  ssh-keygen -Y verify -f "$ALLOWED" -I "$PRINCIPAL" -n "$NAMESPACE" -s "$2" <"$1" >/dev/null 2>&1
-}
-
 installed_serial() {
   is_link=$(readlink "$STATE/current" 2>/dev/null) || return 1
   is_serial=${is_link##*/}
@@ -376,28 +350,26 @@ installed_serial() {
 }
 
 # Compares an installed version directory with a files list (sha size path per line) and, when given, with the
-# manifest and signature bytes.
-tree_matches() { # <dir> <files list> [<manifest> <signature>]
+# manifest bytes.
+tree_matches() { # <dir> <files list> [<manifest>]
   while read -r tm_sha _ tm_path; do
     [ -f "$1/$tm_path" ] && [ ! -L "$1/$tm_path" ] || return 1
     [ "$(sha256_of "$1/$tm_path")" = "$tm_sha" ] || return 1
   done <"$2"
   if [ -n "${3:-}" ]; then
-    cmp -s "$3" "$1/manifest.json" && cmp -s "$4" "$1/manifest.json.sig" || return 1
+    cmp -s "$3" "$1/manifest.json" || return 1
   fi
   return 0
 }
 
-load_manifest() { # <manifest> -> M_SERIAL M_VERSION M_NOT_AFTER M_EXPIRED, $TMP/files.txt
+load_manifest() { # <manifest> -> M_SERIAL M_VERSION, $TMP/files.txt
   js manifest "$1" >"$TMP/manifest.txt" || return 1
-  M_SERIAL=; M_VERSION=; M_NOT_AFTER=; M_EXPIRED=1
+  M_SERIAL=; M_VERSION=
   : >"$TMP/files.txt"
   while read -r lm_kind lm_a lm_b lm_c; do
     case $lm_kind in
       serial) M_SERIAL=$lm_a ;;
       version) M_VERSION=$lm_a ;;
-      not_after) M_NOT_AFTER=$lm_a ;;
-      expired) M_EXPIRED=$lm_a ;;
       file) printf '%s %s %s\n' "$lm_a" "$lm_b" "$lm_c" >>"$TMP/files.txt" ;;
     esac
   done <"$TMP/manifest.txt"
@@ -697,12 +669,9 @@ do_install() {
 
   missing=
   command -v curl >/dev/null 2>&1 || missing="$missing curl"
-  command -v ssh-keygen >/dev/null 2>&1 || missing="$missing ssh-keygen"
   have_sha256 || missing="$missing sha256sum"
   find_runtime || missing="$missing node(22+)-or-bun"
   [ -z "$missing" ] || die "missing:$missing. Nothing was written."
-  [ -f "$ALLOWED" ] || die "allowed_signers not found: $ALLOWED. Nothing was written."
-  safe_signers_file "$ALLOWED" || die "allowed_signers must belong to you and not be world-writable: $ALLOWED"
 
   private_tmp
   write_js
@@ -712,10 +681,7 @@ do_install() {
   get_token
   fetch manifest.json "$TMP/manifest.json" || die "cannot fetch $URL/install/manifest.json. Nothing was written."
   REACHED=1
-  fetch manifest.json.sig "$TMP/manifest.json.sig" || die "cannot fetch $URL/install/manifest.json.sig (is the bundle signed?). Nothing was written."
-  verify_sig "$TMP/manifest.json" "$TMP/manifest.json.sig" || die "the manifest signature is not valid for $ALLOWED (namespace $NAMESPACE). Nothing was written."
   load_manifest "$TMP/manifest.json" || die "the manifest is not valid. Nothing was written."
-  [ "$M_EXPIRED" = 0 ] || die "the manifest expired at $M_NOT_AFTER. Nothing was written."
   for need in install.sh shim/run-shim.sh shim/hook-shim.mjs; do
     has_manifest_file "$need" || die "the manifest does not list $need"
   done
@@ -732,7 +698,7 @@ do_install() {
   fi
 
   if [ "$APPLY" != 1 ]; then
-    say "verified: harness-hooks $M_VERSION serial $M_SERIAL (valid until $M_NOT_AFTER), signed for $PRINCIPAL"
+    say "checked: harness-hooks $M_VERSION serial $M_SERIAL"
     say "would install $(wc -l <"$TMP/files.txt" | tr -d ' ') files into $STATE/versions/$M_SERIAL and point $STATE/current at it"
     say "would write $CLIENT_ENV (HOOK_URL, HOOK_AUTH_ISSUER, HOOK_RUNTIME=$RT), link ~/.local/bin/harness-hooks and wire: $SEL"
     say "re-run with --apply to do it"
@@ -749,13 +715,12 @@ do_install() {
     [ "$(wc -c <"$TMP/stage/$d_path" | tr -d ' ')" = "$d_size" ] || die "$d_path does not match the manifest size. Nothing was written."
   done <"$TMP/files.txt"
   cp "$TMP/manifest.json" "$TMP/stage/manifest.json"
-  cp "$TMP/manifest.json.sig" "$TMP/stage/manifest.json.sig"
   chmod -R u=rwX,go=rX "$TMP/stage"
   if [ -f "$TMP/stage/bin/harness-hooks" ]; then chmod 755 "$TMP/stage/bin/harness-hooks"; fi
 
   CUR=$(installed_serial) || CUR=
   SWAPPED=0
-  if [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$M_SERIAL" "$TMP/files.txt" "$TMP/manifest.json" "$TMP/manifest.json.sig"; then
+  if [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$M_SERIAL" "$TMP/files.txt" "$TMP/manifest.json"; then
     # Nothing to write for the version itself: no lock, no directory touched.
     say "version $M_SERIAL: unchanged"
   else
@@ -773,7 +738,7 @@ do_install() {
     rm -rf "$STATE"/versions/.stage-*
     target=$STATE/versions/$M_SERIAL
     SWAPPED=0
-    if [ -d "$target" ] && tree_matches "$target" "$TMP/files.txt" "$TMP/manifest.json" "$TMP/manifest.json.sig"; then
+    if [ -d "$target" ] && tree_matches "$target" "$TMP/files.txt" "$TMP/manifest.json"; then
       say "version $M_SERIAL: unchanged"
     else
       STAGE_DIR=$STATE/versions/.stage-$$
@@ -801,7 +766,6 @@ do_install() {
   fi
   if [ "$REFRESH" != 1 ]; then write_client_env; fi
   record_file harnesses "$SEL"
-  if [ "$REFRESH" != 1 ]; then record_file allowed-signers "$ALLOWED"; fi
   if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
   rm -f "$STATE/no-runtime"
 
@@ -827,16 +791,13 @@ do_install() {
 
 do_rollback() {
   missing=
-  command -v ssh-keygen >/dev/null 2>&1 || missing="$missing ssh-keygen"
   have_sha256 || missing="$missing sha256sum"
   find_runtime || missing="$missing node(22+)-or-bun"
   [ -z "$missing" ] || die "missing:$missing. Nothing was changed."
-  [ -f "$ALLOWED" ] || die "allowed_signers not found: $ALLOWED"
   private_tmp
   write_js
   prev=$(readlink "$STATE/previous" 2>/dev/null) || die "there is no previous version to roll back to"
   [ -d "$STATE/$prev" ] || die "the previous version $prev is missing"
-  verify_sig "$STATE/$prev/manifest.json" "$STATE/$prev/manifest.json.sig" || die "the previous version's signature is not valid. Nothing was changed."
   load_manifest "$STATE/$prev/manifest.json" || die "the previous manifest is not valid"
   tree_matches "$STATE/$prev" "$TMP/files.txt" || die "the previous version does not match its manifest. Nothing was changed."
   CUR=$(installed_serial) || die "nothing is installed"
@@ -849,7 +810,7 @@ do_rollback() {
   link_swap current "$prev"
   lock_release
   say "rolled back: current is now serial $M_SERIAL; previous is serial $CUR."
-  say "the next refresh installs the newer signed version again unless the server serves this one."
+  say "the next refresh installs the newer version again unless the server serves this one."
   select_harnesses
   if wants claude; then say "claude: run 'claude plugin update $PLUGIN_KEY' to pick up the rolled back plugin."; fi
 }
@@ -863,7 +824,6 @@ note() { printf 'note: %s\n' "$*"; }
 
 do_check() {
   missing=
-  command -v ssh-keygen >/dev/null 2>&1 || missing="$missing ssh-keygen"
   have_sha256 || missing="$missing sha256sum"
   find_runtime || missing="$missing node(22+)-or-bun"
   [ -z "$missing" ] || { printf 'FAIL: missing:%s\n' "$missing"; exit 1; }
@@ -877,16 +837,8 @@ do_check() {
     exit 1
   fi
   vdir=$STATE/versions/$CUR
-  if [ ! -f "$ALLOWED" ]; then
-    bad "allowed_signers not found: $ALLOWED"
-  elif verify_sig "$vdir/manifest.json" "$vdir/manifest.json.sig"; then
-    ok "manifest signature (serial $CUR)"
-  else
-    bad "the installed manifest signature is not valid for $ALLOWED"
-  fi
   if load_manifest "$vdir/manifest.json"; then
-    if tree_matches "$vdir" "$TMP/files.txt"; then ok "all $(wc -l <"$TMP/files.txt" | tr -d ' ') files match the manifest"; else bad "an installed file differs from the signed manifest"; fi
-    [ "$M_EXPIRED" = 0 ] || note "the installed manifest expired at $M_NOT_AFTER; a refresh is overdue"
+    if tree_matches "$vdir" "$TMP/files.txt"; then ok "all $(wc -l <"$TMP/files.txt" | tr -d ' ') files match the manifest"; else bad "an installed file differs from the manifest"; fi
   else
     bad "the installed manifest is not valid"
   fi
@@ -929,7 +881,7 @@ do_check() {
     fi
   fi
   [ "$CHECK_FAILS" = 0 ] || exit 1
-  ok "harness-hooks $M_VERSION serial $CUR is installed and matches the signed manifest"
+  ok "harness-hooks $M_VERSION serial $CUR is installed and matches the manifest"
 }
 
 if [ "$CHECK" = 1 ]; then

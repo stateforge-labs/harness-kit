@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { Header, InstallReply, Status } from "./constants.ts";
 
 const MANIFEST = "manifest.json";
-const SIGNATURE = "manifest.json.sig";
 const SCHEMA = 1;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const BUNDLE_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
@@ -18,7 +17,6 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   js: "text/javascript; charset=utf-8",
   mjs: "text/javascript; charset=utf-8",
   sh: "text/plain; charset=utf-8",
-  sig: "text/plain; charset=utf-8",
   tmpl: "text/plain; charset=utf-8",
   md: "text/plain; charset=utf-8",
 };
@@ -92,7 +90,7 @@ function parseManifest(text: string): { version: string; entries: Entry[] } {
   const entries = files.map((item): Entry => {
     if (!isRecord(item)) throw new Error(InstallReply.BadManifest("a file entry must be an object"));
     const { path, sha256, size } = item;
-    if (typeof path !== "string" || !BUNDLE_PATH.test(path) || !isSegmentSafe(path) || path === MANIFEST || path === SIGNATURE) {
+    if (typeof path !== "string" || !BUNDLE_PATH.test(path) || !isSegmentSafe(path) || path === MANIFEST) {
       throw new Error(InstallReply.BadManifest("a file path is not allowed"));
     }
     if (seen.has(path)) throw new Error(InstallReply.BadManifest(`${path} is listed twice`));
@@ -107,7 +105,7 @@ function parseManifest(text: string): { version: string; entries: Entry[] } {
 /**
  * Reads `dir`, checks every file against `manifest.json` and keeps the bytes in memory, so what is served is what was
  * checked. Any problem (no directory, a bad manifest, a file that differs) gives `ok: false` with a reason; the caller
- * then serves nothing. The signature file is served when present but never checked here: it is for the clients.
+ * then serves nothing. The bundle is not signed; the gateway authenticates every request.
  */
 export async function loadInstallBundle(dir: string): Promise<InstallLoad> {
   try {
@@ -115,8 +113,6 @@ export async function loadInstallBundle(dir: string): Promise<InstallLoad> {
     const { version, entries } = parseManifest(new TextDecoder().decode(manifest));
     const files = new Map<string, InstallFile>();
     files.set(MANIFEST, { bytes: manifest, sha256: sha256Of(manifest), contentType: contentTypeOf(MANIFEST), cacheControl: CACHE_CONTROL });
-    const signature = await readRegular(dir, SIGNATURE).catch(() => null);
-    if (signature !== null) files.set(SIGNATURE, { bytes: signature, sha256: sha256Of(signature), contentType: contentTypeOf(SIGNATURE), cacheControl: CACHE_CONTROL });
     for (const entry of entries) {
       const bytes = await readRegular(dir, entry.path);
       const sha256 = sha256Of(bytes);
