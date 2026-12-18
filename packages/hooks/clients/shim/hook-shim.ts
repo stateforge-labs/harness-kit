@@ -2,9 +2,9 @@ import { encodeHookOutput, type HookOutputRules } from "../../src/adapters/hook-
 import { output as claudeOutput } from "../../src/adapters/claude/output.ts";
 import { output as codexOutput } from "../../src/adapters/codex/output.ts";
 import { Harness } from "../../src/core/event.ts";
-import { shimEnv, type ShimEnv } from "../../src/env.ts";
+import { clientVersion, shimEnv, type ShimEnv } from "../../src/env.ts";
 import { envClaimHeaders, forgetHelperHeaders, helperHeaders } from "./headers.ts";
-import { BEARER_PREFIX, HEADER_AUTHORIZATION, HEADER_CONTENT_TYPE, HELPER_FAILED, JSON_CONTENT_TYPE, TIMEOUT_ERROR_NAME } from "./headers-constants.ts";
+import { BEARER_PREFIX, CLIENT_PRODUCT, HEADER_AUTHORIZATION, HEADER_CLIENT, HEADER_CONTENT_TYPE, HELPER_FAILED, JSON_CONTENT_TYPE, TIMEOUT_ERROR_NAME } from "./headers-constants.ts";
 
 const HARNESS_FLAG = "--harness";
 const HARNESS_PATTERN = /^[a-z0-9-]+$/;
@@ -39,6 +39,7 @@ async function requestHeaders(env: ShimEnv, deadline: number): Promise<Headers> 
     for (const [name, value] of Object.entries(extra)) headers.set(name, value);
   }
   for (const [name, value] of Object.entries(envClaimHeaders(env))) headers.set(name, value);
+  headers.set(HEADER_CLIENT, `${CLIENT_PRODUCT}/${clientVersion()}`);
   return headers;
 }
 

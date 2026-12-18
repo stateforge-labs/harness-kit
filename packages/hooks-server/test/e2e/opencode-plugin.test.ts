@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import plugin from "@stateforge-labs/harness-hooks/opencode-plugin";
 import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { EnvVar, setEnv } from "@stateforge-labs/harness-hooks";
@@ -35,9 +38,11 @@ function fakeCtx() {
 }
 
 let open: RunningServer;
+const sandboxData = mkdtempSync(join(tmpdir(), "oc-plugin-"));
 let guarded: RunningServer;
 const restores: Array<() => void> = [];
 beforeAll(async () => {
+  restores.push(setEnv({ [EnvVar.XdgDataHome]: sandboxData, [EnvVar.ClientEnvFile]: join(sandboxData, "none.env") }));
   open = await startServer();
   guarded = await startServer({ [EnvVar.HookToken]: SECRET });
 });

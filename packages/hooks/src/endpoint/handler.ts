@@ -16,6 +16,8 @@ export type HookHandler = (req: Request) => Promise<Response>;
 export interface HandledHook {
   payload: Record<string, unknown>;
   handled: Handled;
+  /** The request's `x-hook-client` header, untrusted and unvalidated; `undefined` when absent. */
+  client?: string;
 }
 
 export interface HookHandlerOptions {
@@ -34,6 +36,7 @@ export interface HookHandlerOptions {
   install?: InstallOptions;
 }
 
+const CLIENT_HEADER = "x-hook-client";
 const text = (body: string, status: number) => new Response(body, { status });
 
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
@@ -146,7 +149,7 @@ export function createHookHandler(options: HookHandlerOptions): HookHandler {
       claims: readClaims(req, claimNames),
       budgetMs,
     });
-    void notify(onHandled, { payload, handled });
+    void notify(onHandled, { payload, handled, client: req.headers.get(CLIENT_HEADER) ?? undefined });
     return Response.json(handled.body);
   };
 }
