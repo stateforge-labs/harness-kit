@@ -64,10 +64,10 @@ export class UsageJoiner {
   }
 
   observe(event: UsageEvent): void {
-    const identity = event.identity;
-    if (!identity) return;
     const now = this.#now();
     this.#sweep(now);
+    const identity = event.identity;
+    if (!identity) return;
     if (event.kind === Kind.PreTool && isAgentTool(event.payload)) this.#preTool(event, identity, now);
     else if (event.kind === Kind.PostTool && isAgentTool(event.payload)) this.#postTool(event, identity, now);
     else if (event.kind === Kind.SubagentStart) this.#subagentStart(event, identity, now);

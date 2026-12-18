@@ -129,8 +129,10 @@ export class HttpUsageSink {
         this.#dropped++;
         return;
       }
-      const headers = { ...identityHeaders(identity), [IdentityHeader.Uid]: clean.uid };
-      this.#queue.push({ record: clean, headers, person: JSON.stringify(headers) });
+      const headers: Record<string, string> = { ...identityHeaders(identity), [IdentityHeader.Uid]: clean.uid };
+      const groups = headers[IdentityHeader.Groups]?.split(",").sort().join(",") ?? null;
+      const person = JSON.stringify([clean.uid, headers[IdentityHeader.User] ?? null, groups, headers[IdentityHeader.Locale] ?? null]);
+      this.#queue.push({ record: clean, headers, person });
       if (this.#queue.length >= this.#batchSize) void this.#flush();
     } catch {}
   }

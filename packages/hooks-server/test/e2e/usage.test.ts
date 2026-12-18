@@ -73,6 +73,7 @@ interface Hit {
   path: string;
   headers: Headers;
   status: number;
+  at: number;
   records: Record<string, unknown>[];
   body: string;
 }
@@ -91,7 +92,7 @@ function fakeService(script: (index: number) => number | Promise<number> = () =>
     hostname: "127.0.0.1",
     async fetch(req) {
       const body = await req.text();
-      const hit: Hit = { path: new URL(req.url).pathname, headers: req.headers, status: 0, records: JSON.parse(body).records, body };
+      const hit: Hit = { path: new URL(req.url).pathname, headers: req.headers, status: 0, at: Date.now(), records: JSON.parse(body).records, body };
       hits.push(hit);
       hit.status = await script(hits.length - 1);
       const answer = hit.status === OK ? STORED_STATUS_BODY(hit.records) : null;
@@ -303,17 +304,35 @@ describe("e2e: agent usage join", () => {
   });
 
   test("the timer sends every queued person's batch in one tick, not one person per tick", async () => {
+    const tickMs = 1500;
+    const tryOnce = async () => {
+      const svc = service();
+      const { post } = await usageServer(svc, { TEST_USAGE_BATCH_SIZE: "50", TEST_USAGE_FLUSH_MS: String(tickMs) });
+      await post(preTool(session(), "toolu_t1", { __test_verdict: "deny" }));
+      await post(preTool(session(), "toolu_t2", { __test_uid: OTHER_UID, __test_verdict: "deny" }));
+      const bothPostedAt = Date.now();
+      await eventually(async () => (svc.accepted().length === 2 ? true : undefined));
+      const [a, b] = svc.hits;
+      return { svc, split: (a?.at ?? 0) < bothPostedAt, gap: (b?.at ?? 0) - (a?.at ?? 0) };
+    };
+    let run = await tryOnce();
+    for (let i = 0; i < 3 && run.split; i++) run = await tryOnce();
+    expect(run.split).toBe(false);
+    expect(run.gap).toBeLessThan(tickMs / 2);
+    expect(run.svc.hits.map((h) => h.headers.get("x-eng-uid")).sort()).toEqual([UID, OTHER_UID].sort());
+  });
+
+  test("an identity value that cannot be sent as a header is left out, and the batch is still stored", async () => {
     const svc = service();
-    const { post } = await usageServer(svc, { TEST_USAGE_BATCH_SIZE: "50", TEST_USAGE_FLUSH_MS: "1500" });
-    const first = session();
-    const second = session();
-    await post(preTool(first, "toolu_t1", { __test_verdict: "deny" }));
-    await post(preTool(second, "toolu_t2", { __test_uid: OTHER_UID, __test_verdict: "deny" }));
-    await eventually(async () => (svc.hits.length >= 1 ? true : undefined));
-    const firstAt = Date.now();
-    await eventually(async () => (svc.accepted().length === 2 ? true : undefined));
-    expect(Date.now() - firstAt).toBeLessThan(1000);
-    expect(svc.hits.map((h) => h.headers.get("x-eng-uid")).sort()).toEqual([UID, OTHER_UID].sort());
+    const { post } = await usageServer(svc);
+    const s = session();
+    await post(preTool(s, "toolu_ctl", { __test_user: "name\u0001x", __test_groups: ["eng", "bad\u007f"], __test_locale: "es", __test_verdict: "deny" }));
+    await landed(svc, s, 1);
+    const hit = svc.hits.find((h) => h.records.some((r) => r.session_key === sha(s)));
+    expect(hit?.status).toBe(OK);
+    expect(hit?.headers.get("x-eng-user")).toBeNull();
+    expect(hit?.headers.get("x-eng-groups")).toBe("eng");
+    expect(hit?.headers.get("x-eng-locale")).toBe("es");
   });
 
   test("a queued batch is flushed by the timer when flushMs elapses", async () => {
