@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { ENG_HOOKS, HOOK_TIMEOUT_S } from "./lib/client-config.ts";
 
 // Build the install bundle that hooks-server serves under /install/: bun scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--not-after-days 90]
-// Two builds of one commit, serial and time give byte-equal files. Signing is a separate step (sign-install.sh).
+// not_after is the build time (SOURCE_DATE_EPOCH, else the commit time) plus 90 days. Two builds of one commit, serial and time give byte-equal files. Signing is a separate step (sign-install.sh).
 
 const Flag = { Out: "--out", Serial: "--serial", Commit: "--commit", NotAfterDays: "--not-after-days" } as const;
 const NAME = "harness-hooks";
@@ -45,9 +45,14 @@ function option(name: string): string | undefined {
 
 const wholeNumber = (name: string, text: string): number => (/^(0|[1-9][0-9]*)$/.test(text) ? Number(text) : fail(`${name} must be a whole number, got "${text}"`));
 
+// Git is only a fallback: a CI image without it sets CI_COMMIT_SHA and SOURCE_DATE_EPOCH, and then this is never called.
 function git(...args: string[]): string {
-  const run = Bun.spawnSync(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "pipe" });
-  return run.exitCode === 0 ? run.stdout.toString().trim() : "";
+  try {
+    const run = Bun.spawnSync(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "pipe" });
+    return run.exitCode === 0 ? run.stdout.toString().trim() : "";
+  } catch {
+    return "";
+  }
 }
 
 const out = option(Flag.Out) ?? fail(`usage: build-install.ts ${Flag.Out} <dir> [${Flag.Serial} N] [${Flag.Commit} SHA] [${Flag.NotAfterDays} 90]`);
@@ -55,7 +60,7 @@ const serial = wholeNumber(Flag.Serial, option(Flag.Serial) ?? process.env.CI_PI
 const commit = (option(Flag.Commit) ?? process.env.CI_COMMIT_SHA ?? git("rev-parse", "HEAD")).toLowerCase();
 if (!COMMIT_PATTERN.test(commit)) fail(`commit must be 40 hex characters, got "${commit}"`);
 const notAfterDays = wholeNumber(Flag.NotAfterDays, option(Flag.NotAfterDays) ?? String(DEFAULT_NOT_AFTER_DAYS));
-const epoch = wholeNumber("SOURCE_DATE_EPOCH", process.env.SOURCE_DATE_EPOCH ?? (git("show", "-s", "--format=%ct", commit) || fail("no commit time; set SOURCE_DATE_EPOCH")));
+const epoch = wholeNumber("SOURCE_DATE_EPOCH", process.env.SOURCE_DATE_EPOCH ?? (git("show", "-s", "--format=%ct", commit) || fail("no build time: set SOURCE_DATE_EPOCH (CI sets it from CI_PIPELINE_CREATED_AT), or run inside a git checkout")));
 const iso = (seconds: number): string => new Date(seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 const version = (JSON.parse(await readFile(sources.hooksPackage, "utf8")) as { version: string }).version;
@@ -91,7 +96,7 @@ const codexHooks: Record<string, unknown[]> = {};
 const claudeHooks: Record<string, unknown[]> = {};
 for (const { event, matcher } of ENG_HOOKS) {
   const group = (handler: Record<string, unknown>) => [{ ...(matcher ? { matcher } : {}), hooks: [handler] }];
-  codexHooks[event] = [{ hooks: [{ type: "command", command: `sh ${STATE_PLACEHOLDER}/current/shim/run-shim.sh codex ${event}` }] }];
+  codexHooks[event] = group({ type: "command", command: `sh ${STATE_PLACEHOLDER}/current/shim/run-shim.sh codex ${event}` });
   claudeHooks[event] = group({ type: "command", command: "sh", args: ["${CLAUDE_PLUGIN_ROOT}/shim/run-shim.sh", "claude", event], timeout: HOOK_TIMEOUT_S });
 }
 add("codex/hooks.json.tmpl", json({ hooks: codexHooks }));

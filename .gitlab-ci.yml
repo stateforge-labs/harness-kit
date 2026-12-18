@@ -80,7 +80,7 @@ lint:shell:
   needs: []
   script:
     - shellcheck --version
-    - shellcheck ci/*.sh ci/lib/*.sh
+    - shellcheck ci/*.sh ci/lib/*.sh packages/hooks-server/install/*.sh packages/hooks-server/scripts/*.sh docs/install-bootstrap.sh
 
 lint:typecheck:
   extends: .bun
@@ -130,7 +130,10 @@ build:install:
   extends: .bun
   stage: build
   needs: []
+  # The bun image has no git. The build time is the pipeline's creation time, so not_after is that plus 90 days, and every
+  # job of one pipeline builds the same bytes. CI_COMMIT_SHA gives the commit.
   script:
+    - export SOURCE_DATE_EPOCH="$(date -u -d "$CI_PIPELINE_CREATED_AT" +%s)"
     - BUN_OPTIONS=--conditions=stateforge-source bun packages/hooks-server/scripts/build-install.ts --out install-bundle
   artifacts:
     paths:

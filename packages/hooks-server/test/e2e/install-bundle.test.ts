@@ -50,7 +50,7 @@ async function tree(dir: string): Promise<Map<string, string>> {
 
 function cleanEnv(extra: Record<string, string>): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...processEnv() };
-  for (const k of Object.keys(env)) if (hookEnvNames.has(k) || k.startsWith("XDG_") || k === "CLAUDE_PLUGIN_ROOT") delete env[k];
+  for (const k of Object.keys(env)) if (hookEnvNames.has(k) || k.startsWith("XDG_") || k === "CLAUDE_PLUGIN_ROOT" || k === "SOURCE_DATE_EPOCH" || k.startsWith("CI_")) delete env[k];
   return { ...env, ...extra };
 }
 
@@ -141,11 +141,39 @@ describe("e2e: build-install", () => {
     const a = await readFile(join(one.out, "codex/hooks.json.tmpl"), "utf8");
     expect(a).toBe(await readFile(join(two.out, "codex/hooks.json.tmpl"), "utf8"));
     expect(a).not.toContain("Worktree");
-    const hooks = (JSON.parse(a) as { hooks: Record<string, { hooks: { type: string; command: string }[] }[]> }).hooks;
+    const hooks = (JSON.parse(a) as { hooks: Record<string, { matcher?: string; hooks: { type: string; command: string }[] }[]> }).hooks;
     expect(Object.keys(hooks).sort()).toEqual(ENG_EVENTS);
     for (const [event, groups] of Object.entries(hooks)) {
       expect(groups[0]!.hooks).toEqual([{ type: "command", command: `sh @STATE@/current/shim/run-shim.sh codex ${event}` }]);
     }
+  });
+
+  test("the Codex template carries the same tool matchers as the Claude plugin, so other tool calls cost nothing", async () => {
+    const k = await buildBundle({ serial: 23 });
+    dirs.push(k.root);
+    const codex = (JSON.parse(await readFile(join(k.out, "codex/hooks.json.tmpl"), "utf8")) as PluginHooks).hooks;
+    const claude = (JSON.parse(await readFile(join(k.out, PLUGIN, "hooks/hooks.json"), "utf8")) as PluginHooks).hooks;
+    for (const event of ENG_EVENTS) expect({ event, matcher: codex[event]![0]!.matcher }).toEqual({ event, matcher: claude[event]![0]!.matcher });
+    expect(codex.PreToolUse![0]!.matcher).toBe("Agent|Bash");
+    expect(codex.PostToolUse![0]!.matcher).toBe("Agent");
+    for (const event of ["SessionStart", "SubagentStart", "SubagentStop"]) expect(codex[event]![0]!.matcher).toBeUndefined();
+  });
+
+  test("in a CI image with no git the build needs only CI_COMMIT_SHA and SOURCE_DATE_EPOCH, and not_after is that time plus 90 days", async () => {
+    const root = await tempDir();
+    const noGit = join(root, "empty-path");
+    await mkdir(noGit);
+    const env = { PATH: noGit, BUN_OPTIONS: "--conditions=stateforge-source", CI_PIPELINE_IID: "41", CI_COMMIT_SHA: "ab".repeat(20) };
+    const script = join(import.meta.dir, "..", "..", "scripts", "build-install.ts");
+    const built = await run([process.execPath, script, "--out", join(root, "out")], "", { ...env, SOURCE_DATE_EPOCH: "1800000000" });
+    expect(built.stderr).toBe("");
+    expect(built.code).toBe(0);
+    const manifest = JSON.parse(await readFile(join(root, "out", "manifest.json"), "utf8")) as { serial: number; commit: string; built_at: string; not_after: string };
+    expect(manifest).toMatchObject({ serial: 41, commit: "ab".repeat(20), built_at: "2027-01-15T08:00:00Z", not_after: "2027-04-15T08:00:00Z" });
+    const unset = await run([process.execPath, script, "--out", join(root, "out2")], "", env);
+    expect(unset.code).toBe(2);
+    expect(unset.stderr).toContain("SOURCE_DATE_EPOCH");
+    expect(unset.stderr).not.toContain("Executable not found");
   });
 
   test("the bundle is signed with ssh-keygen under the install namespace, and a changed manifest byte fails the check", async () => {
