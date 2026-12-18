@@ -30,6 +30,9 @@ const valueOf = (req: Request, name: string): string | null => {
   return value === "" ? null : value;
 };
 
+/** The JSON content-type check guards a body, so it applies to `POST` only; a `GET` or `HEAD` has none. */
+const hasJsonBody = (req: Request): boolean => req.method !== "POST" || JSON_CONTENT_TYPE.test(req.headers.get(Header.ContentType) ?? "");
+
 const boundedUser = (value: string | null): string | null => (value !== null && value.length <= USER_MAX_LENGTH ? value : null);
 
 const boundedLocale = (value: string | null): string | null => (value !== null && LOCALE_PATTERN.test(value) ? value : null);
@@ -45,7 +48,7 @@ function trustedProxy(headers: TrustedHeaders): Admit {
   return (req) => {
     const uid = valueOf(req, headers.uid);
     if (uid === null || !UID_PATTERN.test(uid)) return refuse(Reply.Unauthorized, Status.Unauthorized);
-    if (!JSON_CONTENT_TYPE.test(req.headers.get(Header.ContentType) ?? "")) return refuse(Reply.ExpectedJsonContentType, Status.UnsupportedMediaType);
+    if (!hasJsonBody(req)) return refuse(Reply.ExpectedJsonContentType, Status.UnsupportedMediaType);
     return {
       refused: null,
       identity: { uid, user: boundedUser(valueOf(req, headers.user)), groups: groupsOf(req, headers.groups), locale: boundedLocale(valueOf(req, headers.locale)) },
@@ -64,7 +67,7 @@ export function createAdmission(config: AdmissionConfig): Admit {
   return (req) => {
     const host = req.headers.get(Header.Host);
     if (host !== null && !isLoopbackHost(host)) return refuse(Reply.ForbiddenHost, Status.Forbidden);
-    if (!JSON_CONTENT_TYPE.test(req.headers.get(Header.ContentType) ?? "")) return refuse(Reply.ExpectedJsonContentType, Status.UnsupportedMediaType);
+    if (!hasJsonBody(req)) return refuse(Reply.ExpectedJsonContentType, Status.UnsupportedMediaType);
     return { refused: null };
   };
 }

@@ -2,6 +2,7 @@ import { Harness } from "../core/event.ts";
 
 export const HOOK_ROUTE = /^\/hook(?:\/([^/]+))?$/;
 export const HEALTH_PATH = "/healthz";
+export const INSTALL_ROUTE = /^\/install(?:\/(.*))?$/;
 export const DEFAULT_HARNESS = Harness.Claude;
 export const LOOPBACK_NAME = "localhost";
 export const JSON_CONTENT_TYPE = /^application\/json\b/i;
@@ -24,10 +25,15 @@ export const Header = {
   ContentLength: "content-length",
   Host: "host",
   Connection: "connection",
+  CacheControl: "cache-control",
+  ETag: "etag",
+  IfNoneMatch: "if-none-match",
+  ContentTypeOptions: "x-content-type-options",
 } as const;
 
 export const Status = {
   Ok: 200,
+  NotModified: 304,
   BadRequest: 400,
   Unauthorized: 401,
   Forbidden: 403,
@@ -62,4 +68,12 @@ export const Failure = {
   BadAddress: "serve: the server did not report a TCP address",
   BadClaimName: "createHookHandler: a claim name must be 1 to 32 characters of a-z, 0-9, _ or -",
   BadBudget: "createHookHandler: budgetMs must be a whole number of 0 or more (0 turns the budget off)",
+} as const;
+
+export const InstallReply = {
+  NotFound: "not found",
+  BadManifest: (why: string) => `install manifest: ${why}`,
+  Mismatch: (path: string) => `install bundle: ${path} differs from manifest.json`,
+  NotRegular: (path: string) => `install bundle: ${path} is not a regular file`,
+  TooLarge: (path: string) => `install bundle: ${path} is too large`,
 } as const;

@@ -3,6 +3,7 @@ import { pluginEnv } from "../../src/env.ts";
 import type { PluginContext } from "./context.ts";
 import { keepGoing } from "./continues.ts";
 import { forward } from "./forward.ts";
+import { startRefresh } from "./refresh.ts";
 import { FORWARDED_EVENTS, FORWARDED_HOOKS, RULES_HOOK, splitHook } from "./hooks.ts";
 import { addRules, noteSession } from "./session-rules.ts";
 
@@ -53,6 +54,7 @@ async function subscribe(ctx: PluginContext): Promise<void> {
 export default {
   id: PLUGIN_ID,
   async setup(ctx: PluginContext): Promise<void> {
+    startRefresh();
     register(ctx);
     await subscribe(ctx);
   },
