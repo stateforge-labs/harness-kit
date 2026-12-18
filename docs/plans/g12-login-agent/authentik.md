@@ -98,3 +98,16 @@ the blueprint first applies, the flow already exists with this slug, so the blue
 - Refresh-token rotation on provider 34 is still unconfirmed (needs a person to log in). The agent stores whatever
   refresh token comes back.
 - A full device login with a person was not run.
+
+## Update 2026-12-18: access_code_validity
+
+Changed through the API on provider `mcp-gateway` (pk 34), approved by the owner:
+
+| Field | Before | After |
+| --- | --- | --- |
+| `access_code_validity` | `minutes=1` | `minutes=5` |
+
+Read back: `minutes=5`; `grant_types`, token validities, redirect URIs and authorization flow unchanged.
+`POST /application/o/device/` now answers `expires_in` **300** (was 60), `interval` 5. So the note above about a 60 s
+limit no longer holds: the user has 5 min. The blueprint in k3s-homelab MR !1785 records this value and the device
+grant, flow and brand slot (no apply triggered).
