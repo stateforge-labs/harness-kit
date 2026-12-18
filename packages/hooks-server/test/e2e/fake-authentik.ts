@@ -67,6 +67,11 @@ export class FakeAuthentik {
     return text;
   }
 
+  /** The scope of each token request, in order (undefined when a request had none). */
+  get scopes(): (string | undefined)[] {
+    return this.requests.map((r) => r.form.scope);
+  }
+
   /** The three settings that point a hooks-server at this endpoint. */
   env(): Record<string, string> {
     return {

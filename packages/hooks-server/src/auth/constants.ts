@@ -1,5 +1,6 @@
 export const GRANT_TYPE = "client_credentials";
 export const ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+export const DEFAULT_TOKEN_SCOPE = "openid ohs-caller";
 export const BEARER_PREFIX = "Bearer ";
 export const FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
 export const TOKEN_REFRESH_MARGIN_S = 60;
@@ -15,6 +16,7 @@ export const FormField = {
   ClientId: "client_id",
   AssertionType: "client_assertion_type",
   Assertion: "client_assertion",
+  Scope: "scope",
 } as const;
 
 export const AuthMessage = {
