@@ -99,7 +99,7 @@ The signature defends against a compromised **server, cluster or registry**: the
 and the install refuses anything that does not verify against a key pinned outside the server (F9).
 
 It does **not** defend against a compromised **repository or CI pipeline**. Whoever can make a protected tag can sign any client, and the
-signing key is a protected, masked CI variable. This is accepted for a one-operator lab. An offline maintainer signing key is the upgrade
+signing key is a protected CI file variable. This is accepted for a one-operator lab. An offline maintainer signing key is the upgrade
 (study open question 6, not scheduled).
 
 ### Consequences

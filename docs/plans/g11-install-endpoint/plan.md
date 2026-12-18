@@ -186,7 +186,7 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   (F5).
 - **CI order** (F17):
   1. `build:install` runs in every pipeline.
-  2. On protected tags only, `sign:install` adds `manifest.json.sig`, using a protected, masked CI file variable.
+  2. On protected tags only, `sign:install` adds `manifest.json.sig`, using a protected CI file variable.
   3. The image build copies `install/` into the image after that.
   4. Images from `main` carry an unsigned bundle, which `install.sh` refuses. Phase 21 deploys tag images only.
 - **E2e tests:**
@@ -433,7 +433,7 @@ Proposed replacement, for the eng-platform owner to apply in `plan.md` section 2
 ## Risks
 
 - **R-G11-1: a compromised repository or CI pipeline signs malicious clients** (F9). The signature does not cover this.
-  - Mitigation: protected tags and a protected, masked key variable.
+  - Mitigation: protected tags and a protected file variable for the key.
   - Accepted for a one-operator lab. An offline maintainer key is the upgrade.
 - **R-G11-2: a machine's harness cannot find the runtime.**
   - Mitigation: the recorded `HOOK_RUNTIME`, the no-runtime marker, `--check`, and acceptance check A1.

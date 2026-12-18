@@ -72,7 +72,7 @@ A machine with no checkout gets the eng hook set for Claude Code, Codex and Open
 the same image that answers the hooks, and the command uses the gateway login the machine already has for MCP. The design is in
 [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-signed-and-authentik-authenticates-every-caller.md).
 
-The bootstrap does these steps in order, and nothing is run before step 3 passes:
+The bootstrap does these steps in order, and nothing from the server is run before steps 3 and 4 pass:
 
 1. Run the header helper (`mcp-gateway-headers <identity>` by default) to get the gateway's JWT.
 2. Fetch `manifest.json` and `manifest.json.sig` from the server's install path.
@@ -80,19 +80,33 @@ The bootstrap does these steps in order, and nothing is run before step 3 passes
 4. Fetch `install.sh` and check its sha256 against the manifest.
 5. Run `install.sh`, which installs and wires each harness it finds.
 
-The snippet is a placeholder until the installer lands (plan G11.6). It goes in dotfiles, not in this file:
+The snippet is [`docs/install-bootstrap.sh`](docs/install-bootstrap.sh). Copy it into your dotfiles and run it with the gateway's hooks
+URL and the identity the header helper takes. Everything after those two arguments goes to `install.sh`:
 
 ```sh
-# PLACEHOLDER: the final bootstrap snippet (about 10 lines) is written with the installer (plan G11.6).
-# It does the five steps above and nothing else.
-HOOK_URL=https://<gateway>/hooks   # placeholder: the gateway's hooks base URL
-IDENTITY=<identity>                # placeholder: the identity the header helper takes
-# <steps 1 to 5, see the list above>
-sh install.sh --url "$HOOK_URL" --identity "$IDENTITY" --apply
+sh install-bootstrap.sh https://<gateway>/hooks <identity>           # verify and print the plan; writes nothing
+sh install-bootstrap.sh https://<gateway>/hooks <identity> --apply   # install and wire each harness it finds
 ```
 
-The installer's own reference (every flag, `--check`, `--refresh`, `--rollback`) is in the installer docs, which are written with plan G11.6.
-Until then the list above is the whole contract.
+It reads two optional environment variables: `ALLOWED` (the `allowed_signers` file, default `~/.config/harness-hooks/allowed_signers`) and
+`HELPER` (the header helper, default `mcp-gateway-headers`). The URL must be `https`, except `http` for `127.0.0.1` and `localhost`. The
+JWT is held in a private temporary directory only while the three files are fetched, and nothing is left behind.
+
+After the first install, `install.sh` is also at `~/.local/share/harness-hooks/current/install.sh`. Its flags:
+
+| Flag | What it does |
+| --- | --- |
+| `--url <https base>` | The gateway's hooks URL (required for an install). `https` only, except loopback. Redirects are never followed. |
+| `--identity <id>`, `--helper <cmd>` | The identity argument and the header helper command (default `mcp-gateway-headers`). Both are written to `client.env`. |
+| `--harness claude,codex,opencode` | Wire only these harnesses. Default: the ones found on `PATH`. |
+| `--allowed-signers <file>` | The pinned public key file. Default `~/.config/harness-hooks/allowed_signers`. The path used is recorded, and `--refresh`, `--check` and `--rollback` use it. |
+| `--apply` | Do it. Without it the script verifies the manifest and prints what it would do. |
+| `--check` | Compare the installed files with the signed manifest, report a missing runtime and Claude's plugin version. Exits non-zero on a difference. |
+| `--refresh` | Fetch, verify and install a newer signed bundle (`--apply --quiet` is what the daily refresh runs). Reads `HOOK_URL` and `HOOK_HEADERS_HELPER` from `client.env`. |
+| `--rollback` | Point `current` back at the previous version (verified first). Add `--apply` to do it. |
+| `--allow-downgrade` | Accept a manifest with a lower serial than the installed one. Command line only; a refresh never does. |
+| `--claude-config-dir <dir>` | Merge the Claude marketplace keys into `<dir>/settings.json`. Without it the block is printed, not written. |
+| `--quiet` | Print nothing but errors. |
 
 **Requirements on the machine:** `curl`, `ssh-keygen`, and Node 22 or later or Bun. The installer stops before it writes anything and says
 which one is missing. Codex needs one approval in `/hooks` per machine, after the first install.

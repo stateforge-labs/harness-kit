@@ -20,7 +20,9 @@ fixes the names that more than one item uses. Do not change a name here without 
 | versions | `$STATE/versions/<serial>/` (a full copy of the bundle files) |
 | current, previous | `$STATE/current`, `$STATE/previous` (symlinks to `versions/<serial>`, swapped with `ln -s` + `mv -T`) |
 | lock | `$STATE/lock` (a `mkdir` lock directory) |
-| refresh stamp | `$STATE/refresh.stamp` (mtime = last refresh start) |
+| refresh stamp | `$STATE/refresh.stamp` (mtime = last refresh that got an answer from the server; touched by `install.sh --refresh --apply`) |
+| refresh attempt | `$STATE/refresh.attempt` (mtime = last refresh start; touched by the trigger) |
+| allowed_signers record | `$STATE/allowed-signers` (the path the install used; `--refresh`, `--check`, `--rollback` default to it) |
 | no-runtime marker | `$STATE/no-runtime` |
 | config dir `$CONF` | `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks` |
 | client config | `$CONF/client.env` (override path: `HOOK_CLIENT_ENV`) |
@@ -97,9 +99,11 @@ Principal in `allowed_signers`: `harness-hooks-release`.
   `"$HOOK_RUNTIME" <dir>/hook-shim.mjs --harness <harness>`. With no usable runtime it prints `{}`, touches
   `$STATE/no-runtime`, exits 0.
 - Refresh trigger (G11.8), in `run-shim.sh` when `<Event>` is `SessionStart`, and in the OpenCode plugin `setup`: if
-  `$STATE/current/install.sh` exists and `$STATE/refresh.stamp` is missing or older than 24 h, touch the stamp and start
-  `sh "$STATE/current/install.sh" --refresh --apply --quiet` fully detached (`setsid` if present, else `nohup`; stdin,
-  stdout, stderr on `/dev/null`), and do not wait. Test override: `HOOK_REFRESH_INTERVAL_S` (default 86400).
+  `$STATE/current/install.sh` exists, `$STATE/refresh.stamp` is missing or older than 24 h, and `$STATE/refresh.attempt` is missing or
+  older than 15 min, touch `refresh.attempt` and start `sh "$STATE/current/install.sh" --refresh --apply --quiet` fully detached
+  (`setsid` if present, else `nohup`; stdin, stdout, stderr on `/dev/null`), and do not wait. `install.sh --refresh --apply` touches
+  `refresh.stamp` once the server answered the manifest request. Test overrides: `HOOK_REFRESH_INTERVAL_S` (default 86400; 0 starts at
+  every trigger) and `HOOK_REFRESH_RETRY_S` (default 900).
 - `install.sh` flags: `--url`, `--identity`, `--helper`, `--harness`, `--allowed-signers`, `--apply`, `--check`,
   `--rollback`, `--refresh`, `--allow-downgrade`, `--quiet`, `--claude-config-dir <dir>`. In `--refresh` mode it reads
   `HOOK_URL` and `HOOK_HEADERS_HELPER` from `client.env`.
