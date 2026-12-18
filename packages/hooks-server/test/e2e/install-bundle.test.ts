@@ -105,7 +105,7 @@ describe("e2e: build-install", () => {
       expect(bytes.length).toBe(f.size);
       expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(f.sha256);
     }
-    for (const required of ["install.sh", "shim/run-shim.sh", "shim/hook-shim.mjs", "opencode/harness-hooks.js", "codex/hooks.json.tmpl", "claude-marketplace/.claude-plugin/marketplace.json", `${PLUGIN}/.claude-plugin/plugin.json`, `${PLUGIN}/hooks/hooks.json`, `${PLUGIN}/shim/hook-shim.mjs`, `${PLUGIN}/shim/run-shim.sh`]) {
+    for (const required of ["install.sh", "shim/run-shim.sh", "shim/hook-shim.mjs", "opencode/harness-hooks.js", "opencode/loader.js", "codex/hooks.json.tmpl", "claude-marketplace/.claude-plugin/marketplace.json", `${PLUGIN}/.claude-plugin/plugin.json`, `${PLUGIN}/hooks/hooks.json`, `${PLUGIN}/shim/hook-shim.mjs`, `${PLUGIN}/shim/run-shim.sh`]) {
       expect(paths).toContain(required);
     }
   });
@@ -125,6 +125,10 @@ describe("e2e: build-install", () => {
     const plugin = async (out: string) => JSON.parse(await readFile(join(out, PLUGIN, ".claude-plugin", "plugin.json"), "utf8")) as { name: string; version: string };
     expect(await plugin(one.out)).toMatchObject({ name: "harness-hooks", version: `${version}+11` });
     expect(await plugin(two.out)).toMatchObject({ name: "harness-hooks", version: `${version}+12` });
+    for (const file of ["shim/hook-shim.mjs", "opencode/harness-hooks.js"]) {
+      expect(await readFile(join(one.out, file), "utf8")).toContain(`${version}+11`);
+      expect(await readFile(join(two.out, file), "utf8")).toContain(`${version}+12`);
+    }
     const market = JSON.parse(await readFile(join(one.out, "claude-marketplace/.claude-plugin/marketplace.json"), "utf8")) as { name: string; plugins: { name: string; source: string }[] };
     expect(market.name).toBe("harness-hooks");
     expect(market.plugins).toEqual([expect.objectContaining({ name: "harness-hooks", source: "./harness-hooks" })]);

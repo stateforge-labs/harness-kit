@@ -85,8 +85,7 @@ const shimBundle = await bundle(sources.shim);
 await copy("shim/run-shim.sh", sources.runShim);
 add("shim/hook-shim.mjs", shimBundle);
 add("opencode/harness-hooks.js", await bundle(sources.opencode));
-if (existsSync(sources.loader)) await copy("opencode/loader.js", sources.loader);
-else console.error("build-install: opencode/loader.js is missing (G11.3); the bundle has no OpenCode loader");
+await copy("opencode/loader.js", sources.loader);
 
 const codexHooks: Record<string, unknown[]> = {};
 const claudeHooks: Record<string, unknown[]> = {};
