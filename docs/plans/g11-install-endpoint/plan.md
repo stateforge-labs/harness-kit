@@ -1,7 +1,9 @@
 # Plan G11: install the hook clients from the server
 
 Status: proposed (2026-12-18). Research: `docs/research/studies/2026-12-18-g11-install-endpoint/README.md`
-(R-2026-12-18-01, confidence: medium). Brief: `brief.md` in this folder. F1 to F17 refer to that study's findings.
+(R-2026-12-18-01, confidence: medium) and, for authentication on the server-to-server leg,
+`docs/research/studies/2026-12-18-ohs-caller-auth/README.md` (R-2026-12-18-02, confidence: medium). Brief: `brief.md`
+in this folder. F1 to F17 refer to the first study's findings, O1 to O6 to the second's.
 An independent review of the first draft is in the study's `evidence/review-sonnet.md`; this version takes its points
 (see the study's deviation 4).
 
@@ -13,6 +15,7 @@ An independent review of the first draft is in the study's `evidence/review-sonn
 - The clients come from the same image that answers the hooks.
 - Nothing is installed or run unless it carries a valid signature made with a key the server never holds.
 - Every hook fails open.
+- Authentik is the only authentication, on every leg: client to gateway, and hooks-server to the OHS (G11.10).
 
 ## Shape (option E of the study)
 
@@ -45,6 +48,33 @@ An independent review of the first draft is in the study's `evidence/review-sonn
   its identity argument, the env-claim pairs and the runtime path. No artifact carries a token or an identity (F12).
 - Only the **eng hook set** is served. `WorktreeCreate` and `WorktreeRemove` are never served (F11).
 
+## Authentication: Authentik everywhere (owner rule, 2026-12-18)
+
+1. **Every client call carries an Authentik JWT and the gateway checks it.**
+   - This covers `POST /hooks/hook/<harness>` from the shim and the OpenCode plugin, and every
+     `GET`/`HEAD /hooks/install/*` from the bootstrap, `install.sh` and the refresh.
+   - The token comes from the header helper (`mcp-gateway-headers <identity>`, Authentik `client_credentials`), the
+     same one the MCP entries use. The shim caches it until 30 s before `exp`.
+   - The gateway checks issuer, audience, signature and expiry. It writes `x-eng-uid`, `x-eng-user`, `x-eng-groups` and
+     `x-eng-locale`, and replaces any client copy (phase 04 template).
+2. **hooks-server trusts only the gateway's identity headers.**
+   - It runs with `HOOK_ADMISSION=trusted-proxy`, and a NetworkPolicy allows ingress from the gateway only.
+   - It never reads `Authorization` and never verifies a token itself. The gateway removes the header before
+     forwarding (agentgateway default; study R-2026-12-18-02, O5).
+3. **No second scheme for clients.**
+   - No static token, API key, basic auth or signed URL is used, on any route.
+   - In `trusted-proxy` mode a set `HOOK_TOKEN` stops the server at start (exit 2).
+   - `client.env` has no token key, and the bundled shim never sends `HOOK_TOKEN` when a header helper is configured.
+   - `HOOK_TOKEN` remains only for the loopback developer install of `scripts/install.ts`, which never runs behind the
+     gateway.
+4. **The SSH signature is for integrity only.** It proves that the bundle came from the release pipeline unchanged.
+   - It never grants access to anything.
+   - The server never checks it, and the gateway does not know it.
+   - `allowed_signers` is a public key, not a credential.
+   - A valid signature with no valid JWT still gets `401` at the gateway.
+5. **Server to server:** hooks-server to the projects-mcp OHS moves from the static caller token
+   `HOOKS_SERVER_OHS_TOKEN` to an Authentik machine token. See G11.10 and study R-2026-12-18-02.
+
 ## Rules every item keeps
 
 1. **Tests are end to end, through the real server** that `test/e2e/harness.ts` starts. They use real files in a temp
@@ -60,6 +90,9 @@ An independent review of the first draft is in the study's `evidence/review-sonn
 5. **The log stays an allowlist** (ADR 0004). An install request logs the file label and the version, never a header.
 6. **Fail open everywhere.** A hook, the loader and the refresh never block, never print anything other than the
    hook's answer, and never hold the hook's output pipe open.
+7. **Authentik is the only authentication** (the section above). A test that needs a caller identity sends the
+   gateway's identity headers through the e2e proxy, which plays the gateway's part. No test adds a token path to the
+   server.
 
 ## Items
 
@@ -67,8 +100,14 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
 
 ### G11.1 Decision record (S)
 
-- ADR 0006, "The server distributes its own clients, signed". It cites the study and gives option E, the rejected
-  options and the threat boundary: a compromised CI is outside it (F9). Its confirmation is acceptance checks A1 to A7.
+- ADR 0006, "The server distributes its own clients, signed, and Authentik authenticates every caller". It cites both
+  studies (R-2026-12-18-01, R-2026-12-18-02) and records:
+  - option E and the rejected options;
+  - the threat boundary: a compromised CI is outside it (F9);
+  - the authentication rules 1 to 5 above as decisions: Authentik JWT on every client call, checked by the gateway;
+    the server trusts only the gateway's identity headers; no static token, API key or second scheme for clients; the
+    SSH signature is for integrity only and never for authentication; the OHS leg uses an Authentik machine token.
+  - Its confirmation is acceptance checks A1 to A8.
 - `docs/architecture.md`: a new "Install bundle" part under Clients, and a note on `run-shim.sh` in the timeout
   table.
 - Tests: none (documentation).
@@ -80,7 +119,10 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   the process environment.
   - Keys: `HOOK_URL`, `HOOK_HEADERS_HELPER`, `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS`,
     `HOOK_PLUGIN_TIMEOUT_MS`, `HOOK_RUNTIME`.
-  - Lines are `KEY=value`; a shell never evaluates them, and any other key is ignored.
+  - Lines are `KEY=value`; a shell never evaluates them, and any other key is ignored. There is no token key:
+    `HOOK_TOKEN` in the file is ignored.
+  - When a header helper is configured, the shim and the plugin ignore `HOOK_TOKEN` from any source. Only the
+    helper's headers authenticate the call.
   - The file is ignored when it is a symlink, is not owned by the user, or can be written by others, or when its
     directory can be written by others.
 - **The version header.** The clients send `x-hook-client: harness-hooks/<version>+<serial>`. The server logs
@@ -90,7 +132,9 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   - an older version gives `client_skew: true`;
   - a `client.env` that is a symlink, that others can write, or that is in a directory others can write is ignored,
     and the shim answers `{}`;
-  - a value containing `$(...)` stays a literal and is never run (its marker file stays absent).
+  - a value containing `$(...)` stays a literal and is never run (its marker file stays absent);
+  - with `HOOK_TOKEN` and a helper both set, the capturing upstream sees only the helper's `authorization`, never the
+    static token, including when the helper prints no `authorization` header.
 
 ### G11.3 OpenCode plugin: header helper, refresh trigger, loader (S)
 
@@ -141,8 +185,12 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
 
 - **Route.** `packages/hooks/src/endpoint` serves `GET` and `HEAD` on `/install/<path>` from `HOOK_INSTALL_DIR` (in
   the image: the baked `install/`). It serves only the paths in the manifest, plus the manifest and its signature.
-- **Admission** (F17). The identity check of `trusted-proxy` applies to `/install` as to `/hook`. The JSON
-  content-type check applies to `POST` only.
+- **Admission** (F17).
+  - The identity check of `trusted-proxy` applies to `/install` as to `/hook`. The JSON content-type check applies to
+    `POST` only.
+  - The server reads no credential on either route.
+  - `packages/hooks-server/src/config.ts`: `HOOK_ADMISSION=trusted-proxy` together with a set `HOOK_TOKEN` is a
+    configuration error (exit 2), so no second scheme can be switched on beside the gateway (Authentication, rule 3).
 - **Bundle check at start.** The server checks every file against the manifest. On a mismatch, or with no bundle, it
   logs one error and answers 404 on `/install`. `/hook` and `/healthz` keep working. CI verifies the bundle before the
   image build.
@@ -154,7 +202,11 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   - without the identity it is refused like `/hook`;
   - unknown paths, `..`, encoded traversal and absolute paths give 404, and `POST` gives 405;
   - a changed bundle file gives 404 on `/install` while `/hook` still answers;
-  - one log line per request, with no header values.
+  - one log line per request, with no header values;
+  - a `GET` that carries only an `authorization: Bearer <anything>` header and no identity headers is refused, so the
+    server does not read tokens itself;
+  - the server started with `HOOK_ADMISSION=trusted-proxy` and `HOOK_TOKEN` set exits with code 2 and names both
+    settings.
 
 ### G11.6 `install.sh` and the bootstrap snippet (L)
 
@@ -238,6 +290,49 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   from a checkout).
 - Tests: none (documentation).
 
+### G11.10 Authentik machine token for the OHS leg (M; needs eng-platform's ADR-0038 amendment)
+
+Study R-2026-12-18-02 found this feasible with no static secret: Authentik's `client_credentials` grant accepts a
+projected Kubernetes service-account token as `client_assertion`.
+
+- **hooks-server**, a token source shared by the policy client (`src/policy/provider.ts`) and the usage sink
+  (`src/usage/sink.ts`):
+  - Settings: `HOOK_POLICY_AUTH=authentik|static` (`static` only for the one readers-first release),
+    `HOOK_POLICY_TOKEN_URL` (Authentik's `/application/o/token/`), `HOOK_POLICY_CLIENT_ID`, and
+    `HOOK_POLICY_ASSERTION_FILE` (the projected token path).
+  - It reads the assertion file on every token request, because the kubelet rotates it.
+  - It posts `grant_type=client_credentials` with `client_assertion_type` and `client_assertion`.
+  - It caches the access token until 60 s before `exp`, and lets one request at a time fetch a new token.
+  - On a `401` from the OHS it drops the cache and retries once.
+  - It sends `Authorization: Bearer <token>` and `x-eng-internal-caller`, and never `x-eng-internal-token` in
+    `authentik` mode.
+  - A token failure is a policy failure: the last good policy, or no rules, and the hook answers as today (fail-open).
+  - The token and the assertion are never logged.
+- **E2e tests (real server, a fake Authentik token endpoint that signs JWTs with a test key, the existing fake policy
+  service):**
+  - the OHS sees a bearer JWT and the caller header, and no static token;
+  - 20 hook calls cause one token request;
+  - a token near `exp` is refreshed before use;
+  - a rewritten assertion file is used for the next token request;
+  - a `401` from the OHS gives exactly one new token request and one retry;
+  - with the token endpoint down, hooks answer within the shim's budget with the last good policy;
+  - the assertion never reaches the OHS, and no log line holds a token;
+  - `HOOK_POLICY_AUTH=authentik` with a missing setting stops the server at start (exit 2).
+- **Outside harness-kit**, listed so that the owner can schedule it:
+  - eng-platform: amend ADR-0038 and teach phase 05 `OhsRoutes` to accept an Authentik JWT (issuer, audience, JWKS
+    cached by `kid`, `exp`). The caller id comes from a verified claim, and the allow-list per caller stays. Static
+    tokens are accepted for one release, then removed.
+  - k3s-homelab:
+    - a projected service-account token volume in the hooks-server Deployment;
+    - the cluster's service-account issuer exposed to Authentik (OIDC discovery or JWKS);
+    - NetworkPolicy egress from hooks-server to Authentik;
+    - after the switch, delete `HOOKS_SERVER_OHS_TOKEN` from Infisical and the template.
+  - Authentik: a generic OAuth source on the cluster issuer, and an OAuth2 provider for the OHS audience with that
+    source as a Federated OIDC Source and a scope mapping that puts the service-account subject in a claim.
+  - The gateway: no change. This leg does not pass through it (R-2026-12-18-02, O3 and O4).
+- **Acceptance (operator):** the OHS rejects the old static token after the switch. A policy lookup works with only the
+  projected token. `grep HOOKS_SERVER_OHS_TOKEN` in k3s-homelab finds nothing.
+
 ### Later, on request (not sized)
 
 - **Gemini CLI or Antigravity, Cursor, pi:** one config writer each in `install.sh`. Cursor first needs a primary read
@@ -253,10 +348,14 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
 G11.1 ─┬─ G11.2 ─┐
        └─ G11.3 ─┴─ G11.4 ── G11.5 ── G11.6 ─┬─ G11.7 ─┬─ G11.9 ── (phase 21 local step)
                                              └─ G11.8 ─┘
+G11.10 (independent; with eng-platform's ADR-0038 amendment and phase 05) ── switch the OHS leg ── delete HOOKS_SERVER_OHS_TOKEN
 ```
 
 G11.2 and G11.3 can run in parallel, and so can G11.7 and G11.8. G11.4 needs G11.2, because the bundled shim must
-read `client.env`. Total: 4 S, 4 M and 1 L, about 3 to 4 weeks for one person (estimate).
+read `client.env`. G11.10 runs beside the others. Phase 21 may go with the per-caller static token for the one
+readers-first release that ADR-0038 already plans, and switch as soon as `OhsRoutes` accepts Authentik JWTs. Whether
+phase 21 waits for the switch instead is the owner's call. Total: 4 S, 5 M and 1 L, about 4 weeks for one person
+(estimate).
 
 ## Acceptance checks (operator, on real harnesses, before phase 21's go)
 
@@ -276,6 +375,12 @@ read `client.env`. Total: 4 S, 4 M and 1 L, about 3 to 4 weeks for one person (e
   `install.sh --refresh --apply`. Claude Code reports the new plugin version. The server log shows the new
   `client_version`, and `client_skew` goes back to false.
 - **A7 Speed.** The median hook time from the usage rows is under 500 ms (phase 21's stop rule).
+- **A8 Authentik only.** Through the gateway:
+  - `POST /hooks/hook/claude` and `GET /hooks/install/manifest.json` with no token, with an expired token, and with a
+    static string as bearer all get `401` from the gateway;
+  - the same with a valid signature file but no JWT also gets `401`;
+  - a request that skips the gateway (from a pod that the NetworkPolicy does not allow) cannot connect;
+  - the hooks-server Deployment has no `HOOK_TOKEN`.
 
 ## What phase 21's local step becomes
 
@@ -292,13 +397,19 @@ Proposed replacement, for the eng-platform owner to apply in `plan.md` section 2
     `hooks.json` (approve once in `/hooks`), and OpenCode through its plugin loader.
   - Each client uses the MCP header helper. The launcher still sets `ENG_PROJECT` and `ENG_AGENT_ROLE`.
   - The clients refresh themselves, signed, at most daily. No harness-kit checkout and no hand merge.
-- **Depends on:** harness-kit G1 to G9 and G11.1 to G11.9.
+- **Authentication:** Authentik everywhere, as in this plan's Authentication section. Every client call carries the
+  helper's JWT and the gateway checks it. hooks-server trusts only the gateway's identity headers. No static token or
+  second scheme exists for clients, and the SSH signature is for integrity only.
+- **Depends on:** harness-kit G1 to G9 and G11.1 to G11.9. G11.10 is for the OHS leg (see Order).
 - **k3s-homelab additions:**
   - deploy only semver tag images (already the spec's rule), because only they carry a signed bundle;
   - the `/hooks` route passes `GET` and `HEAD` for `/hooks/install/*` under the same JWT policy, and maps them to the
     server's `/install/`. Check this against the phase 04 template; it is not verified here.
-  - Nothing else changes; the server needs no new setting.
-- **Operator checks:** add A1, A3, A4 and A5 to the two existing checks.
+  - the hooks-server Deployment sets `HOOK_ADMISSION=trusted-proxy` and no `HOOK_TOKEN`;
+  - for G11.10: the projected token volume, the issuer exposure and the egress to Authentik. `HOOKS_SERVER_OHS_TOKEN`
+    is removed after the switch.
+- **Operator checks:** add A1, A3, A4, A5 and A8 to the two existing checks, and the G11.10 acceptance after the
+  switch.
 - **Unchanged:**
   - no hook sets `onFailure: "block"`;
   - the shim times out at 5 s and prints `{}`;
@@ -320,3 +431,7 @@ Proposed replacement, for the eng-platform owner to apply in `plan.md` section 2
 - **R-G11-5: a freeze.** A blocked refresh leaves machines on an old version.
   - Mitigation: `client_skew` in the server log shows it.
   - The expiry limits what a fresh machine accepts, but it does not force an update on an installed one.
+- **R-G11-6: Authentik is on the policy path** once G11.10 lands.
+  - Mitigation: the cached machine token (up to its lifetime), the last good policy, and fail-open hooks.
+  - If Authentik is down for longer than the token lifetime, policy lookups fail open. That shows as usage rows with no
+    rule ids (phase 21 R11).
