@@ -3,7 +3,8 @@ import { Harness } from "../../src/core/event.ts";
 import { clientVersion, pluginEnv, type PluginEnv } from "../../src/env.ts";
 import { agentForget, agentSettings, agentToken, type AgentSettings } from "../shim/agent-client.ts";
 import { envClaimHeaders, forgetHelperHeaders, helperHeaders } from "../shim/headers.ts";
-import { announceNotLoggedIn } from "./notice.ts";
+import { noLoginNotice } from "../shim/agent-constants.ts";
+import { announceNoLogin } from "./notice.ts";
 import { BEARER_PREFIX, CLIENT_PRODUCT, HEADER_AUTHORIZATION, HEADER_CLIENT, HEADER_CONTENT_TYPE, JSON_CONTENT_TYPE } from "../shim/headers-constants.ts";
 
 const OK = 200;
@@ -32,7 +33,7 @@ async function requestHeaders(env: PluginEnv, agent: AgentSettings, deadline: nu
       headers.set(HEADER_AUTHORIZATION, got.authorization);
       viaAgent = true;
     } else if (!env.token) {
-      announceNotLoggedIn(agent, session);
+      announceNoLogin(agent, session, noLoginNotice(got));
       return undefined;
     }
   }

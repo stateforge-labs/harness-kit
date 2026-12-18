@@ -1,5 +1,4 @@
 import { noticeOnce, type AgentSettings } from "../shim/agent-client.ts";
-import { NOT_LOGGED_IN_NOTICE } from "../shim/agent-constants.ts";
 import type { PluginContext } from "./context.ts";
 
 const PLUGIN_ID = "harness-hooks";
@@ -23,10 +22,10 @@ export function setNoticeSink(ctx: PluginContext): void {
   }
 }
 
-/** Shows "not logged in" once per OpenCode session (in memory, and by a stamp file in the socket directory). */
-export function announceNotLoggedIn(agent: AgentSettings, session: string | undefined): void {
+/** Shows the notice once per OpenCode session (in memory, and by a stamp file in the socket directory). */
+export function announceNoLogin(agent: AgentSettings, session: string | undefined, notice: string): void {
   const key = session ?? NO_SESSION;
   if (told.has(key)) return;
   told.add(key);
-  if (noticeOnce(agent, HARNESS, session)) show(NOT_LOGGED_IN_NOTICE);
+  if (noticeOnce(agent, HARNESS, session)) show(notice);
 }

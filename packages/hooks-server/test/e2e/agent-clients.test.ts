@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,11 +13,14 @@ import { fixture, variant } from "./kit.ts";
 // protocol (fake-agent.ts); the server is the real one, behind a recorder that sees what the client sent.
 
 const NOTICE = "harness-hooks: not logged in; run 'harness-hooks login'";
+const UNAVAILABLE = "harness-hooks: login unavailable (agent_unreachable)";
 const ISSUER = "https://auth.example.test/application/o/mcp-gateway/";
 const FAKE_AGENT_ENTRY = join(import.meta.dir, "fake-agent.ts");
 const KILL_DEADLINE_MS = 25_000;
 const jwt = (tag: string) => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, tag })).toString("base64url")}.s`;
 const TOKEN = jwt("agent");
+// One token for every use: `jwt()` embeds the clock, so two calls a second apart differ.
+const HELPER_TOKEN = jwt("helper");
 
 const root = mkdtempSync(join(tmpdir(), "hh-ac-"));
 let server: RunningServer;
@@ -70,6 +73,7 @@ function machine(extra: Record<string, string> = {}): Home {
     HOOK_CLIENT_ENV: join(data, "none.env"),
     XDG_RUNTIME_DIR: runtime,
     XDG_DATA_HOME: data,
+    HOOK_TEST_SEAMS: "1",
     HOOK_AGENT_ENTRY: FAKE_AGENT_ENTRY,
     FAKE_AGENT_JWT: TOKEN,
     FAKE_AGENT_LOG: log,
@@ -177,7 +181,8 @@ describe("e2e: the shim takes its token from the login agent", () => {
     const h = machine({ HOOK_AGENT_ENTRY: join(root, "does-not-exist.ts"), HOOK_SHIM_TIMEOUT_MS: "4000" });
     const session = sid("ac-noagent");
     const first = await runShim("claude", claudeStart(session), h.env);
-    expect(answered(first)).toEqual({ systemMessage: NOTICE });
+    // The agent cannot be reached: "log in" would not help, so the notice says the login is unavailable.
+    expect(answered(first)).toEqual({ systemMessage: UNAVAILABLE });
     expect(first.ms).toBeLessThan(3000);
     expect(JSON.parse((await runShim("claude", claudePre(session), h.env)).stdout)).toEqual({});
     expect(seen).toHaveLength(0);
@@ -188,7 +193,7 @@ describe("e2e: the shim takes its token from the login agent", () => {
     writeFileSync(broken, "process.exit(3);\n");
     const h = machine({ HOOK_AGENT_ENTRY: broken, HOOK_SHIM_TIMEOUT_MS: "4000" });
     const r = await runShim("claude", claudeStart(sid("ac-broken")), h.env);
-    expect(answered(r)).toEqual({ systemMessage: NOTICE });
+    expect(answered(r)).toEqual({ systemMessage: UNAVAILABLE });
     expect(r.ms).toBeLessThan(3500);
   });
 
@@ -222,11 +227,11 @@ describe("e2e: the shim takes its token from the login agent", () => {
   });
 
   test("HOOK_HEADERS_HELPER from the process environment wins: the agent is never asked", async () => {
-    const h = machine({ HOOK_HEADERS_HELPER: `printf '%s' '{"authorization":"Bearer ${jwt("helper")}"}'` });
+    const h = machine({ HOOK_HEADERS_HELPER: `printf '%s' '{"authorization":"Bearer ${HELPER_TOKEN}"}'` });
     const agent = await runningAgent(h, TOKEN);
     const r = await runShim("claude", claudeStart(sid("ac-helper")), h.env);
     expect(answered(r).hookSpecificOutput?.hookEventName).toBe("SessionStart");
-    expect(seen[0]?.authorization).toBe(`Bearer ${jwt("helper")}`);
+    expect(seen[0]?.authorization).toBe(`Bearer ${HELPER_TOKEN}`);
     expect(agent.ops).toEqual([]);
   });
 
@@ -267,6 +272,65 @@ describe("e2e: the shim takes its token from the login agent", () => {
   });
 });
 
+
+describe("e2e: what the shim sends the agent token to, and what it shows", () => {
+  test("a HOOK_URL that is neither https nor loopback gets no token: the agent is not asked, nothing is sent, the notice says why", async () => {
+    const h = machine({ HOOK_URL: "http://gateway.example.test/hooks" });
+    const agent = await runningAgent(h, TOKEN);
+    const r = await runShim("claude", claudeStart(sid("ac-insecure")), h.env);
+    expect(r.code).toBe(0);
+    expect(answered(r)).toEqual({ systemMessage: "harness-hooks: login unavailable (insecure_url)" });
+    expect(agent.ops).toEqual([]);
+    expect(seen).toHaveLength(0);
+    expect(r.stdout + r.stderr).not.toContain(TOKEN);
+  });
+
+  test("an https HOOK_URL is accepted as a place for the token (the check is the scheme, not the host)", async () => {
+    // Nothing listens there: the call fails after the agent was asked, which shows the token was meant to be sent.
+    const h = machine({ HOOK_URL: "https://127.0.0.1:9/hooks", HOOK_SHIM_TIMEOUT_MS: "3000" });
+    const agent = await runningAgent(h, TOKEN);
+    const r = await runShim("claude", claudeStart(sid("ac-https")), h.env);
+    expect(JSON.parse(r.stdout)).toEqual({});
+    expect(agent.ops).toEqual(["token"]);
+  });
+
+  test("HOOK_AGENT_ENTRY is ignored unless HOOK_TEST_SEAMS=1: no program is started from it", async () => {
+    const h = machine({ HOOK_TEST_SEAMS: "" });
+    const r = await runShim("claude", claudeStart(sid("ac-seams-off")), h.env);
+    expect(answered(r)).toEqual({ systemMessage: UNAVAILABLE });
+    expect(ops(h)).toEqual([]);
+    expect(existsSync(join(dirOf(h), "agent.sock"))).toBe(false);
+  });
+
+  test("a stale start lock is taken over and the agent starts once", async () => {
+    const h = machine({ FAKE_AGENT_START_MS: "200" });
+    mkdirSync(dirOf(h), { mode: 0o700 });
+    chmodSync(dirOf(h), 0o700);
+    const lock = join(dirOf(h), "start.lock");
+    mkdirSync(lock, { mode: 0o700 });
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lock, old, old);
+    const [a, b] = await Promise.all([runShim("claude", claudeStart(sid("ac-stale-a")), h.env), runShim("claude", claudeStart(sid("ac-stale-b")), h.env)]);
+    expect(answered(a).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(answered(b).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(ops(h).filter((o) => o === "started")).toHaveLength(1);
+    expect(existsSync(lock)).toBe(false);
+    await stopAgent(h);
+  });
+
+  test("Codex: a first hook that is not SessionStart does not spend the notice; the next SessionStart shows it once", async () => {
+    const h = machine();
+    await runningAgent(h, null);
+    const session = sid("ac-codex-order");
+    const pre = await runShim("codex", variant(fixture("codex", "PreToolUse"), {}, session), h.env);
+    expect(pre.stderr).toBe("");
+    const start = await runShim("codex", codexStart(session), h.env);
+    expect(start.stderr.trim()).toBe(NOTICE);
+    const again = await runShim("codex", codexStart(session), h.env);
+    expect(again.stderr).toBe("");
+  });
+});
+
 type Hook = (input: unknown) => Promise<void>;
 const setEnv = (values: Record<string, string | undefined>): (() => void) => setKnownEnv(values as Partial<Record<EnvVarName, string | undefined>>);
 
@@ -299,6 +363,7 @@ describe("e2e: the OpenCode plugin takes its token from the login agent", () => 
         [EnvVar.ClientEnvFile]: h.env.HOOK_CLIENT_ENV,
         [EnvVar.XdgRuntimeDir]: h.runtime,
         [EnvVar.XdgDataHome]: h.data,
+        [EnvVar.TestSeams]: "1",
         [EnvVar.AgentEntry]: FAKE_AGENT_ENTRY,
         [EnvVar.HookToken]: undefined,
         [EnvVar.HeadersHelper]: undefined,
@@ -368,6 +433,22 @@ describe("e2e: the OpenCode plugin takes its token from the login agent", () => 
     expect(lines.filter((l) => l.includes(NOTICE))).toHaveLength(1);
   });
 
+  test("a HOOK_URL that is neither https nor loopback gets no token: the agent is not asked, nothing is sent, the toast says why", async () => {
+    const h = machine();
+    use(h);
+    restores.push(setEnv({ [EnvVar.HookUrl]: "http://gateway.example.test/hooks" }));
+    const agent = await runningAgent(h, TOKEN);
+    const toasts: string[] = [];
+    const { ctx, hooks } = fakeCtx({ tui: { showToast: (i: { body: { message: string } }) => void toasts.push(i.body.message) } });
+    await plugin.setup(ctx as never);
+    const session = sid("ac-oc-insecure");
+    await toolCall(hooks, session);
+    await toolCall(hooks, session);
+    expect(toasts).toEqual(["harness-hooks: login unavailable (insecure_url)"]);
+    expect(agent.ops).toEqual([]);
+    expect(seen).toHaveLength(0);
+  });
+
   test("a 401 sends forget to the agent", async () => {
     const h = machine();
     use(h);
@@ -383,13 +464,13 @@ describe("e2e: the OpenCode plugin takes its token from the login agent", () => 
   test("HOOK_HEADERS_HELPER from the process environment wins", async () => {
     const h = machine();
     use(h);
-    restores.push(setEnv({ [EnvVar.HeadersHelper]: `printf '%s' '{"authorization":"Bearer ${jwt("helper")}"}'`, [EnvVar.HeadersCacheDir]: mkdtempSync(join(root, "cache-")) }));
+    restores.push(setEnv({ [EnvVar.HeadersHelper]: `printf '%s' '{"authorization":"Bearer ${HELPER_TOKEN}"}'`, [EnvVar.HeadersCacheDir]: mkdtempSync(join(root, "cache-")) }));
     chmodSync(process.env[EnvVar.HeadersCacheDir]!, 0o700);
     const agent = await runningAgent(h, TOKEN);
     const { ctx, hooks } = fakeCtx();
     await plugin.setup(ctx as never);
     await toolCall(hooks, sid("ac-oc-helper"));
-    expect(seen[0]?.authorization).toBe(`Bearer ${jwt("helper")}`);
+    expect(seen[0]?.authorization).toBe(`Bearer ${HELPER_TOKEN}`);
     expect(agent.ops).toEqual([]);
   });
 });

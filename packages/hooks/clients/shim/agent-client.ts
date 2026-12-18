@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import { isAbsolute, join } from "node:path";
-import { EnvVar, installDataHome, processEnv, withClientFile, type EnvSource } from "../../src/env.ts";
+import { EnvDefault, EnvVar, installDataHome, isSecureUrl, processEnv, testSeams, withClientFile, type EnvSource } from "../../src/env.ts";
 import { AGENT } from "./agent-constants.ts";
 
 /** What the clients need to find, ask and (when it is not running) start the login agent. */
@@ -13,7 +14,9 @@ export interface AgentSettings {
   dir: string;
   socket: string;
   lock: string;
-  /** `HOOK_AGENT_ENTRY` (a script run with the runtime), for developer and test setups. */
+  /** The hook server URL may carry the token: https, or http on a loopback host. Any other URL gets no token. */
+  secureUrl: boolean;
+  /** `HOOK_AGENT_ENTRY` (a script run with the runtime), a test seam: read only when `HOOK_TEST_SEAMS=1`. */
   entry: string;
   /** `HOOK_RUNTIME`. */
   runtime: string;
@@ -21,7 +24,7 @@ export interface AgentSettings {
   wrapper: string;
 }
 
-export type AgentToken = { ok: true; authorization: string } | { ok: false; reason: string };
+export type AgentToken = { ok: true; authorization: string } | { ok: false; reason: string; /** The provider refused the stored login: only a new login helps. */ definitive?: boolean };
 
 type Reply = { status: "reply"; value: Record<string, unknown> } | { status: "down" } | { status: "broken" } | { status: "late" };
 
@@ -42,7 +45,8 @@ export function agentSettings(source: EnvSource = withClientFile()): AgentSettin
     dir,
     socket: join(dir, AGENT.SocketName),
     lock: join(dir, AGENT.LockName),
-    entry: source[EnvVar.AgentEntry] ?? "",
+    secureUrl: isSecureUrl(source[EnvVar.HookUrl] ?? EnvDefault.HookUrl),
+    entry: testSeams(source) ? (source[EnvVar.AgentEntry] ?? "") : "",
     runtime: source[EnvVar.Runtime] ?? "",
     wrapper: join(installDataHome(source), AGENT.StateName, AGENT.CurrentName, AGENT.BinName, AGENT.WrapperName),
   };
@@ -106,7 +110,10 @@ function startCommand(s: AgentSettings): [string, string[]] | undefined {
   return existsSync(s.wrapper) ? ["sh", [s.wrapper, AGENT.AgentCommand]] : undefined;
 }
 
-/** The start lock is a directory made with `mkdir`; one older than the stale age belongs to a process that died. */
+/**
+ * The start lock is a directory made with `mkdir`. One older than the stale age belongs to a process that died; it is taken over with
+ * one `rename` (only one of several racers moves it), after a check that what was moved was stale.
+ */
 function takeLock(lock: string): boolean {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -114,13 +121,31 @@ function takeLock(lock: string): boolean {
       return true;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") return false;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs <= AGENT.LockStaleMs) return false;
-        rmSync(lock, { recursive: true, force: true });
-      } catch {
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs <= AGENT.LockStaleMs) return false;
+    } catch {
+      continue;
+    }
+    const grave = `${lock}.stale-${process.pid}-${randomBytes(4).toString("hex")}`;
+    try {
+      renameSync(lock, grave);
+    } catch {
+      continue;
+    }
+    try {
+      if (Date.now() - statSync(grave).mtimeMs <= AGENT.LockStaleMs) {
+        try {
+          renameSync(grave, lock);
+        } catch {
+          rmSync(grave, { recursive: true, force: true });
+        }
         return false;
       }
+    } catch {
+      continue;
     }
+    rmSync(grave, { recursive: true, force: true });
   }
   return false;
 }
@@ -149,15 +174,17 @@ async function askStarting(s: AgentSettings, request: Record<string, unknown>, d
 
 /** The access token from the agent, starting the agent when it is not running. Never throws; never returns more than the header. */
 export async function agentToken(s: AgentSettings, deadline: number): Promise<AgentToken> {
+  // The token goes only to a gateway URL that is https (or loopback): nothing is asked for a URL that would send it in the clear.
+  if (!s.secureUrl) return { ok: false, reason: AGENT.ReasonInsecureUrl };
   if (!ensureDir(s.dir)) return { ok: false, reason: "unsafe_dir" };
   const request = { op: AGENT.OpToken };
   let reply = await ask(s.socket, request, deadline);
   if (reply.status === "down") reply = await askStarting(s, request, deadline);
   if (reply.status === "late") return { ok: false, reason: "timeout" };
   if (reply.status !== "reply") return { ok: false, reason: "agent_unreachable" };
-  const { ok, authorization, reason } = reply.value;
+  const { ok, authorization, reason, definitive } = reply.value;
   if (ok === true && typeof authorization === "string" && AGENT.AuthorizationPattern.test(authorization)) return { ok: true, authorization };
-  return { ok: false, reason: typeof reason === "string" ? reason : "bad_answer" };
+  return { ok: false, reason: typeof reason === "string" && AGENT.ReasonPattern.test(reason) ? reason : "bad_answer", ...(definitive === true ? { definitive: true } : {}) };
 }
 
 /** Tells the agent to drop its access token (the server refused it). Waits a moment for the answer and ignores failure. */

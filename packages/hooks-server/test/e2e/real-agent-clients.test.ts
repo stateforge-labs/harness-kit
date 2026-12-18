@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import plugin from "@stateforge-labs/harness-hooks/opencode-plugin";
 import { processEnv, setEnv as setKnownEnv, shimPath, type EnvVarName } from "@stateforge-labs/harness-hooks";
-import { buildCli, makeSandbox, type Sandbox } from "./agent-kit.ts";
+import { buildCli, installSecretToolStub, makeSandbox, type Sandbox } from "./agent-kit.ts";
 import { startFakeAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
 import { hookEnvNames, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
@@ -150,6 +150,35 @@ describe("e2e: the shim with the real login agent and the fake Authentik", () =>
     const r = await runShim(sessionStart("rac-revoked"), env);
     expect(r.code).toBe(0);
     expect(answered(r).systemMessage).toBe(NOTICE);
+    expect(seen).toHaveLength(0);
+  });
+});
+
+
+describe("e2e: the shim with the real agent, a slow keyring and an outage", () => {
+  test("the agent is gone, the keyring is slow: the first hook after the restart still gets a token, not the notice", async () => {
+    const { fake, box, env } = await machine();
+    const stub = await installSecretToolStub(box.root);
+    const keyring = { ...env, ...stub.env, HOOK_TOKEN_STORE: "" };
+    const file = join(root, `login-${crypto.randomUUID()}.json`);
+    writeFileSync(file, JSON.stringify(fake.mint()), { mode: 0o600 });
+    expect((await box.cli(["login", "--import", file], { env: { ...stub.env, HOOK_TOKEN_STORE: undefined } })).code).toBe(0);
+    await stopAgent(box);
+    const r = await runShim(sessionStart("rac-slow-keyring"), { ...keyring, FAKE_KEYRING_LOOKUP_SLEEP: "0.5" });
+    expect(answered(r).systemMessage).toBeUndefined();
+    expect(answered(r).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(seen).toHaveLength(1);
+    expect(fake.issued.access).toContain(seen[0]!.authorization!.slice(7));
+  });
+
+  test("the identity provider is down and the access token is gone: the notice says the login is unavailable, not that the person must log in", async () => {
+    const { fake, box, env } = await machine();
+    await loginByImport(fake, box);
+    await stopAgent(box);
+    await fake.stop();
+    const r = await runShim(sessionStart("rac-outage"), env);
+    expect(r.code).toBe(0);
+    expect(answered(r).systemMessage).toBe("harness-hooks: login unavailable (refresh_failed)");
     expect(seen).toHaveLength(0);
   });
 });

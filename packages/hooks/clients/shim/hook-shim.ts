@@ -4,7 +4,7 @@ import { output as codexOutput } from "../../src/adapters/codex/output.ts";
 import { Harness } from "../../src/core/event.ts";
 import { clientVersion, shimEnv, type ShimEnv } from "../../src/env.ts";
 import { agentForget, agentSettings, agentToken, noticeOnce, type AgentSettings } from "./agent-client.ts";
-import { NOT_LOGGED_IN_NOTICE } from "./agent-constants.ts";
+import { noLoginNotice } from "./agent-constants.ts";
 import { envClaimHeaders, forgetHelperHeaders, helperHeaders } from "./headers.ts";
 import { BEARER_PREFIX, CLIENT_PRODUCT, HEADER_AUTHORIZATION, HEADER_CLIENT, HEADER_CONTENT_TYPE, HELPER_FAILED, JSON_CONTENT_TYPE, TIMEOUT_ERROR_NAME } from "./headers-constants.ts";
 
@@ -18,8 +18,14 @@ const USAGE = `usage: hook-shim.ts ${HARNESS_FLAG} <${Object.values(Harness).joi
 const OUTPUT_RULES: Readonly<Record<string, HookOutputRules>> = { [Harness.Claude]: claudeOutput, [Harness.Codex]: codexOutput };
 
 class ShimFailure extends Error {}
-/** There is no token to send: the agent is not running, not logged in, or did not answer in time. */
-class NotLoggedIn extends ShimFailure {}
+/** There is no token to send; `notice` is the one line to show once per session. */
+class NoLogin extends ShimFailure {
+  readonly notice: string;
+  constructor(message: string, notice: string) {
+    super(message);
+    this.notice = notice;
+  }
+}
 
 interface Request {
   headers: Headers;
@@ -53,7 +59,7 @@ async function requestHeaders(env: ShimEnv, agent: AgentSettings, deadline: numb
       headers.set(HEADER_AUTHORIZATION, got.authorization);
       viaAgent = true;
     } else if (!env.token) {
-      throw new NotLoggedIn(`not logged in (${got.reason})`);
+      throw new NoLogin(`no token (${got.reason})`, noLoginNotice(got));
     }
   }
   for (const [name, value] of Object.entries(envClaimHeaders(env))) headers.set(name, value);
@@ -103,8 +109,8 @@ function fallback(harness: string, body: string, env: ShimEnv | undefined): stri
   return JSON.stringify(encodeHookOutput({ deny: { reason: env.denyReason } }, name, rules));
 }
 
-/** Adds the "not logged in" notice to the fallback answer, once per harness session. Claude shows `systemMessage`; Codex gets a stderr line on SessionStart. */
-function announce(harness: string, body: string, out: string, agent: AgentSettings): string {
+/** Adds the notice to the fallback answer, once per harness session. Claude shows `systemMessage`; Codex gets a stderr line on SessionStart. */
+function announce(harness: string, body: string, out: string, agent: AgentSettings, notice: string): string {
   let payload: unknown;
   try {
     payload = JSON.parse(body);
@@ -113,15 +119,16 @@ function announce(harness: string, body: string, out: string, agent: AgentSettin
   }
   const session = isObject(payload) && typeof payload.session_id === "string" ? payload.session_id : undefined;
   const event = isObject(payload) ? payload.hook_event_name : undefined;
-  if (!noticeOnce(agent, harness, session)) return out;
   if (harness === Harness.Codex) {
-    if (event === "SessionStart") process.stderr.write(`${NOT_LOGGED_IN_NOTICE}\n`);
+    // Codex shows a stderr line only at SessionStart: the stamp is taken there, so a first hook of another event does not spend it.
+    if (event === "SessionStart" && noticeOnce(agent, harness, session)) process.stderr.write(`${notice}\n`);
     return out;
   }
   if (harness !== Harness.Claude) return out;
+  if (!noticeOnce(agent, harness, session)) return out;
   try {
     const answer: unknown = JSON.parse(out);
-    return isObject(answer) ? JSON.stringify({ ...answer, systemMessage: NOT_LOGGED_IN_NOTICE }) : out;
+    return isObject(answer) ? JSON.stringify({ ...answer, systemMessage: notice }) : out;
   } catch {
     return out;
   }
@@ -145,7 +152,7 @@ try {
   out = await ask(harness, env, agent, body, deadline);
 } catch (err) {
   out = fallback(harness, body, env);
-  if (err instanceof NotLoggedIn && agent) out = announce(harness, body, out, agent);
+  if (err instanceof NoLogin && agent) out = announce(harness, body, out, agent, err.notice);
   if (env?.debug) console.error(`hook-shim: failing ${env.failClosed ? "closed" : "open"} (${err instanceof ShimFailure ? err.message : "unexpected error"})`);
 }
 await new Promise<void>((done) => process.stdout.write(`${out}\n`, () => done()));
