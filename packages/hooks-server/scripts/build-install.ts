@@ -23,6 +23,8 @@ const kit = join(repo, "packages", "hooks-server");
 const sources = {
   installSh: join(kit, "install", "install.sh"),
   runShim: join(kit, "install", "run-shim.sh"),
+  wrapper: join(kit, "install", "harness-hooks"),
+  agent: join(repo, "packages", "hooks", "clients", "agent", "cli.ts"),
   shim: join(repo, "packages", "hooks", "clients", "shim", "hook-shim.ts"),
   opencode: join(repo, "packages", "hooks", "clients", "opencode", "plugin.ts"),
   loader: join(repo, "packages", "hooks", "clients", "opencode", "loader.js"),
@@ -91,6 +93,10 @@ await copy("shim/run-shim.sh", sources.runShim);
 add("shim/hook-shim.mjs", shimBundle);
 add("opencode/harness-hooks.js", await bundle(sources.opencode));
 await copy("opencode/loader.js", sources.loader);
+await copy("bin/harness-hooks", sources.wrapper);
+// TODO(g12 merge): the agent entry comes with g12/agent; until it is merged the bundle is built without it.
+if (existsSync(sources.agent)) add("agent/harness-hooks.mjs", await bundle(sources.agent));
+else console.error(`build-install: warning: ${sources.agent} is missing; the bundle has no login agent`);
 
 const codexHooks: Record<string, unknown[]> = {};
 const claudeHooks: Record<string, unknown[]> = {};

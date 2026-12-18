@@ -3,17 +3,22 @@
 # match a signed manifest: it verifies manifest.json against your pinned allowed_signers, checks install.sh against the
 # manifest's sha256, and only then runs it. The signature is for integrity only; the gateway still authenticates you.
 #
-#   sh install-bootstrap.sh https://<gateway>/hooks <identity> [install.sh options, e.g. --apply]
+#   sh install-bootstrap.sh https://<gateway>/hooks https://<authentik>/application/o/mcp-gateway/ [install.sh options, e.g. --apply]
 #
+# It logs you in with Authentik (the device flow: it prints a URL and a code, you approve in a browser), then fetches and
+# verifies the install and runs install.sh, which stores the login for the harness-hooks agent.
 # Needs curl, ssh-keygen, node or bun, and one of sha256sum, shasum or openssl. ALLOWED (default
-# ~/.config/harness-hooks/allowed_signers) and HELPER (default mcp-gateway-headers) may be set in the environment.
-# The gateway URL must be https; http is accepted only for 127.0.0.1 and localhost. The header helper's JWT is held in a
-# private temporary directory only while the three files are fetched, and the directory is removed when the script ends.
+# ~/.config/harness-hooks/allowed_signers), HOOK_AUTH_CLIENT_ID (default mcp-gateway) and HOOK_AUTH_SCOPE (default
+# "openid profile email offline_access") may be set in the environment.
+# The gateway URL and the issuer must be https; http is accepted only for 127.0.0.1 and localhost. The tokens are held in
+# files in a private temporary directory (mode 700, files 600) and are never printed; install.sh hands them to the agent,
+# and the directory is removed when the script ends.
 set -eu
 umask 077
-GW=${1:?gateway hooks URL}; ID=${2:?identity}; shift 2
+GW=${1:?gateway hooks URL}; ISSUER=${2:?OIDC issuer URL}; shift 2
 GW=${GW%/}
-ALLOWED=${ALLOWED:-$HOME/.config/harness-hooks/allowed_signers}; HELPER=${HELPER:-mcp-gateway-headers}
+ALLOWED=${ALLOWED:-$HOME/.config/harness-hooks/allowed_signers}
+CLIENT_ID=${HOOK_AUTH_CLIENT_ID:-mcp-gateway}; SCOPE=${HOOK_AUTH_SCOPE:-openid profile email offline_access}
 case $GW in
   *[!A-Za-z0-9._~:/%+-]*) echo "install-bootstrap: the gateway URL has a character outside [A-Za-z0-9._~:/%+-]" >&2; exit 1 ;;
 esac
@@ -22,6 +27,14 @@ case $GW in
   http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) PROTO=http ;;
   *) echo "install-bootstrap: the gateway URL must be https (http only for 127.0.0.1 and localhost)" >&2; exit 1 ;;
 esac
+case $ISSUER in
+  *[!A-Za-z0-9._~:/%+-]*) echo "install-bootstrap: the issuer URL has a character outside [A-Za-z0-9._~:/%+-]" >&2; exit 1 ;;
+  https://*) IPROTO=https ;;
+  http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) IPROTO=http ;;
+  *) echo "install-bootstrap: the issuer URL must be https (http only for 127.0.0.1 and localhost)" >&2; exit 1 ;;
+esac
+case $ISSUER in */) ;; *) ISSUER=$ISSUER/ ;; esac
+case $CLIENT_ID in *[!A-Za-z0-9._~:/%+@-]* | '') echo "install-bootstrap: HOOK_AUTH_CLIENT_ID has a character this script does not accept" >&2; exit 1 ;; esac
 RT=$(command -v node || command -v bun) || { echo "install-bootstrap: node or bun is needed" >&2; exit 1; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
 
@@ -29,20 +42,46 @@ cat >"$T/j.mjs" <<'EOF'
 import { readFileSync, writeFileSync } from "node:fs";
 const [cmd, ...a] = process.argv.slice(2);
 const fail = (m) => { process.stderr.write(`install-bootstrap: ${m}\n`); process.exit(1); };
-if (cmd === "headers") {
-  // The helper's JSON object on stdin becomes a curl header file (a[0]). Values are never printed.
-  let h;
-  try { h = JSON.parse(readFileSync(0, "utf8")); } catch { fail("the header helper did not print a JSON object"); }
-  if (!h || typeof h !== "object" || Array.isArray(h)) fail("the header helper did not print a JSON object");
-  const drop = new Set(["host", "content-length", "transfer-encoding", "connection"]);
-  const lines = [];
-  for (const [k, v] of Object.entries(h)) {
-    if (drop.has(k.toLowerCase())) continue;
-    if (!/^[A-Za-z0-9-]+$/.test(k) || typeof v !== "string" || !/^[\x20-\x7e]*$/.test(v)) fail(`the header helper printed an invalid header: ${k}`);
-    lines.push(`${k}: ${v}`);
+const TOKEN = /^[A-Za-z0-9._~+\/=-]+$/;
+const readJson = (file, what) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return fail(`${what} is not JSON`); } };
+const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : undefined);
+if (cmd === "endpoints") {
+  // endpoints <discovery.json> <issuer> <proto> <device url out> <token url out>: the two endpoints of the discovery document.
+  const d = obj(readJson(a[0], "the discovery document")) ?? fail("the discovery document is not an object");
+  if (d.issuer !== a[1]) fail("the discovery document names another issuer");
+  for (const [key, out] of [["device_authorization_endpoint", a[3]], ["token_endpoint", a[4]]]) {
+    const u = d[key];
+    if (typeof u !== "string" || !u.startsWith(`${a[2]}://`) || /[^A-Za-z0-9._~:\/%+?=&-]/.test(u)) fail(`the discovery document has no usable ${key}`);
+    writeFileSync(out, u, { mode: 0o600 });
   }
-  if (lines.length === 0) fail("the header helper printed no headers");
-  writeFileSync(a[0], `${lines.join("\n")}\n`, { mode: 0o600 });
+} else if (cmd === "device") {
+  // device <device response> <device code out>: prints the user code and the URL; the device code goes to a file, not to the screen.
+  const d = obj(readJson(a[0], "the device authorization answer")) ?? fail("the device authorization answer is not an object");
+  const text = (v) => (typeof v === "string" && /^[\x21-\x7e]+$/.test(v) ? v : undefined);
+  if (typeof d.device_code !== "string" || d.device_code === "" || !text(d.user_code)) fail("the device authorization answer has no device_code or user_code");
+  const uri = text(d.verification_uri_complete) ?? text(d.verification_uri) ?? fail("the device authorization answer has no verification_uri");
+  writeFileSync(a[1], d.device_code, { mode: 0o600 });
+  const n = (v, dflt) => (Number.isInteger(v) && v > 0 ? v : dflt);
+  process.stdout.write(`user_code=${text(d.user_code)}\nverification_uri=${uri}\ninterval=${n(d.interval, 5)}\nexpires_in=${n(d.expires_in, 600)}\n`);
+} else if (cmd === "poll") {
+  // poll <token endpoint answer> <login file out>: prints pending | slow_down | done | denied | expired | error. Nothing from the body is printed.
+  let t;
+  try { t = JSON.parse(readFileSync(a[0], "utf8")); } catch { t = undefined; }
+  t = obj(t);
+  if (!t) { process.stdout.write("error\n"); }
+  else if (typeof t.error === "string") {
+    const e = t.error;
+    process.stdout.write(e === "authorization_pending" ? "pending\n" : e === "slow_down" ? "slow_down\n" : e === "access_denied" ? "denied\n" : e === "expired_token" ? "expired\n" : "error\n");
+  } else if (typeof t.access_token === "string" && TOKEN.test(t.access_token) && typeof t.refresh_token === "string" && t.refresh_token !== "") {
+    const expires = Number.isFinite(t.expires_in) ? t.expires_in : 300;
+    writeFileSync(a[1], JSON.stringify({ access_token: t.access_token, refresh_token: t.refresh_token, expires_in: expires }), { mode: 0o600 });
+    process.stdout.write("done\n");
+  } else process.stdout.write("error\n");
+} else if (cmd === "headers") {
+  // headers <login file> <curl header file>: `authorization: Bearer <access token>`. The value is never printed.
+  const t = obj(readJson(a[0], "the login file")) ?? fail("the login file is not an object");
+  if (typeof t.access_token !== "string" || !TOKEN.test(t.access_token)) fail("the login file has no access_token");
+  writeFileSync(a[1], `authorization: Bearer ${t.access_token}\n`, { mode: 0o600 });
 } else if (cmd === "sha") {
   // The sha256 that the (signature-checked) manifest a[0] lists for the path a[1].
   let m;
@@ -66,10 +105,54 @@ get() {
   fi
 }
 
-"$HELPER" "$ID" | "$RT" "$T/j.mjs" headers "$T/h"
+# cu <proto> curl-args...: a request to the issuer, which can be a different host than the gateway.
+cu() {
+  cu_proto=$1; shift
+  if [ "$cu_proto" = http ]; then
+    curl -sS --max-redirs 0 --proto =http --noproxy '*' --connect-timeout 10 --max-time 60 "$@"
+  else
+    curl -sS --max-redirs 0 --proto =https --connect-timeout 10 --max-time 60 "$@"
+  fi
+}
+
+# Login: the device flow (RFC 8628). The device code and the tokens only ever sit in files of $T.
+cu "$IPROTO" -f -o "$T/disc.json" "${ISSUER}.well-known/openid-configuration" || { echo "install-bootstrap: cannot read ${ISSUER}.well-known/openid-configuration" >&2; exit 1; }
+"$RT" "$T/j.mjs" endpoints "$T/disc.json" "$ISSUER" "$IPROTO" "$T/device.url" "$T/token.url"
+DEVICE_URL=$(cat "$T/device.url"); TOKEN_URL=$(cat "$T/token.url")
+code=$(cu "$IPROTO" -X POST --data-urlencode "client_id=$CLIENT_ID" --data-urlencode "scope=$SCOPE" -o "$T/dev.json" -w '%{http_code}' "$DEVICE_URL") || code=000
+[ "$code" = 200 ] || { echo "install-bootstrap: the device authorization request answered $code" >&2; exit 1; }
+interval=5; expires=600; user_code=; verification=
+while IFS='=' read -r k v; do
+  case $k in user_code) user_code=$v ;; verification_uri) verification=$v ;; interval) interval=$v ;; expires_in) expires=$v ;; esac
+done <<EOF2
+$("$RT" "$T/j.mjs" device "$T/dev.json" "$T/device_code")
+EOF2
+echo "To log in, open $verification and enter the code $user_code"
+echo "Waiting for you to approve it (up to $expires s)..."
+end=$(( $(date +%s) + expires ))
+while :; do
+  [ "$(date +%s)" -lt "$end" ] || { echo "install-bootstrap: the login code expired" >&2; exit 1; }
+  sleep "$interval"
+  code=$(cu "$IPROTO" -X POST --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:device_code" --data-urlencode "client_id=$CLIENT_ID" --data-urlencode "device_code@$T/device_code" -o "$T/tok.json" -w '%{http_code}' "$TOKEN_URL") || code=000
+  case $("$RT" "$T/j.mjs" poll "$T/tok.json" "$T/login.json") in
+    done) break ;;
+    pending) ;;
+    slow_down) interval=$((interval + 5)) ;;
+    denied) echo "install-bootstrap: the login was denied" >&2; exit 1 ;;
+    expired) echo "install-bootstrap: the login code expired" >&2; exit 1 ;;
+    *) echo "install-bootstrap: the token endpoint answered $code without a usable login (is offline_access allowed?)" >&2; exit 1 ;;
+  esac
+done
+rm -f "$T/device_code" "$T/tok.json" "$T/dev.json"
+echo "logged in"
+
+"$RT" "$T/j.mjs" headers "$T/login.json" "$T/h"
 for f in manifest.json manifest.json.sig install.sh; do get "$f"; done
 rm -f "$T/h"
 ssh-keygen -Y verify -f "$ALLOWED" -I harness-hooks-release -n harness-hooks-install -s "$T/manifest.json.sig" <"$T/manifest.json" >/dev/null
 want=$("$RT" "$T/j.mjs" sha "$T/manifest.json" install.sh)
 [ "$(sha256_of "$T/install.sh")" = "$want" ] || { echo "install-bootstrap: install.sh does not match the signed manifest" >&2; exit 1; }
-sh "$T/install.sh" --url "$GW" --identity "$ID" --helper "$HELPER" --allowed-signers "$ALLOWED" "$@"
+# Not exec: the temporary directory (and the login file, if install.sh could not store it) is removed when this script ends.
+rc=0
+sh "$T/install.sh" --url "$GW" --issuer "$ISSUER" --client-id "$CLIENT_ID" --login-file "$T/login.json" --allowed-signers "$ALLOWED" "$@" || rc=$?
+exit "$rc"

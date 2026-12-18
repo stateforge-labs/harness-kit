@@ -32,16 +32,16 @@ export const EnvVar = {
   Runtime: "HOOK_RUNTIME",
   RefreshIntervalS: "HOOK_REFRESH_INTERVAL_S",
   RefreshRetryS: "HOOK_REFRESH_RETRY_S",
+  AuthIssuer: "HOOK_AUTH_ISSUER",
+  AuthClientId: "HOOK_AUTH_CLIENT_ID",
+  AuthScope: "HOOK_AUTH_SCOPE",
+  XdgRuntimeDir: "XDG_RUNTIME_DIR",
+  Tmpdir: "TMPDIR",
   CodexHome: "CODEX_HOME",
   HeadersHelper: "HOOK_HEADERS_HELPER",
   HeadersHelperTimeoutMs: "HOOK_HEADERS_HELPER_TIMEOUT_MS",
   HeadersCacheDir: "HOOK_HEADERS_CACHE_DIR",
-  AuthIssuer: "HOOK_AUTH_ISSUER",
-  AuthClientId: "HOOK_AUTH_CLIENT_ID",
-  AuthScope: "HOOK_AUTH_SCOPE",
   AgentEntry: "HOOK_AGENT_ENTRY",
-  XdgRuntimeDir: "XDG_RUNTIME_DIR",
-  Tmpdir: "TMPDIR",
   ShimEnvHeaders: "HOOK_SHIM_ENV_HEADERS",
   HookAdmission: "HOOK_ADMISSION",
   IdentityUidHeader: "HOOK_IDENTITY_UID_HEADER",
@@ -128,13 +128,13 @@ export function setEnv(values: Partial<Record<EnvVarName, string | undefined>>):
 // HOOK_HEADERS_HELPER is not a client.env key: the process environment may set it (developer install), the file may not.
 const CLIENT_ENV_KEYS: ReadonlySet<string> = new Set([
   EnvVar.HookUrl,
-  EnvVar.AuthIssuer,
-  EnvVar.AuthClientId,
-  EnvVar.AuthScope,
   EnvVar.ShimEnvHeaders,
   EnvVar.ShimTimeoutMs,
   EnvVar.PluginTimeoutMs,
   EnvVar.Runtime,
+  EnvVar.AuthIssuer,
+  EnvVar.AuthClientId,
+  EnvVar.AuthScope,
 ]);
 const CLIENT_ENV_DIR = "harness-hooks";
 const CLIENT_ENV_NAME = "client.env";

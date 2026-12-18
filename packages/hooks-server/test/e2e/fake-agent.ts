@@ -73,7 +73,7 @@ export async function startFakeAgent(o: FakeAgentOptions): Promise<FakeAgent> {
     });
   });
   await new Promise<void>((done, fail) => {
-    server.once("error", fail);
+    (server as unknown as { on(e: string, l: (err: Error) => void): unknown }).on("error", fail);
     server.listen(socket, () => {
       chmodSync(socket, 0o600);
       done();
