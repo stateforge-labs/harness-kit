@@ -620,45 +620,52 @@ do_install() {
   cp "$TMP/manifest.json.sig" "$TMP/stage/manifest.json.sig"
   chmod -R u=rwX,go=rX "$TMP/stage"
 
-  if ! lock_acquire "$( [ "$REFRESH" = 1 ] && echo 0 || echo "$LOCK_WAIT_STEPS" )"; then
-    if [ "$REFRESH" = 1 ]; then say "refresh: another install or refresh holds the lock; skipped"; exit 0; fi
-    die "another install holds $STATE/lock. Nothing was written."
-  fi
-
   CUR=$(installed_serial) || CUR=
-  if [ -n "$CUR" ] && [ "$M_SERIAL" -lt "$CUR" ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
-    die "the installed serial moved to $CUR while this run was verifying. Nothing was written."
-  fi
-
-  mkdir -p "$STATE/versions"
-  rm -rf "$STATE"/versions/.stage-*
-  target=$STATE/versions/$M_SERIAL
   SWAPPED=0
-  if [ -d "$target" ] && tree_matches "$target" "$TMP/files.txt" "$TMP/manifest.json" "$TMP/manifest.json.sig"; then
+  if [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$M_SERIAL" "$TMP/files.txt" "$TMP/manifest.json" "$TMP/manifest.json.sig"; then
+    # Nothing to write for the version itself: no lock, no directory touched.
     say "version $M_SERIAL: unchanged"
   else
-    STAGE_DIR=$STATE/versions/.stage-$$
-    cp -R "$TMP/stage" "$STAGE_DIR"
-    if [ -d "$target" ]; then mv "$target" "$STATE/versions/.old-$$"; fi
-    mv "$STAGE_DIR" "$target"
-    STAGE_DIR=
-    rm -rf "$STATE/versions/.old-$$"
-    say "version $M_SERIAL: wrote $target"
-  fi
-  if [ "$CUR" != "$M_SERIAL" ]; then
-    if [ -n "$CUR" ]; then link_swap previous "versions/$CUR"; fi
-    link_swap current "versions/$M_SERIAL"
-    SWAPPED=1
-    say "current: now serial $M_SERIAL${CUR:+ (previous: $CUR)}"
-  fi
-  # keep the current and the previous version only
-  keep_a=$(readlink "$STATE/current" 2>/dev/null || true)
-  keep_b=$(readlink "$STATE/previous" 2>/dev/null || true)
-  for v in "$STATE"/versions/*; do
-    [ -d "$v" ] || continue
-    case "versions/$(basename "$v")" in "$keep_a" | "$keep_b") ;; *) rm -rf "$v" ;; esac
-  done
+    if ! lock_acquire "$( [ "$REFRESH" = 1 ] && echo 0 || echo "$LOCK_WAIT_STEPS" )"; then
+      if [ "$REFRESH" = 1 ]; then say "refresh: another install or refresh holds the lock; skipped"; exit 0; fi
+      die "another install holds $STATE/lock. Nothing was written."
+    fi
 
+    CUR=$(installed_serial) || CUR=
+    if [ -n "$CUR" ] && [ "$M_SERIAL" -lt "$CUR" ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
+      die "the installed serial moved to $CUR while this run was verifying. Nothing was written."
+    fi
+
+    mkdir -p "$STATE/versions"
+    rm -rf "$STATE"/versions/.stage-*
+    target=$STATE/versions/$M_SERIAL
+    SWAPPED=0
+    if [ -d "$target" ] && tree_matches "$target" "$TMP/files.txt" "$TMP/manifest.json" "$TMP/manifest.json.sig"; then
+      say "version $M_SERIAL: unchanged"
+    else
+      STAGE_DIR=$STATE/versions/.stage-$$
+      cp -R "$TMP/stage" "$STAGE_DIR"
+      if [ -d "$target" ]; then mv "$target" "$STATE/versions/.old-$$"; fi
+      mv "$STAGE_DIR" "$target"
+      STAGE_DIR=
+      rm -rf "$STATE/versions/.old-$$"
+      say "version $M_SERIAL: wrote $target"
+    fi
+    if [ "$CUR" != "$M_SERIAL" ]; then
+      if [ -n "$CUR" ]; then link_swap previous "versions/$CUR"; fi
+      link_swap current "versions/$M_SERIAL"
+      SWAPPED=1
+      say "current: now serial $M_SERIAL${CUR:+ (previous: $CUR)}"
+    fi
+    # keep the current and the previous version only
+    keep_a=$(readlink "$STATE/current" 2>/dev/null || true)
+    keep_b=$(readlink "$STATE/previous" 2>/dev/null || true)
+    for v in "$STATE"/versions/*; do
+      [ -d "$v" ] || continue
+      case "versions/$(basename "$v")" in "$keep_a" | "$keep_b") ;; *) rm -rf "$v" ;; esac
+    done
+
+  fi
   if [ "$REFRESH" != 1 ]; then write_client_env; fi
   record_file harnesses "$SEL"
   if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
