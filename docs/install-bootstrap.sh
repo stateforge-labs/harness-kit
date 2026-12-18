@@ -5,8 +5,9 @@
 #
 #   sh install-bootstrap.sh https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/ [--client-id <id>] [install.sh options, e.g. --apply]
 #
-# It logs you in with Authentik (the device flow: it prints a URL and a code, you approve in a browser), then fetches and
-# verifies the install and runs install.sh, which stores the login for the harness-hooks agent.
+# Without --apply it only says what it would do: no login, no request. With --apply it logs you in with Authentik (the
+# device flow: it prints a URL and a code, you approve in a browser), then fetches and verifies the install and runs
+# install.sh, which stores the login for the harness-hooks agent.
 # Needs curl, node or bun, and one of sha256sum, shasum or openssl. HOOK_AUTH_SCOPE (default "openid profile email
 # offline_access") may be set in the environment. --client-id (default mcp-gateway) sets the OAuth client id.
 # The gateway URL and the issuer must be https; http is accepted only for 127.0.0.1 and localhost. The tokens are held in
@@ -46,6 +47,16 @@ case $ISSUER in
 esac
 case $ISSUER in */) ;; *) ISSUER=$ISSUER/ ;; esac
 case $CLIENT_ID in *[!A-Za-z0-9._~:/%+@-]* | '') echo "install-bootstrap: HOOK_AUTH_CLIENT_ID has a character this script does not accept" >&2; exit 1 ;; esac
+# Without --apply nothing is installed, and a login whose tokens would be thrown away is not worth asking for: say what --apply does.
+apply=0
+for arg in "$@"; do [ "$arg" != --apply ] || apply=1; done
+if [ "$apply" = 0 ]; then
+  echo "install-bootstrap: without --apply this script logs in to nothing and installs nothing."
+  echo "with --apply it would: log in with Authentik at $ISSUER (device flow, client $CLIENT_ID: you open a URL and enter a code),"
+  echo "fetch and verify manifest.json and install.sh from $GW/install, then run install.sh, which installs the bundle and stores the login."
+  echo "re-run with --apply to do it"
+  exit 0
+fi
 RT=$(command -v node || command -v bun) || { echo "install-bootstrap: node or bun is needed" >&2; exit 1; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
 

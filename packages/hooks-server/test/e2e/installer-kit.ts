@@ -213,8 +213,8 @@ export interface Machine {
 }
 
 /** Stops the login agent of a machine (the agent exits on `stop`) and waits until its socket is gone. */
-export async function stopAgent(runtime: string): Promise<void> {
-  const socket = join(runtime, "harness-hooks", "agent.sock");
+export async function stopAgent(runtime: string, dirName = "harness-hooks"): Promise<void> {
+  const socket = join(runtime, dirName, "agent.sock");
   await new Promise<void>((done) => {
     const timer = setTimeout(done, 2000);
     const c = createConnection(socket, () => c.write('{"op":"stop"}\n'));
@@ -267,6 +267,7 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
       HOOK_TOKEN_STORE: "file",
       HOOK_AGENT_IDLE_S: "300",
       HOOK_AUTH_POLL_SCALE: "0.01",
+      HOOK_TEST_SEAMS: "1",
     },
   };
   return machine;

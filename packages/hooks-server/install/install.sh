@@ -262,7 +262,15 @@ if (cmd === "manifest") {
     const lock = join(dir, "start.lock");
     let mine = false;
     try { mkdirSync(lock, { mode: 0o700 }); mine = true; } catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > 10000) { rmSync(lock, { recursive: true, force: true }); mkdirSync(lock, { mode: 0o700 }); mine = true; } } catch {}
+      // A stale lock is taken over with one rename (only one racer moves it); what was moved must itself be stale.
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 10000) {
+          const grave = lock + ".stale-" + process.pid;
+          renameSync(lock, grave);
+          if (Date.now() - statSync(grave).mtimeMs > 10000) { rmSync(grave, { recursive: true, force: true }); mkdirSync(lock, { mode: 0o700 }); mine = true; }
+          else { try { renameSync(grave, lock); } catch { rmSync(grave, { recursive: true, force: true }); } }
+        }
+      } catch {}
     }
     try {
       if (mine) {
@@ -283,6 +291,28 @@ if (cmd === "manifest") {
     process.exit(3);
   }
   writeHeader(outFile, v.authorization.slice(7));
+} else if (cmd === "agent-stop") {
+  // agent-stop <socket dir>: tells a running login agent to stop and waits (up to 30 s) until its socket stops answering. The next hook
+  // starts an agent from the bundle that is current then. Never fails and never prints.
+  const sock = join(a[0], "agent.sock");
+  const up = () => new Promise((resolve) => {
+    const c = createConnection(sock);
+    const timer = setTimeout(() => { c.destroy(); resolve(true); }, 2000);
+    c.on("connect", () => { clearTimeout(timer); c.destroy(); resolve(true); });
+    c.on("error", () => { clearTimeout(timer); resolve(false); });
+  });
+  if (await up()) {
+    await new Promise((resolve) => {
+      const c = createConnection(sock);
+      c.on("connect", () => c.write('{"op":"stop"}\n'));
+      c.on("data", () => c.destroy());
+      c.on("close", resolve);
+      c.on("error", resolve);
+      setTimeout(() => { c.destroy(); resolve(); }, 3000);
+    });
+    const end = Date.now() + 30000;
+    while (Date.now() < end && (await up())) await new Promise((r) => setTimeout(r, 50));
+  }
 } else if (cmd === "claude-block") {
   out(JSON.stringify(desired(a[0]), null, 2));
 } else if (cmd === "claude-merge") {
@@ -439,7 +469,16 @@ link_swap() { # <name> <relative target>
 
 # The directory of the agent socket (the contract's rule: XDG_RUNTIME_DIR, else TMPDIR/harness-hooks-<uid>).
 agent_dir() {
-  if [ -n "${XDG_RUNTIME_DIR:-}" ]; then printf '%s/harness-hooks' "$XDG_RUNTIME_DIR"; else printf '%s/harness-hooks-%s' "${TMPDIR:-/tmp}" "$(id -u)"; fi
+  # A relative XDG_RUNTIME_DIR is ignored, as the agent and the clients do: all three must name the same directory.
+  case "${XDG_RUNTIME_DIR:-}" in
+    /*) printf '%s/harness-hooks' "$XDG_RUNTIME_DIR" ;;
+    *) printf '%s/harness-hooks-%s' "${TMPDIR:-/tmp}" "$(id -u)" ;;
+  esac
+}
+
+# Stops a running login agent after a swap and waits for it to go, so the next hook (or the login that follows) starts the agent of the new bundle.
+stop_agent() {
+  js agent-stop "$(agent_dir)" || true
 }
 
 # Writes $TMP/headers (a curl header file, mode 600) from the login file, else from the login agent. Never prints a token.
@@ -773,6 +812,7 @@ do_install() {
   if wants opencode; then wire_opencode; fi
   if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
   lock_release
+  if [ "$SWAPPED" = 1 ]; then stop_agent; fi
   if [ "$REFRESH" != 1 ]; then
     link_cli
     import_login
@@ -809,6 +849,7 @@ do_rollback() {
   link_swap previous "versions/$CUR"
   link_swap current "$prev"
   lock_release
+  stop_agent
   say "rolled back: current is now serial $M_SERIAL; previous is serial $CUR."
   say "the next refresh installs the newer version again unless the server serves this one."
   select_harnesses

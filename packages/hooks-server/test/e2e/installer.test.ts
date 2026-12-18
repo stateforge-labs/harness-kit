@@ -339,6 +339,20 @@ describe("e2e: the bootstrap snippet (device flow against the fake Authentik)", 
     expect(status.stdout).toContain("logged in as alice");
   });
 
+  test("without --apply it says what it would do: no login, no request to Authentik or the gateway, nothing written", async () => {
+    const { front, m } = await fresh();
+    const before = front.requests.length;
+    const r = await sh(boot(front, m), m.env);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("without --apply");
+    expect(r.stdout).toContain("re-run with --apply");
+    expect(r.stdout).toContain(m.issuer);
+    expect(m.authentik.requests).toHaveLength(0);
+    expect(front.requests.length).toBe(before);
+    nothingWritten(m);
+    expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
+  });
+
   test("polls with the server's interval and waits through authorization_pending and slow_down", async () => {
     const { front, m } = await fresh();
     m.authentik.pendingPolls = 2;

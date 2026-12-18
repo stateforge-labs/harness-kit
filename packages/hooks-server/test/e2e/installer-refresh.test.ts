@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { REAL_BUILD, buildBundle, cleanupAll, eventuallyTrue, install, makeMachine, serialOf, sh, snapshot, startFront, type Front, type Machine } from "./installer-kit.ts";
+import { REAL_BUILD, buildBundle, cleanupAll, eventuallyTrue, install, makeMachine, serialOf, sh, snapshot, startFront, stopAgent, type Front, type Machine } from "./installer-kit.ts";
 
 afterAll(cleanupAll);
 
@@ -50,6 +50,41 @@ describe("e2e: install.sh --refresh (G11.7, G11.8)", () => {
     expect({ code: r.code, err: r.stderr }).toEqual({ code: 0, err: "" });
     expect(serialOf(m)).toBe("2");
     expect(m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);
+  });
+
+  test.skipIf(!REAL_BUILD)("a swap stops the running agent, and the next call starts one from the new bundle", async () => {
+    const { front, m } = await installed(1);
+    const socket = join(m.runtime, "harness-hooks", "agent.sock");
+    expect(existsSync(socket)).toBe(true);
+    await front.plug(buildBundle({ serial: 2 }));
+    const r = await sh(refreshArgs(m, "--apply", "--quiet"), m.env);
+    expect(r.code).toBe(0);
+    expect(serialOf(m)).toBe("2");
+    // install.sh waited for the old agent to go
+    expect(existsSync(socket)).toBe(false);
+    const status = await sh([join(m.stateDir, "current", "bin", "harness-hooks"), "status"], m.env);
+    expect(status.stdout).toContain("logged in as alice");
+    expect(existsSync(socket)).toBe(true);
+  });
+
+  test.skipIf(!REAL_BUILD)("a relative XDG_RUNTIME_DIR is ignored here as in the agent: the refresh finds the agent and swaps", async () => {
+    const front = await startFront();
+    const m = makeMachine();
+    m.env.XDG_RUNTIME_DIR = "run-relative";
+    const fallback = `harness-hooks-${process.getuid?.() ?? 0}`;
+    try {
+      await front.plug(buildBundle({ serial: 1 }));
+      expect((await install(front, m)).code).toBe(0);
+      expect(existsSync(join(m.env.TMPDIR!, fallback, "agent.sock"))).toBe(true);
+      expect(existsSync(join(process.cwd(), "run-relative"))).toBe(false);
+      await front.plug(buildBundle({ serial: 2 }));
+      const r = await sh(refreshArgs(m, "--apply"), m.env);
+      expect(r.stdout).not.toContain("not logged in");
+      expect(r.code).toBe(0);
+      expect(serialOf(m)).toBe("2");
+    } finally {
+      await stopAgent(m.env.TMPDIR!, fallback);
+    }
   });
 
   test("a refresh with no login (the agent has none) is skipped quietly, leaves no stamp, and changes nothing", async () => {
