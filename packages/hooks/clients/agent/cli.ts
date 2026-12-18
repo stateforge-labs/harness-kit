@@ -101,8 +101,12 @@ async function importLogin(settings: AuthSettings, file: string): Promise<number
 async function logout(p: Parsed): Promise<number> {
   const settings = settingsFor(p);
   // The agent stops first and finishes a refresh that is in flight; only then is the store cleared, so nothing writes it back.
-  await stopAgent(socketDir());
-  await openStore().clear(settings.issuer);
+  // A hook can start a new agent between the stop and the clear, and that agent can store a rotated token, so do it twice.
+  const store = openStore();
+  for (let round = 0; round < 2; round++) {
+    await stopAgent(socketDir());
+    await store.clear(settings.issuer);
+  }
   io.out("logged out");
   return 0;
 }
