@@ -14,3 +14,9 @@ description = "Synthetic AWS key used to test the masker"
 targetRules = ["aws-access-token"]
 paths = ['''^tools/mask-captures\.test\.ts$''']
 regexes = ['''AKIAABCDEFGHIJKLMNOP''']
+
+[[allowlists]]
+description = "Unsigned test JWT (alg none) printed by the installer tests' fake header helper"
+targetRules = ["jwt"]
+paths = ['''^packages/hooks-server/test/e2e/installer-kit\.ts$''']
+regexes = ['''eyJhbGciOiJub25lIn0\.eyJleHAiOjk5OTk5OTk5OTl9\.c2lnbmF0dXJl''']
