@@ -21,7 +21,10 @@ export const PRINCIPAL = "harness-hooks-release";
 export const NAMESPACE = "harness-hooks-install";
 
 const cleanups: Array<() => unknown> = [];
+/** Agents and fake servers: stopped all at once, before any directory is removed (a machine's agent lives in its runtime dir). */
+const stoppers: Array<() => Promise<unknown>> = [];
 export async function cleanupAll(): Promise<void> {
+  await Promise.all(stoppers.splice(0).map((stop) => stop().catch(() => undefined)));
   for (const fn of cleanups.splice(0).reverse()) await fn();
 }
 export function temp(prefix: string): string {
@@ -266,10 +269,10 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
     chmodSync(join(bin, name), 0o755);
   }
   const authentik = startFakeAuthentik({ deviceIntervalS: 1 });
-  cleanups.push(() => authentik.stop());
+  stoppers.push(() => authentik.stop());
   const runtime = temp("installer-run");
   chmodSync(runtime, 0o700);
-  cleanups.push(() => stopAgent(runtime));
+  stoppers.push(() => stopAgent(runtime));
   const confDir = join(home, ".config", "harness-hooks");
   mkdirSync(confDir, { recursive: true, mode: 0o700 });
   chmodSync(confDir, 0o700);
