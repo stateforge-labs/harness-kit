@@ -40,6 +40,14 @@ export function logEvent(
   return next;
 }
 
+/** One line for an `/install` request: method, the manifest path or null, the status and the bundle version. No header is ever read. */
+export function logInstall(file: string, served: { method: string; file: string | null; status: number; version: string }, ts: string, maxBytes: number): Promise<void> {
+  const text = JSON.stringify({ ts, route: "install", method: served.method, file: served.file, status: served.status, version: served.version }) + "\n";
+  const next = queue.then(() => write(file, text, maxBytes)).catch((err) => console.error("log write failed:", err));
+  queue = next;
+  return next;
+}
+
 function lineFor(payload: Record<string, unknown>, handled: Handled, full: boolean, ts: string): Record<string, unknown> {
   const { decoded, common } = handled;
   if (full) return { ts, harness: handled.harness, payload, known: decoded.known, missing: decoded.missing, wrong_type: decoded.wrong_type };
