@@ -4,10 +4,23 @@ import { policy } from "./policy.ts";
 import { WORKTREE_TIMEOUT_MS, worktreeLayer } from "./worktree.ts";
 import type { Deny, NeutralReply } from "./reply.ts";
 
+export interface Identity {
+  readonly uid: string;
+  readonly user: string | null;
+  readonly groups: readonly string[];
+  readonly locale: string | null;
+}
+
+export type Claims = Readonly<Record<string, string>>;
+
 export interface HookContext {
   readonly event: NeutralEvent;
   readonly rules: Rules;
   readonly raw: Readonly<Record<string, unknown>>;
+  /** Who the endpoint admitted, when its admission mode carries an identity (`trusted-proxy`); absent otherwise. */
+  readonly identity?: Identity;
+  /** The allow-listed `x-hook-<name>` request headers, keyed by `<name>`. Claims of the caller, not identity. */
+  readonly claims?: Claims;
 }
 
 export type Next = (ctx?: HookContext) => Promise<NeutralReply>;
@@ -22,6 +35,8 @@ export function mergeReplies(a: NeutralReply, b: NeutralReply): NeutralReply {
   if (deny) out.deny = deny;
   const cont = a.continue ?? b.continue;
   if (cont) out.continue = cont;
+  const ask = a.ask ?? b.ask;
+  if (ask) out.ask = ask;
   if (a.allow || b.allow) out.allow = true;
   const worktree = a.worktree ?? b.worktree;
   if (worktree) out.worktree = worktree;

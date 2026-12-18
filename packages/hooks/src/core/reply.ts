@@ -1,6 +1,7 @@
 export interface NeutralReply {
   context?: string;
   deny?: Deny;
+  ask?: Deny;
   continue?: Continue;
   allow?: true;
   worktree?: WorktreePath;
