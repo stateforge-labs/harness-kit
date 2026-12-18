@@ -1,6 +1,7 @@
 import type { Identity } from "@stateforge-labs/harness-hooks";
 import { HTTP_OK, MS_PER_SECOND, POLICY_FETCH_REDIRECT, POLICY_JSON_CONTENT_TYPE, POLICY_MAX_BODY_BYTES, POLICY_RESOLVE_PATH, POLICY_RETRY_AFTER_ERROR_MS, PolicyHeader, PolicyMessage } from "./constants.ts";
 import { EffectivePolicySchema, type EffectivePolicy } from "./schema.ts";
+import { identityHeaders } from "../identity.ts";
 
 export interface PolicyKey {
   uid: string;
@@ -96,11 +97,8 @@ export class HttpRulesProvider implements RulesProvider {
     const headers: Record<string, string> = {
       [PolicyHeader.ContentType]: POLICY_JSON_CONTENT_TYPE,
       [PolicyHeader.Caller]: this.#options.caller,
-      [PolicyHeader.Uid]: principal.uid,
+      ...identityHeaders(principal),
     };
-    if (principal.user !== null) headers[PolicyHeader.User] = principal.user;
-    if (principal.groups.length > 0) headers[PolicyHeader.Groups] = principal.groups.join(",");
-    if (principal.locale !== null) headers[PolicyHeader.Locale] = principal.locale;
     const response = await fetch(`${this.#options.url}${POLICY_RESOLVE_PATH}`, {
       method: "POST",
       headers,

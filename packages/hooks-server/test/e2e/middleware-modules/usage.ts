@@ -30,7 +30,10 @@ function claimsOf(raw: Readonly<Record<string, unknown>>): Record<string, string
 const injector: Middleware = (ctx, next) => {
   const uid = ctx.raw.__test_uid;
   if (typeof uid !== "string") return next();
-  return next({ ...ctx, identity: { uid, user: null, groups: [], locale: null }, claims: claimsOf(ctx.raw) });
+  const user = typeof ctx.raw.__test_user === "string" ? ctx.raw.__test_user : null;
+  const groups = Array.isArray(ctx.raw.__test_groups) ? ctx.raw.__test_groups.filter((g): g is string => typeof g === "string") : [];
+  const locale = typeof ctx.raw.__test_locale === "string" ? ctx.raw.__test_locale : null;
+  return next({ ...ctx, identity: { uid, user, groups, locale }, claims: claimsOf(ctx.raw) });
 };
 
 const decider: Middleware = (ctx, next) => {

@@ -130,7 +130,7 @@ leg needs. There is no `HOOK_POLICY_TOKEN`, `HOOK_POLICY_TOKEN_URL`, `HOOK_POLIC
 | Call | Headers | Body |
 | --- | --- | --- |
 | `POST <HOOK_POLICY_URL>/internal/v1/agent-policy/resolve` | `content-type`, `x-eng-internal-caller: <HOOK_POLICY_CALLER>`, `x-eng-uid`, and `x-eng-user`, `x-eng-groups` (comma-joined), `x-eng-locale` when the gateway set them | `{ principal: { uid, user, groups }, project, domain, role, agent_type }` |
-| `POST <HOOK_POLICY_URL>/internal/v1/agent-usage` | `content-type`, `x-eng-internal-caller: <HOOK_POLICY_CALLER>`, `idempotency-key` | `{ records: [...] }`, each record names its person in `uid` |
+| `POST <HOOK_POLICY_URL>/internal/v1/agent-usage` | `content-type`, `x-eng-internal-caller: <HOOK_POLICY_CALLER>`, `idempotency-key`, and the identity headers of the one person whose records the batch holds (as on the policy call; `x-eng-uid` is the records' `uid`) | `{ records: [...] }`, all of one person |
 
 Neither call ever carries `authorization` or `x-eng-internal-token`. The identity is the one the gateway wrote after the
 person's Authentik login; hooks-server forwards it unchanged and never reads `Authorization`. The caller name is an

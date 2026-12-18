@@ -1,3 +1,5 @@
+import type { Identity } from "@stateforge-labs/harness-hooks";
+import { identityHeaders, IdentityHeader } from "../identity.ts";
 import { sanitize, type UsageRecord } from "./record.ts";
 import {
   BACKOFF_EXPONENT_BASE,
@@ -38,6 +40,12 @@ export interface UsageSinkOptions {
   onError?: (message: string) => void;
 }
 
+interface Queued {
+  record: UsageRecord;
+  headers: Record<string, string>;
+  person: string;
+}
+
 interface Attempt {
   status: number | null;
   retryable: boolean;
@@ -74,7 +82,7 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export class HttpUsageSink {
-  readonly #queue: UsageRecord[] = [];
+  readonly #queue: Queued[] = [];
   readonly #endpoint: string;
   readonly #headers: Record<string, string>;
   readonly #batchSize: number;
@@ -87,6 +95,7 @@ export class HttpUsageSink {
   readonly #timer: ReturnType<typeof setInterval>;
   readonly #abort = new AbortController();
   #dropped = 0;
+  #unattributed = 0;
   #inFlight: Promise<void> | undefined;
   #closed = false;
 
@@ -108,15 +117,20 @@ export class HttpUsageSink {
     this.#timer.unref();
   }
 
-  push(record: unknown): void {
+  push(record: unknown, identity: Identity): void {
     try {
       const clean = sanitize(record);
       if (!clean) return;
+      if (clean.uid === null) {
+        this.#unattributed++;
+        return;
+      }
       if (this.#closed || this.#queue.length >= this.#queueMax) {
         this.#dropped++;
         return;
       }
-      this.#queue.push(clean);
+      const headers = { ...identityHeaders(identity), [IdentityHeader.Uid]: clean.uid };
+      this.#queue.push({ record: clean, headers, person: JSON.stringify(headers) });
       if (this.#queue.length >= this.#batchSize) void this.#flush();
     } catch {}
   }
@@ -140,34 +154,53 @@ export class HttpUsageSink {
   #flush(): Promise<void> {
     if (this.#inFlight) return this.#inFlight;
     this.#reportDrops();
-    const batch = this.#queue.splice(0, this.#batchSize);
-    if (batch.length === 0) return Promise.resolve();
+    const batch = this.#takeBatch();
+    if (!batch) return Promise.resolve();
     const sending = this.#send(batch).finally(() => {
       this.#inFlight = undefined;
-      if (!this.#closed && this.#queue.length >= this.#batchSize) void this.#flush();
+      if (!this.#closed && this.#queue.length > 0) void this.#flush();
     });
     this.#inFlight = sending;
     return sending;
   }
 
+  #takeBatch(): { headers: Record<string, string>; records: UsageRecord[] } | undefined {
+    const head = this.#queue[0];
+    if (!head) return undefined;
+    const records: UsageRecord[] = [];
+    const rest: Queued[] = [];
+    for (const item of this.#queue) {
+      if (records.length < this.#batchSize && item.person === head.person) records.push(item.record);
+      else rest.push(item);
+    }
+    this.#queue.length = 0;
+    this.#queue.push(...rest);
+    return { headers: head.headers, records };
+  }
+
   #reportDrops(): void {
+    if (this.#unattributed > 0) {
+      const count = this.#unattributed;
+      this.#unattributed = 0;
+      this.#report(`usage sink dropped ${count} records with no person (the uid is not a UUID)`);
+    }
     if (this.#dropped === 0) return;
     const count = this.#dropped;
     this.#dropped = 0;
     this.#report(`usage sink dropped ${count} records (queue full or closed)`);
   }
 
-  async #send(batch: UsageRecord[]): Promise<void> {
-    const body = JSON.stringify({ records: batch });
-    const key = crypto.randomUUID();
+  async #send(batch: { headers: Record<string, string>; records: UsageRecord[] }): Promise<void> {
+    const body = JSON.stringify({ records: batch.records });
+    const headers = { ...this.#headers, ...batch.headers, [UsageHeader.IdempotencyKey]: crypto.randomUUID() };
     for (let attempt = 0; ; attempt++) {
-      const result = await this.#post(body, key);
+      const result = await this.#post(body, headers);
       if (result.status !== null && isSuccess(result.status)) return;
       const exhausted = attempt >= this.#retries;
       const aborted = this.#abort.signal.aborted;
       if (!result.retryable || exhausted || aborted) {
         const why = result.status !== null && !result.retryable ? `status ${result.status}` : aborted ? CLOSED_REASON : RETRIES_EXHAUSTED_REASON;
-        this.#report(`usage sink dropped a batch of ${batch.length} records (${why}) after ${attempt + 1} attempt(s)`);
+        this.#report(`usage sink dropped a batch of ${batch.records.length} records (${why}) after ${attempt + 1} attempt(s)`);
         return;
       }
       await delay(result.retryAfterMs ?? this.#backoff(attempt), this.#abort.signal);
@@ -179,12 +212,12 @@ export class HttpUsageSink {
     return Math.min(MAX_BACKOFF_MS, base * (1 + Math.random() * JITTER_FRACTION));
   }
 
-  async #post(body: string, key: string): Promise<Attempt> {
+  async #post(body: string, headers: Record<string, string>): Promise<Attempt> {
     if (this.#abort.signal.aborted) return { status: null, retryable: false, retryAfterMs: null };
     try {
       const res = await this.#fetch(this.#endpoint, {
         method: HTTP_POST,
-        headers: { ...this.#headers, [UsageHeader.IdempotencyKey]: key },
+        headers,
         body,
         redirect: REDIRECT_MODE,
         signal: AbortSignal.any([AbortSignal.timeout(this.#timeoutMs), this.#abort.signal]),

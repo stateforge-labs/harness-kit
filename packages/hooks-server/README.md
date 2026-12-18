@@ -232,9 +232,10 @@ With `HOOK_POLICY_URL` set the server runs two more layers around your `HOOK_MID
 
 **Usage** (`src/usage/`). One record per agent run and one per deny or ask, sent in batches to `POST <HOOK_POLICY_URL>/internal/v1/agent-usage`. The answer is `200` with `{"stored": n}`; any 2xx is success and the body is not read.
 
-- Every POST carries `x-eng-internal-caller` and an `idempotency-key` header, and never `authorization` or `x-eng-internal-token`. A batch can hold records of several people, so the person is in each record's `uid`, not in a header.
+- Every POST carries `x-eng-internal-caller` and an `idempotency-key` header, and never `authorization` or `x-eng-internal-token`.
+- A batch holds the records of one person only. The POST carries that person's identity headers, as the policy call does: `x-eng-uid` (the records' `uid`), and `x-eng-user`, `x-eng-groups` (comma-joined) and `x-eng-locale` when the gateway set them. The service stores a record only when its `uid` is the forwarded `x-eng-uid` (the tenancy rule), so the sink sends one POST per person. A flush sends every queued person's batch, one after the other.
 - The `idempotency-key` header is 1 to 200 characters (a UUID here). A retry sends the same key; the next batch gets a new one.
-- A `uid` that is not a UUID is sent as `null`; a UUID in capitals is sent in lower case. A `project` is a handle (`owner/slug`), a slug or an id, up to 200 characters; a longer one is sent as `null`. The other name fields keep the 64-character name pattern.
+- A record whose `uid` is not a UUID has no person, so it is dropped and counted in the drop report; a UUID in capitals is sent in lower case, in the record and in `x-eng-uid`. A `project` is a handle (`owner/slug`), a slug or an id, up to 200 characters; a longer one is sent as `null`. The other name fields keep the 64-character name pattern.
 
 - The records join `PreToolUse` and `PostToolUse` of an `Agent` call (by `tool_use_id`) with `SubagentStart` and `SubagentStop` (by agent id) and give model, start, stop, duration, tool uses and tokens when the harness sends them.
 - A record has only the allow-listed fields (`src/usage/record.ts`), which are the fields of the contract pinned in `test/fixtures/agent-usage-fields.json`. The service refuses a whole batch when one record has any other field. The session is its SHA-256, a prompt is its length and SHA-256, and no text, command or path is ever sent.

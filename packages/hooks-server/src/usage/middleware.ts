@@ -46,6 +46,6 @@ export function createUsageMiddleware(options: UsageMiddlewareOptions): Middlewa
 
 export function createUsage(options: UsageOptions): Usage {
   const sink = new HttpUsageSink(options.sink);
-  const joiner = new UsageJoiner({ ...options.joiner, emit: (record) => sink.push(record) });
+  const joiner = new UsageJoiner({ ...options.joiner, emit: (record, identity) => sink.push(record, identity) });
   return { middleware: createUsageMiddleware({ joiner, decisions: options.decisions }), sink };
 }

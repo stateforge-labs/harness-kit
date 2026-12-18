@@ -102,7 +102,8 @@ OHS and has no login of its own.**
 5. **Server to server: the OHS leg forwards the caller's identity, and hooks-server has no login.**
    - The gateway has logged the person in and written `x-eng-uid`, `x-eng-user`, `x-eng-groups` and `x-eng-locale`. hooks-server forwards
      those to the projects-mcp OHS, with the project in the body, as an internal call named by the plain header
-     `x-eng-internal-caller: hooks-server`. The usage report carries the caller name, and each record names its person.
+     `x-eng-internal-caller: hooks-server`. The usage report carries the caller name and sends one batch per person, with that
+     person's identity headers.
    - The call never carries `authorization` or `x-eng-internal-token`. There is no token source, no `client_credentials`, no scope and
      no static token (`HOOK_POLICY_TOKEN`, `HOOK_POLICY_TOKEN_URL`, `HOOK_POLICY_CLIENT_ID`, `HOOK_POLICY_ASSERTION_FILE` and
      `HOOK_POLICY_TOKEN_SCOPE` do not exist; the first is refused with exit 2).

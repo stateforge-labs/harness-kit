@@ -16,11 +16,12 @@ export interface UsageJoinerOptions {
   now?: () => number;
   ttlMs: number;
   maxEntries: number;
-  emit: (record: UsageRecord) => void;
+  emit: (record: UsageRecord, identity: Identity) => void;
 }
 
 interface Entry {
   fields: AgentFields;
+  identity: Identity;
   createdAt: number;
   toolUseId: string | null;
   startedMs: number | null;
@@ -49,7 +50,7 @@ export class UsageJoiner {
   readonly #now: () => number;
   readonly #ttlMs: number;
   readonly #maxEntries: number;
-  readonly #sink: (record: UsageRecord) => void;
+  readonly #sink: (record: UsageRecord, identity: Identity) => void;
   readonly #entries = new Set<Entry>();
   readonly #byTool = new Map<string, Entry>();
   readonly #byAgent = new Map<string, Entry>();
@@ -63,12 +64,14 @@ export class UsageJoiner {
   }
 
   observe(event: UsageEvent): void {
+    const identity = event.identity;
+    if (!identity) return;
     const now = this.#now();
     this.#sweep(now);
-    if (event.kind === Kind.PreTool && isAgentTool(event.payload)) this.#preTool(event, now);
-    else if (event.kind === Kind.PostTool && isAgentTool(event.payload)) this.#postTool(event, now);
-    else if (event.kind === Kind.SubagentStart) this.#subagentStart(event, now);
-    else if (event.kind === Kind.SubagentStop) this.#subagentStop(event, now);
+    if (event.kind === Kind.PreTool && isAgentTool(event.payload)) this.#preTool(event, identity, now);
+    else if (event.kind === Kind.PostTool && isAgentTool(event.payload)) this.#postTool(event, identity, now);
+    else if (event.kind === Kind.SubagentStart) this.#subagentStart(event, identity, now);
+    else if (event.kind === Kind.SubagentStop) this.#subagentStop(event, identity, now);
     this.#cap(now);
   }
 
@@ -83,7 +86,7 @@ export class UsageJoiner {
     };
   }
 
-  #preTool(event: UsageEvent, now: number): void {
+  #preTool(event: UsageEvent, identity: Identity, now: number): void {
     const toolUseId = str(event.payload[PayloadKey.ToolUseId]);
     if (!toolUseId) return;
     const decision = event.decision;
@@ -100,13 +103,13 @@ export class UsageJoiner {
       prompt_chars: decision?.promptChars ?? null,
       prompt_sha256: decision?.promptSha256 ?? null,
     };
-    if (verdict !== DecisionKind.Allow) this.#emit({ ...decided, kind: UsageKind.Decision, ts: iso(now) });
+    if (verdict !== DecisionKind.Allow) this.#emit({ ...decided, kind: UsageKind.Decision, ts: iso(now) }, identity);
     if (verdict === DecisionKind.Deny) return;
-    const entry = this.#newEntry({ ...decided, agent_type: str(toolInput[InputKey.SubagentType]) }, now, toolUseId);
+    const entry = this.#newEntry({ ...decided, agent_type: str(toolInput[InputKey.SubagentType]) }, identity, now, toolUseId);
     this.#byTool.set(this.#keyOfEvent(event, toolUseId), entry);
   }
 
-  #postTool(event: UsageEvent, now: number): void {
+  #postTool(event: UsageEvent, identity: Identity, now: number): void {
     const toolUseId = str(event.payload[PayloadKey.ToolUseId]);
     if (!toolUseId) return;
     const response = objectOf(event.payload[PayloadKey.ToolResponse]);
@@ -114,7 +117,7 @@ export class UsageJoiner {
     const toolKey = this.#keyOfEvent(event, toolUseId);
     let entry = this.#byTool.get(toolKey);
     if (!entry) {
-      entry = this.#newEntry({ ...this.#scope(event), requested_model: str(toolInput[InputKey.Model]), agent_type: str(toolInput[InputKey.SubagentType]) }, now, toolUseId);
+      entry = this.#newEntry({ ...this.#scope(event), requested_model: str(toolInput[InputKey.Model]), agent_type: str(toolInput[InputKey.SubagentType]) }, identity, now, toolUseId);
       this.#byTool.set(toolKey, entry);
     }
     const agentId = str(response[ResponseKey.AgentId]);
@@ -128,19 +131,19 @@ export class UsageJoiner {
     this.#complete(entry, now);
   }
 
-  #subagentStart(event: UsageEvent, now: number): void {
+  #subagentStart(event: UsageEvent, identity: Identity, now: number): void {
     const agentId = str(event.payload[PayloadKey.AgentId]);
     if (!agentId) return;
-    const entry = this.#agentEntry(agentId, event, now);
+    const entry = this.#agentEntry(agentId, event, identity, now);
     entry.startedMs = now;
     entry.fields.started_at = iso(now);
     entry.fields.agent_type = str(event.payload[PayloadKey.AgentType]) ?? entry.fields.agent_type;
   }
 
-  #subagentStop(event: UsageEvent, now: number): void {
+  #subagentStop(event: UsageEvent, identity: Identity, now: number): void {
     const agentId = str(event.payload[PayloadKey.AgentId]);
     if (!agentId) return;
-    const entry = this.#agentEntry(agentId, event, now);
+    const entry = this.#agentEntry(agentId, event, identity, now);
     entry.stoppedMs = now;
     entry.fields.stopped_at = iso(now);
     entry.fields.agent_type = str(event.payload[PayloadKey.AgentType]) ?? entry.fields.agent_type;
@@ -153,11 +156,11 @@ export class UsageJoiner {
     return keyOf(event.identity?.uid ?? null, event.sessionKey ?? null, id);
   }
 
-  #agentEntry(agentId: string, event: UsageEvent, now: number): Entry {
+  #agentEntry(agentId: string, event: UsageEvent, identity: Identity, now: number): Entry {
     const key = this.#keyOfEvent(event, agentId);
     const known = this.#byAgent.get(key);
     if (known) return known;
-    const entry = this.#newEntry({ ...this.#scope(event), agent_id: agentId }, now, null);
+    const entry = this.#newEntry({ ...this.#scope(event), agent_id: agentId }, identity, now, null);
     this.#byAgent.set(key, entry);
     return entry;
   }
@@ -176,8 +179,8 @@ export class UsageJoiner {
     this.#byAgent.set(key, entry);
   }
 
-  #newEntry(fields: AgentFields, now: number, toolUseId: string | null): Entry {
-    const entry: Entry = { fields, createdAt: now, toolUseId, startedMs: null, stoppedMs: null, hasPost: false, hasStop: false };
+  #newEntry(fields: AgentFields, identity: Identity, now: number, toolUseId: string | null): Entry {
+    const entry: Entry = { fields, identity, createdAt: now, toolUseId, startedMs: null, stoppedMs: null, hasPost: false, hasStop: false };
     this.#entries.add(entry);
     return entry;
   }
@@ -226,12 +229,12 @@ export class UsageJoiner {
       const oldest = this.#emitted.values().next().value;
       if (this.#emitted.size > MAX_EMITTED_AGENTS && oldest !== undefined) this.#emitted.delete(oldest);
     }
-    this.#emit({ ...entry.fields, kind: UsageKind.Agent, ts: iso(now) });
+    this.#emit({ ...entry.fields, kind: UsageKind.Agent, ts: iso(now) }, entry.identity);
   }
 
-  #emit(record: UsageRecord): void {
+  #emit(record: UsageRecord, identity: Identity): void {
     try {
-      this.#sink(record);
+      this.#sink(record, identity);
     } catch {}
   }
 }

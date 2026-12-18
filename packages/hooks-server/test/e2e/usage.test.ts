@@ -23,6 +23,7 @@ const UNLISTED = "UNLISTED-SECRET-VALUE";
 const POLICY = "test-policy";
 const RULE_DENY = "TEST-RULE-DENY";
 const UID = uidOf("1000");
+const OTHER_UID = uidOf("1001");
 const HUNG_SERVICE_MS = 20_000;
 const ANSWER_CEILING_MS = 12_000;
 const ROLE = "reviewer";
@@ -260,7 +261,7 @@ describe("e2e: agent usage join", () => {
     }
   });
 
-  test("records of several events arrive in one POST when the batch is full", async () => {
+  test("records of one person arrive in one POST when the batch is full, with that person's identity headers", async () => {
     const svc = service();
     const { post } = await usageServer(svc, { TEST_USAGE_BATCH_SIZE: "3", TEST_USAGE_FLUSH_MS: "60000" });
     await post(preTool(session(), "toolu_b1", { __test_verdict: "deny" }));
@@ -273,7 +274,46 @@ describe("e2e: agent usage join", () => {
     expect(hit?.path).toBe(ENDPOINT_PATH);
     expect(hit?.headers.get("content-type")).toBe("application/json");
     expect(hit?.headers.get("x-eng-internal-caller")).toBe(CALLER);
+    expect(hit?.headers.get("x-eng-uid")).toBe(UID);
     for (const name of LOGIN_HEADERS) expect(hit?.headers.get(name)).toBeNull();
+  });
+
+  test("a full batch of two people goes out as one POST per person, each with only that person's records and headers", async () => {
+    const svc = service();
+    const { post } = await usageServer(svc, { TEST_USAGE_BATCH_SIZE: "3", TEST_USAGE_FLUSH_MS: "60000" });
+    const alice = { __test_uid: UID, __test_user: "alice", __test_groups: ["eng", "ops"], __test_locale: "es" };
+    const bob = { __test_uid: OTHER_UID, __test_user: "bob", __test_groups: [], __test_locale: undefined };
+    await post(preTool(session(), "toolu_p1", { ...alice, __test_verdict: "deny" }));
+    await post(preTool(session(), "toolu_p2", { ...bob, __test_verdict: "deny" }));
+    await post(preTool(session(), "toolu_p3", { ...alice, __test_verdict: "deny" }));
+    await eventually(async () => (svc.accepted().length === 3 ? true : undefined));
+    expect(svc.hits).toHaveLength(2);
+    const byUid = new Map(svc.hits.map((h) => [h.headers.get("x-eng-uid"), h]));
+    const a = byUid.get(UID);
+    const b = byUid.get(OTHER_UID);
+    expect(a?.records.map((r) => r.uid)).toEqual([UID, UID]);
+    expect(a?.headers.get("x-eng-user")).toBe("alice");
+    expect(a?.headers.get("x-eng-groups")).toBe("eng,ops");
+    expect(a?.headers.get("x-eng-locale")).toBe("es");
+    expect(b?.records.map((r) => r.uid)).toEqual([OTHER_UID]);
+    expect(b?.headers.get("x-eng-user")).toBe("bob");
+    expect(b?.headers.get("x-eng-groups")).toBeNull();
+    expect(b?.headers.get("x-eng-locale")).toBeNull();
+    for (const hit of svc.hits) expect(hit.headers.get("x-eng-internal-caller")).toBe(CALLER);
+  });
+
+  test("the timer sends every queued person's batch in one tick, not one person per tick", async () => {
+    const svc = service();
+    const { post } = await usageServer(svc, { TEST_USAGE_BATCH_SIZE: "50", TEST_USAGE_FLUSH_MS: "1500" });
+    const first = session();
+    const second = session();
+    await post(preTool(first, "toolu_t1", { __test_verdict: "deny" }));
+    await post(preTool(second, "toolu_t2", { __test_uid: OTHER_UID, __test_verdict: "deny" }));
+    await eventually(async () => (svc.hits.length >= 1 ? true : undefined));
+    const firstAt = Date.now();
+    await eventually(async () => (svc.accepted().length === 2 ? true : undefined));
+    expect(Date.now() - firstAt).toBeLessThan(1000);
+    expect(svc.hits.map((h) => h.headers.get("x-eng-uid")).sort()).toEqual([UID, OTHER_UID].sort());
   });
 
   test("a queued batch is flushed by the timer when flushMs elapses", async () => {
@@ -544,17 +584,19 @@ describe("e2e: agent usage join", () => {
     expect(svc.hits.map((h) => h.records[0]?.session_key)).toEqual([sha(first), sha(second)]);
   });
 
-  test("a uid that is not a UUID is posted as null, and a UUID in capitals is posted in lower case", async () => {
+  test("a record whose uid is not a UUID is not posted, and a UUID in capitals is posted in lower case in the record and the header", async () => {
     const svc = service();
     const { post } = await usageServer(svc);
     const legacy = session();
     const upper = session();
     await post(preTool(legacy, "toolu_uid_text", { __test_uid: "legacy-user-7", __test_verdict: "deny" }));
     await post(preTool(upper, "toolu_uid_upper", { __test_uid: UID.toUpperCase(), __test_verdict: "deny" }));
-    const [textRecord] = await landed(svc, legacy, 1);
     const [upperRecord] = await landed(svc, upper, 1);
-    expect(textRecord?.uid).toBeNull();
+    await marker(post, svc, upper);
+    expect(bySession(svc.accepted(), legacy)).toHaveLength(0);
     expect(upperRecord?.uid).toBe(UID);
+    const upperHit = svc.hits.find((h) => h.records.some((r) => r.session_key === sha(upper)));
+    expect(upperHit?.headers.get("x-eng-uid")).toBe(UID);
   });
 
   test("a project handle owner/slug of up to 200 characters is posted, and a longer one is posted as null", async () => {

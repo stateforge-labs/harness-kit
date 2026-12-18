@@ -21,10 +21,6 @@ export const MS_PER_SECOND = 1000;
 export const PolicyHeader = {
   ContentType: "content-type",
   Caller: "x-eng-internal-caller",
-  Uid: "x-eng-uid",
-  User: "x-eng-user",
-  Groups: "x-eng-groups",
-  Locale: "x-eng-locale",
 } as const;
 
 export const PolicyClaim = { Project: "project", Role: "role", Domain: "domain" } as const;
