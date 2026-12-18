@@ -36,3 +36,6 @@ data/
 
 # captures from tools/capture.sh (local evidence, masked before commit)
 captures/
+
+# install bundle built by build-install.ts (CI artifact, copied into the image)
+install-bundle/
