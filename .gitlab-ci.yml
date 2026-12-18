@@ -1,6 +1,9 @@
 include:
   - project: 'homelab/ci-templates'
     ref: 'v0.11.0'
+    file: '/templates/buildkit.yml'
+  - project: 'homelab/ci-templates'
+    ref: 'v0.11.0'
     file: '/templates/security.yml'
   - template: Jobs/SAST.gitlab-ci.yml
   - template: Jobs/Secret-Detection.gitlab-ci.yml
@@ -25,6 +28,10 @@ variables:
   CI_TEMPLATES_REF: 'v0.11.0'
   CI_TEMPLATES_URL: '${CI_SERVER_URL}/homelab/ci-templates.git'
   IMAGE_PROXY: 'docker.io'
+  IMAGE_VERSION_BASE: "0.1"
+  IMAGE: hooks-server
+  IMAGE_NAME: "${HARBOR_HOST}/${HARBOR_PROJECT}/${IMAGE}"
+  IMAGE_REPO: "${HARBOR_PROJECT}/${IMAGE}"
   AST_ENABLE_MR_PIPELINES: "true"
 
 default:
@@ -59,7 +66,7 @@ lint:vendored-lib:
     - kubernetes
   needs: []
   variables:
-    VENDORED_PATHS: "ci/lib/common.sh ci/lib/check-vendored.sh ci/lib/scan-osv.sh ci/lib/scan-secrets.sh ci/lib/scan-trivy.sh ci/lib/scan-trivy-config.sh ci/lib/validate-kubeconform.sh"
+    VENDORED_PATHS: "ci/lib/common.sh ci/lib/check-vendored.sh ci/lib/scan-osv.sh ci/lib/scan-secrets.sh ci/lib/scan-trivy.sh ci/lib/scan-trivy-config.sh ci/lib/validate-kubeconform.sh ci/lib/buildkit-build.sh ci/lib/buildkit-preflight.sh ci/lib/flux-notify.sh ci/lib/image-semver-tag.sh ci/lib/publish-semver.sh ci/lib/registry-add-tag.sh ci/lib/registry-verify-tag.sh"
   before_script:
     - bash ci/git-use-job-token.sh
   script:
@@ -118,6 +125,33 @@ security:config:
   needs: []
   rules:
     - when: never
+
+build:image:
+  needs: []
+  variables:
+    IMAGE_REF: "${IMAGE_NAME}:mr-${CI_MERGE_REQUEST_IID}-${CI_COMMIT_SHORT_SHA}"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - deploy/docker/**/*
+        - .dockerignore
+        - package.json
+        - bun.lock
+        - bunfig.toml
+        - packages/hooks/**/*
+        - packages/hooks-server/**/*
+        - .gitlab-ci.yml
+
+publish:image:
+  needs:
+    - job: lint:typecheck
+    - job: lint:generated
+    - job: test:unit
+  variables:
+    IMAGE_REF: "${IMAGE_NAME}:main-${CI_PIPELINE_IID}"
+    VERIFY_TAG: "main-${CI_PIPELINE_IID}"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 build:package:
   extends: .bun

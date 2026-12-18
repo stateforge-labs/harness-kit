@@ -3,6 +3,24 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### `@stateforge-labs/harness-hooks`
+
+- Added the `trusted-proxy` admission mode (`AdmissionMode.TrustedProxy`): no token or `Host` check, the identity (uid, user, groups, locale) comes from configured headers, and a missing or malformed uid header is `401`.
+- Added `ctx.identity` and `ctx.claims` to the middleware context. Claims are the allow-listed `x-hook-<name>` request headers (`claims` option of `createHookHandler`), with validated values.
+- Added `budgetMs` to `createHookHandler` and `handle()`: when the pipeline runs past it, the answer is `{}` (or the deny of a fail-closed pipeline). Worktree events are exempt. `Handled` gains `budgetExhausted`.
+- Added `NeutralReply.ask`: Claude Code `PreToolUse` answers `permissionDecision: "ask"`. Other harnesses ignore it. A deny wins over an ask.
+- Added to the shim: `HOOK_HEADERS_HELPER` runs a command with the contract of Claude Code's MCP `headersHelper`, caches its headers on disk until the token's `exp`, and fails open. `HOOK_SHIM_ENV_HEADERS` sends set env vars as `x-hook-<claim>` headers.
+- **Breaking:** the `Admit` function type now returns `{ refused: Response } | { refused: null; identity? }` instead of `Response | null`.
+
+### `@stateforge-labs/harness-hooks-server` (private)
+
+- Added `HOOK_ADMISSION`, the identity header settings, `HOOK_CLAIMS` and `HOOK_BUDGET_MS`.
+- Added a policy layer (`HOOK_POLICY_URL`): an HTTP rules provider with a per-user cache and last-good fallback, and data-driven checks on `Agent`, `Bash` and `mcp__*` calls.
+- Added an HTTP usage report: join of agent events, allow-listed records, bounded queue, retry.
+- Added `HOOK_LOG_FILE=-` (log to stdout), a Dockerfile (`deploy/docker/Dockerfile`) and CI jobs that build the image on merge requests and publish semver tags on the default branch.
+
 ## harness-adapters 0.7.0 - 2026-11-23
 
 ### `@stateforge-labs/harness-adapters`

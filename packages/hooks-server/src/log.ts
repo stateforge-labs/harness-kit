@@ -1,6 +1,7 @@
 import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Handled } from "@stateforge-labs/harness-hooks";
+import { STDOUT_LOG } from "./constants.ts";
 
 let queue: Promise<void> = Promise.resolve();
 
@@ -68,6 +69,10 @@ async function sizeOf(file: string): Promise<number> {
 }
 
 async function write(file: string, text: string, maxBytes: number): Promise<void> {
+  if (file === STDOUT_LOG) {
+    await new Promise<void>((done) => process.stdout.write(text, () => done()));
+    return;
+  }
   try {
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     const size = await sizeOf(file);

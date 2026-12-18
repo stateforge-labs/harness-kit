@@ -1,15 +1,28 @@
 import { ConfigError, ServerConfig } from "./config.ts";
 import { adapters as allAdapters, EnvVar, Pipeline, policyLayer, WORKTREE_TIMEOUT_MS, worktreeLayer, type HarnessAdapter, type Middleware } from "@stateforge-labs/harness-hooks";
 import { loadMiddleware } from "./middleware-loader.ts";
-import { AdmissionMode, createHookHandler, serveBun, type RunningEndpoint } from "@stateforge-labs/harness-hooks/endpoint";
+import { AdmissionMode, createHookHandler, serveBun, type AdmissionConfig, type HookHandler, type RunningEndpoint } from "@stateforge-labs/harness-hooks/endpoint";
 import { logEvent } from "./log.ts";
 import { installGracefulShutdown } from "./shutdown.ts";
 import { bindUserOnly, clearStaleSocket } from "./socket.ts";
+import { USAGE_CLOSE_DEADLINE_MS, USAGE_JOIN_MAX_ENTRIES, USAGE_JOIN_TTL_MS } from "./constants.ts";
+import { DecisionLog } from "./decision.ts";
+import { createPolicyMiddleware, HttpRulesProvider } from "./policy/index.ts";
+import { createUsage } from "./usage/index.ts";
+
+const admissionOf = (config: ServerConfig): AdmissionConfig => {
+  if (config.admission === AdmissionMode.TrustedProxy) return { mode: AdmissionMode.TrustedProxy, headers: config.identityHeaders };
+  if (config.admission === AdmissionMode.Token) return { mode: AdmissionMode.Token, token: config.token };
+  return { mode: AdmissionMode.Loopback };
+};
+
+const reportError = (message: string): void => console.error(`harness-hooks: ${message}`);
 
 export class HookServerBuilder {
   #config: ServerConfig | undefined;
   #adapters: ReadonlyMap<string, HarnessAdapter> | undefined;
   readonly #middleware: Middleware[] = [];
+  readonly #closers: Array<() => Promise<void>> = [];
 
   withConfig(config: ServerConfig): this {
     this.#config = config;
@@ -29,20 +42,47 @@ export class HookServerBuilder {
   async build(): Promise<RunningEndpoint> {
     if (!this.#config || !this.#adapters) throw new Error("HookServerBuilder needs withConfig() and withAdapters() before build()");
     const config = this.#config;
+    const layers: Middleware[] = [];
+    if (config.policy !== undefined) {
+      const decisions = new DecisionLog();
+      const usage = createUsage({
+        sink: { ...config.policy, ...config.usage, onError: reportError },
+        joiner: { ttlMs: USAGE_JOIN_TTL_MS, maxEntries: USAGE_JOIN_MAX_ENTRIES },
+        decisions,
+      });
+      this.#closers.push(() => usage.sink.close(USAGE_CLOSE_DEADLINE_MS));
+      const provider = new HttpRulesProvider({ ...config.policy, onError: reportError });
+      layers.push(usage.middleware, createPolicyMiddleware({ provider, decisions, onError: reportError }));
+    }
     const pipeline = new Pipeline({ timeoutMs: config.middlewareTimeoutMs, onFault: (message) => console.error(message) })
+      .use(...layers)
       .use(...this.#middleware)
       .use(worktreeLayer, { timeoutMs: WORKTREE_TIMEOUT_MS })
       .use(policyLayer);
     const handler = createHookHandler({
       adapters: this.#adapters,
       pipeline,
-      admission: config.token === "" ? { mode: AdmissionMode.Loopback } : { mode: AdmissionMode.Token, token: config.token },
+      admission: admissionOf(config),
+      claims: config.admission === AdmissionMode.TrustedProxy ? config.claims : [],
+      budgetMs: config.budgetMs,
       maxBodyBytes: config.maxBodyBytes,
       onError: (message, error) => console.error(message, error),
       onHandled: ({ payload, handled }) => {
         void logEvent(config.logFile, payload, handled, config.logFullPayload, new Date().toISOString(), config.logMaxBytes);
       },
     });
+    const endpoint = await this.#listen(config, handler);
+    const closers = this.#closers;
+    return {
+      address: endpoint.address,
+      close: async (options) => {
+        await endpoint.close(options);
+        await Promise.all(closers.map((close) => close()));
+      },
+    };
+  }
+
+  async #listen(config: ServerConfig, handler: HookHandler): Promise<RunningEndpoint> {
     if (config.socketPath === undefined) return serveBun({ handler, listen: { port: config.port, host: config.host }, maxBodyBytes: config.maxBodyBytes });
     const socketPath = config.socketPath;
     await clearStaleSocket(socketPath);
@@ -61,7 +101,7 @@ if (import.meta.main) {
     console.error(`harness-hooks: ${err.message}`);
     process.exit(2);
   }
-  if (config.token === "") console.warn(`${EnvVar.HookToken} is empty: auth disabled (loopback only)`);
+  if (config.admission === AdmissionMode.Loopback) console.warn(`${EnvVar.HookToken} is empty: auth disabled (loopback only)`);
   const server = await new HookServerBuilder().withConfig(config).withAdapters(allAdapters).use(...middleware).build();
   if ("port" in server.address) console.log(`harness-hooks listening on ${server.address.host}:${server.address.port}`);
   else console.log(`harness-hooks listening on unix:${server.address.socketPath}`);

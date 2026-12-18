@@ -62,13 +62,23 @@ invalid setting and exits with code 2. The message never contains the token.
 | `HOOK_HOST` | `127.0.0.1` | Listening address. A non-loopback address requires `HOOK_TOKEN` |
 | `HOOK_SOCKET` | empty | Absolute path of a unix socket to serve on instead of `PORT`/`HOOK_HOST`. The file is created readable by its owner only, a stale one is removed on start, and a file that is not a socket, or a socket another server answers on, stops the start |
 | `HOOK_TOKEN` | empty | Bearer token for `POST /hook/<harness>`. Empty means loopback only (Host and content-type are checked on a socket too) |
-| `HOOK_LOG_FILE` | `./data/events.jsonl` | JSONL log. It rotates to `<file>.1` at `HOOK_LOG_MAX_BYTES` |
+| `HOOK_LOG_FILE` | `./data/events.jsonl` | JSONL log. It rotates to `<file>.1` at `HOOK_LOG_MAX_BYTES`. `-` writes each line to stdout and never touches the file system |
 | `HOOK_LOG_MAX_BYTES` | 100 MiB | Size at which the log rotates |
 | `HOOK_LOG_PAYLOAD` | off | `1` also logs the full payload. For debugging only; it can contain prompts and tool input |
 | `HOOK_MAX_BODY_BYTES` | 32 MiB | Larger request bodies get `413` |
 | `HOOK_SHUTDOWN_GRACE_MS` | `5000` | Time to wait for requests in flight on shutdown, before they are closed |
 | `HOOK_MIDDLEWARE` | empty | Comma-separated absolute paths of middleware modules. Each exports a `Middleware` or an array of them |
 | `HOOK_MIDDLEWARE_TIMEOUT_MS` | `2000` | A middleware layer slower than this is skipped |
+| `HOOK_ADMISSION` | empty | `token`, `loopback` or `trusted-proxy`. Empty means `token` when `HOOK_TOKEN` is set and `loopback` otherwise. See [Behind a gateway](#behind-a-gateway) |
+| `HOOK_IDENTITY_UID_HEADER`, `HOOK_IDENTITY_USER_HEADER`, `HOOK_IDENTITY_GROUPS_HEADER`, `HOOK_IDENTITY_LOCALE_HEADER` | `x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale` | The headers `trusted-proxy` admission reads the identity from |
+| `HOOK_CLAIMS` | `project,role,domain` | The claim names the server accepts. Each is read from the request header `x-hook-<name>` |
+| `HOOK_BUDGET_MS` | `1500` | Time one hook may take in the pipeline. When it runs out the answer is `{}` (or the deny of a fail-closed pipeline). `0` turns it off. Worktree events are exempt |
+| `HOOK_POLICY_URL` | empty | Base URL of the policy service. Empty turns the policy middleware and the usage report off |
+| `HOOK_POLICY_CALLER`, `HOOK_POLICY_TOKEN` | `hooks-server`, empty | Caller id and token sent as `x-eng-internal-caller` and `x-eng-internal-token` |
+| `HOOK_POLICY_TIMEOUT_MS` | `800` | Time one policy request may take |
+| `HOOK_POLICY_DEFAULT_TTL_S` | `300` | Cache time of a policy that gives no `ttl_s` |
+| `HOOK_POLICY_CACHE_MAX` | `1000` | Policies kept in memory, one per (user, project, role, domain, agent type, locale) |
+| `HOOK_USAGE_BATCH_SIZE`, `HOOK_USAGE_FLUSH_MS`, `HOOK_USAGE_QUEUE_MAX`, `HOOK_USAGE_RETRIES`, `HOOK_USAGE_TIMEOUT_MS` | `50`, `5000`, `1000`, `3`, `2000` | The usage report: batch size, flush interval, queue bound (a full queue drops the new record), retries per batch and time per request |
 
 Clients read their own variables on every call. They are used by the command shim and by the OpenCode plugin, not by the server:
 
@@ -81,6 +91,10 @@ Clients read their own variables on every call. They are used by the command shi
 | `HOOK_SHIM_DENY_REASON`, `HOOK_PLUGIN_DENY_REASON` | a fixed refusal text | The refusal text in closed mode |
 | `HOOK_PLUGIN_MAX_CONTINUES` | `8` | Continues in a row per session |
 | `HOOK_SHIM_DEBUG` | off | `1` says on stderr why the shim failed |
+| `HOOK_HEADERS_HELPER` | empty | A shell command that prints a JSON object of request headers, the contract of Claude Code's MCP `headersHelper`. The shim sends them (they replace `HOOK_TOKEN`). See [Header helper](#header-helper) |
+| `HOOK_HEADERS_HELPER_TIMEOUT_MS` | `3000` | Time the helper may run. The helper and the request share the shim's `HOOK_SHIM_TIMEOUT_MS` |
+| `HOOK_HEADERS_CACHE_DIR` | `$XDG_STATE_HOME/harness-hooks/headers` | Where the shim keeps the helper's answer until its token expires |
+| `HOOK_SHIM_ENV_HEADERS` | empty | `ENV_NAME=claim` pairs, comma separated. The shim sends the value of each set variable as the header `x-hook-<claim>` |
 
 The installer reads `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `CODEX_HOME` for the default locations of its files.
 
@@ -157,6 +171,61 @@ The log holds key names and counts, never the text of prompts or tool input (unl
 
 The server serves the hook endpoint of `@stateforge-labs/harness-hooks/endpoint` and passes it the callbacks that write the log and the fault messages to
 stderr; the library itself logs nothing.
+
+## Header helper
+
+The shim can get its request headers from a command, with the contract of Claude Code's MCP `headersHelper`: the command prints one JSON
+object of header names and string values and exits 0. Set `HOOK_HEADERS_HELPER` to the command. The helper that gets a token for an MCP
+entry can serve the hooks too.
+
+- The shim reads the `exp` claim of the JWT in the `authorization` header the helper prints and keeps the headers in
+  `HOOK_HEADERS_CACHE_DIR` (directory `0700`, file `0600`) until 30 s before it. A token with no readable `exp` is never cached, so the helper
+  runs on every hook.
+- The shim drops `content-type`, `content-length`, `host` and `connection` from the helper's output. A name or value that is not a plain
+  header (a CR or LF, a character outside a token) makes the whole output invalid.
+- The helper, the cache read and the request share one deadline, `HOOK_SHIM_TIMEOUT_MS` (5 s). A helper that fails, times out or prints
+  something invalid makes the shim answer `{}` (or the deny of `HOOK_SHIM_FAIL=closed`) without sending the hook. Header values are never printed, not even with `HOOK_SHIM_DEBUG=1`.
+- `HOOK_SHIM_ENV_HEADERS=ENG_PROJECT=project,ENG_AGENT_ROLE=role` sends those variables as `x-hook-project` and `x-hook-role`. A value
+  outside `A-Za-z0-9._:@/-` or longer than 128 characters is not sent. The helper cannot override these headers.
+- Only the TypeScript shim runs the helper. The curl shim does not.
+
+## Behind a gateway
+
+`HOOK_ADMISSION=trusted-proxy` is for a server that only a gateway can reach. The gateway checks the caller's JWT and writes the identity
+headers; the server trusts them.
+
+- No token check and no `Host` check. A request without a JSON content type gets `415`, and a request whose uid header (`HOOK_IDENTITY_UID_HEADER`, default `x-eng-uid`)
+  is missing, empty or longer than 256 characters gets `401`.
+- The identity (uid, user, groups, locale) is read only from the configured headers. A middleware layer reads it as `ctx.identity`.
+- The claims (`ctx.claims`) are the headers `x-hook-<name>` for the names in `HOOK_CLAIMS`, with values that match `A-Za-z0-9._:@/-` and are at most 128 characters long. They are what the caller says about itself, not who it is. Check them against the identity before you trust them.
+- **The network is the boundary.** Anyone who can reach the port can send any identity. Allow ingress only from the gateway (a NetworkPolicy), and make the gateway replace every client copy of the identity headers.
+- `HOOK_HOST` may be a non-loopback address in this mode without a token.
+
+## Policy and usage
+
+With `HOOK_POLICY_URL` set the server runs two more layers around your `HOOK_MIDDLEWARE` layers. Both need `trusted-proxy` identity: a request without one passes through untouched.
+
+**Policy** (`src/policy/`). The effective policy comes from `POST <HOOK_POLICY_URL>/internal/v1/agent-policy/resolve` (body: the principal, project, domain, role and agent type; headers: `x-eng-internal-caller`, `x-eng-internal-token` and the identity headers).
+
+- One request per (uid, project, role, domain, agent type, locale), cached for the `ttl_s` of the answer (`HOOK_POLICY_DEFAULT_TTL_S` when it gives none). Requests in flight for the same key share one call, and the cache never serves one user's policy to another.
+- A slow service (`HOOK_POLICY_TIMEOUT_MS`), an error or an invalid document gives the last good copy, and nothing at all when there is none; the hook then answers `{}` with no built-in rule text. After a failure the key is not asked again for 5 s.
+- The answer must match `EffectivePolicySchema` (`src/policy/schema.ts`): `sha256`, `ttl_s`, `layers`, `contexts` (`session_start`, `subagent_start`), `roles` (`models`, `efforts`, `subagent_types`, `max_brief_chars`, `needs_owner_ok`), `child_agents` (`id`, `launcher`, `account`, `forbid`, `message`) and `domains` (`route`, `tool_prefixes`, `guides`, `kind`). `test/fixtures/effective-policy.json` is a sample. This shape is this package's reading of the contract; pin it to the JSON Schema of the policy service when that is published.
+- `SessionStart` and `SubagentStart` get the policy text plus a line `policy sha256: <hash>`, and not the built-in text.
+- `PreToolUse` on `Agent` checks, in this order: the subagent types the caller's role may start, the model, the effort, the brief length, and then `needs_owner_ok` (the reply is `ask`). On `Bash`, each `child_agents` rule whose `launcher` pattern matches the command must also match `account` and must not match `forbid`. On an `mcp__` tool, a tool of another domain's `tool_prefixes` is refused. Every deny has a reason and a `Fix:` hint. Only those tools ask the service.
+
+**Usage** (`src/usage/`). One record per agent run and one per deny or ask, sent in batches to `POST <HOOK_POLICY_URL>/internal/v1/agent-usage` (answer `202`).
+
+- The records join `PreToolUse` and `PostToolUse` of an `Agent` call (by `tool_use_id`) with `SubagentStart` and `SubagentStop` (by agent id) and give model, start, stop, duration, tool uses and tokens when the harness sends them.
+- A record has only the allow-listed fields (`src/usage/record.ts`). The session is its SHA-256, a prompt is its length and SHA-256, and no text, command or path is ever sent.
+- The queue is bounded and the send is asynchronous, so the hook never waits for it. A full queue drops the new record; a failed batch is retried with back-off and then dropped. On SIGTERM the queue gets a short time to flush.
+
+## Container image
+
+`deploy/docker/Dockerfile` builds the server on `oven/bun:1.4.4`, with production dependencies only. It runs as user 1000 with no writable path, so a read-only root file system works. It logs to stdout (`HOOK_LOG_FILE=-`), listens on `0.0.0.0:8787` and does not set an admission mode: set `HOOK_ADMISSION=trusted-proxy` (or `HOOK_TOKEN`), or the server refuses to start on a non-loopback address.
+
+`GET /healthz` answers `ok` as soon as the server listens. It checks nothing else, so the same path serves as liveness and readiness probe, and the server is ready when the policy service is down (every hook then fails open).
+
+CI builds the image on merge requests that touch it and, on the default branch, pushes `main-<pipeline>` and a semver tag `0.1.<pipeline>` (`IMAGE_VERSION_BASE` in `.gitlab-ci.yml`).
 
 ## Load test
 

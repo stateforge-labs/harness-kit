@@ -59,7 +59,7 @@ After a schema change, run `bun run gen` in `packages/hooks`, then review the re
   README and the license only). Each harness module adds its fixture-driven tests beside them.
 - `packages/hooks-server/test/` is end to end only. `test/e2e/harness.ts` spawns `bun src/server.ts`, and every test talks to it over
   HTTP. `contract.test.ts` loops over every harness and fixture, and checks the answer and the log line as recorded (timestamp and
-  session id aside). The event cases in `events/<harness>/` cover what is unique to one event.
+  session id aside). The event cases in `events/<harness>/` cover what is unique to one event. `gateway.test.ts` (trusted-proxy, policy, usage and budget wiring), `policy-*.test.ts` and `usage.test.ts` run the server with a fake policy service started in the test.
 
 ## Packages
 
