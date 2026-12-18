@@ -20,7 +20,7 @@ the default `~/.local/share/harness-hooks`) for your dotfiles, or for
 - `install.sh ... --claude-config-dir <dir>` merges the same two keys into `<dir>/settings.json` (temp file plus
   rename), only when the file is absent or a regular file without those keys. Use it for a test agent's config
   directory, not for your own.
-- After a signed refresh swaps `current`, it runs `claude plugin update harness-hooks@harness-hooks` when `claude` is
+- After a refresh swaps `current`, it runs `claude plugin update harness-hooks@harness-hooks` when `claude` is
   on `PATH` (with `CLAUDE_CONFIG_DIR` set when `--claude-config-dir` was used). Run the same command by hand after
   `install.sh --apply` or `--rollback`.
 - `install.sh --check` compares the plugin version Claude has installed with the installed bundle.

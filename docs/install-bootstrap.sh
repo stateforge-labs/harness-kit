@@ -1,19 +1,19 @@
 #!/bin/sh
-# harness-hooks bootstrap. Keep this snippet in your dotfiles. It trusts nothing from the server except bytes that
-# match a signed manifest: it verifies manifest.json against your pinned allowed_signers, checks install.sh against the
-# manifest's sha256, and only then runs it. The signature is for integrity only; the gateway still authenticates you.
+# harness-hooks bootstrap. Keep this snippet in your dotfiles. The gateway authenticates every download (Authentik JWT
+# from the header helper). The bundle is not signed: this script fetches manifest.json and install.sh, checks install.sh
+# against the manifest's sha256 (which catches a corrupt download, nothing more), and only then runs it.
 #
 #   sh install-bootstrap.sh https://<gateway>/hooks <identity> [install.sh options, e.g. --apply]
 #
-# Needs curl, ssh-keygen, node or bun, and one of sha256sum, shasum or openssl. ALLOWED (default
-# ~/.config/harness-hooks/allowed_signers) and HELPER (default mcp-gateway-headers) may be set in the environment.
+# Needs curl, node or bun, and one of sha256sum, shasum or openssl. HELPER (default mcp-gateway-headers) may be set in
+# the environment.
 # The gateway URL must be https; http is accepted only for 127.0.0.1 and localhost. The header helper's JWT is held in a
-# private temporary directory only while the three files are fetched, and the directory is removed when the script ends.
+# private temporary directory only while the two files are fetched, and the directory is removed when the script ends.
 set -eu
 umask 077
 GW=${1:?gateway hooks URL}; ID=${2:?identity}; shift 2
 GW=${GW%/}
-ALLOWED=${ALLOWED:-$HOME/.config/harness-hooks/allowed_signers}; HELPER=${HELPER:-mcp-gateway-headers}
+HELPER=${HELPER:-mcp-gateway-headers}
 case $GW in
   *[!A-Za-z0-9._~:/%+-]*) echo "install-bootstrap: the gateway URL has a character outside [A-Za-z0-9._~:/%+-]" >&2; exit 1 ;;
 esac
@@ -44,7 +44,7 @@ if (cmd === "headers") {
   if (lines.length === 0) fail("the header helper printed no headers");
   writeFileSync(a[0], `${lines.join("\n")}\n`, { mode: 0o600 });
 } else if (cmd === "sha") {
-  // The sha256 that the (signature-checked) manifest a[0] lists for the path a[1].
+  // The sha256 that the manifest a[0] lists for the path a[1].
   let m;
   try { m = JSON.parse(readFileSync(a[0], "utf8")); } catch { fail("manifest.json is not JSON"); }
   const f = Array.isArray(m && m.files) ? m.files.find((x) => x && x.path === a[1]) : undefined;
@@ -67,9 +67,8 @@ get() {
 }
 
 "$HELPER" "$ID" | "$RT" "$T/j.mjs" headers "$T/h"
-for f in manifest.json manifest.json.sig install.sh; do get "$f"; done
+for f in manifest.json install.sh; do get "$f"; done
 rm -f "$T/h"
-ssh-keygen -Y verify -f "$ALLOWED" -I harness-hooks-release -n harness-hooks-install -s "$T/manifest.json.sig" <"$T/manifest.json" >/dev/null
 want=$("$RT" "$T/j.mjs" sha "$T/manifest.json" install.sh)
-[ "$(sha256_of "$T/install.sh")" = "$want" ] || { echo "install-bootstrap: install.sh does not match the signed manifest" >&2; exit 1; }
-sh "$T/install.sh" --url "$GW" --identity "$ID" --helper "$HELPER" --allowed-signers "$ALLOWED" "$@"
+[ "$(sha256_of "$T/install.sh")" = "$want" ] || { echo "install-bootstrap: install.sh does not match the manifest sha256" >&2; exit 1; }
+sh "$T/install.sh" --url "$GW" --identity "$ID" --helper "$HELPER" "$@"

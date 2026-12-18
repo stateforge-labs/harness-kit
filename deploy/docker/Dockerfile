@@ -23,7 +23,7 @@ COPY --chown=root:root package.json bunfig.toml ./
 COPY --chown=root:root packages/hooks ./packages/hooks
 COPY --chown=root:root packages/hooks-server/package.json ./packages/hooks-server/package.json
 COPY --chown=root:root packages/hooks-server/src ./packages/hooks-server/src
-# The install bundle (CI job build:install, signed by sign:install on protected tags). Build it before a local docker build:
+# The install bundle (CI job build:install; images from main and from tags carry the same bundle). Build it before a local docker build:
 #   BUN_OPTIONS=--conditions=stateforge-source bun packages/hooks-server/scripts/build-install.ts --out install-bundle
 COPY --chown=root:root install-bundle /app/install
 USER 1000:1000

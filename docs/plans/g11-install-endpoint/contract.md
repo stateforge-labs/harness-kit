@@ -11,6 +11,9 @@ fixes the names that more than one item uses. Do not change a name here without 
 - `install.sh` never writes `~/.claude/settings.json` by default. It prints the `extraKnownMarketplaces` and
   `enabledPlugins` JSON. It writes Claude settings only with `--claude-config-dir <dir>` (it then merges into
   `<dir>/settings.json`, temp file plus rename, only when that file is absent or a regular file without those keys).
+- The install bundle is not signed (owner decision of 2026-12-18, plan decision 6, ADR 0006): no `manifest.json.sig`, no `allowed_signers`,
+  no `--allowed-signers`, no `not_after`, no `ssh-keygen`. The gateway's Authentik check covers every download; the manifest's sha256
+  and size values guard against a corrupt one; `serial` orders versions.
 - Tests are end to end through the real server (`packages/hooks-server/test/e2e/harness.ts`). No unit tests.
 
 ## Paths on the client machine
@@ -23,11 +26,9 @@ fixes the names that more than one item uses. Do not change a name here without 
 | lock | `$STATE/lock` (a `mkdir` lock directory) |
 | refresh stamp | `$STATE/refresh.stamp` (mtime = last refresh that got an answer from the server; touched by `install.sh --refresh --apply`) |
 | refresh attempt | `$STATE/refresh.attempt` (mtime = last refresh start; touched by the trigger) |
-| allowed_signers record | `$STATE/allowed-signers` (the path the install used; `--refresh`, `--check`, `--rollback` default to it) |
 | no-runtime marker | `$STATE/no-runtime` |
 | config dir `$CONF` | `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks` |
 | client config | `$CONF/client.env` (override path: `HOOK_CLIENT_ENV`) |
-| trust anchor | `$CONF/allowed_signers` |
 
 ## `client.env`
 
@@ -56,18 +57,17 @@ Source files in the repo:
 | `claude-marketplace/harness-hooks/hooks/hooks.json` | generated (G11.4) |
 | `claude-marketplace/harness-hooks/shim/hook-shim.mjs`, `.../shim/run-shim.sh` | copies (G11.4) |
 
-Build: `bun packages/hooks-server/scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--not-after-days 90]`.
+Build: `bun packages/hooks-server/scripts/build-install.ts --out <dir> [--serial N] [--commit SHA]`.
 Defaults: serial `$CI_PIPELINE_IID` else `0`; commit `$CI_COMMIT_SHA` else `git rev-parse HEAD`; time from
 `SOURCE_DATE_EPOCH` else the commit time (so two builds of one commit and serial are byte-equal).
 
-Sign: `sh packages/hooks-server/scripts/sign-install.sh <dir> <private-key-file>` runs
-`ssh-keygen -Y sign -n harness-hooks-install -f <key> <dir>/manifest.json` and writes `<dir>/manifest.json.sig`.
+There is no signing step. CI builds the bundle once per pipeline and the image build copies it; images from `main` and from tags carry the
+same bundle.
 
-Verify (install.sh, refresh, tests):
-`ssh-keygen -Y verify -f allowed_signers -I harness-hooks-release -n harness-hooks-install -s manifest.json.sig < manifest.json`.
-Principal in `allowed_signers`: `harness-hooks-release`.
+Check (install.sh, the bootstrap, refresh, tests): each file's sha256 and size equal the manifest's; the bootstrap checks `install.sh` the
+same way before it runs it. A serial lower than the installed one is refused unless `--allow-downgrade`.
 
-`manifest.json` (2-space JSON, trailing newline, `files` sorted by `path`, manifest and signature not listed):
+`manifest.json` (2-space JSON, trailing newline, `files` sorted by `path`, manifest not listed):
 
 ```json
 {
@@ -77,7 +77,6 @@ Principal in `allowed_signers`: `harness-hooks-release`.
   "serial": 12,
   "commit": "<40 hex>",
   "built_at": "2026-12-18T00:00:00Z",
-  "not_after": "2027-03-18T00:00:00Z",
   "files": [{ "path": "install.sh", "sha256": "<64 hex>", "size": 1234 }]
 }
 ```
@@ -105,7 +104,7 @@ Principal in `allowed_signers`: `harness-hooks-release`.
   (`setsid` if present, else `nohup`; stdin, stdout, stderr on `/dev/null`), and do not wait. `install.sh --refresh --apply` touches
   `refresh.stamp` once the server answered the manifest request. Test overrides: `HOOK_REFRESH_INTERVAL_S` (default 86400; 0 starts at
   every trigger) and `HOOK_REFRESH_RETRY_S` (default 900).
-- `install.sh` flags: `--url`, `--identity`, `--helper`, `--harness`, `--allowed-signers`, `--apply`, `--check`,
+- `install.sh` flags: `--url`, `--identity`, `--helper`, `--harness`, `--apply`, `--check`,
   `--rollback`, `--refresh`, `--allow-downgrade`, `--quiet`, `--claude-config-dir <dir>`. In `--refresh` mode it reads
   `HOOK_URL` and `HOOK_HEADERS_HELPER` from `client.env`.
 - Codex `hooks.json` command: `sh <STATE>/current/shim/run-shim.sh codex <Event>` with `<STATE>` the absolute state
@@ -142,7 +141,7 @@ identifier, not a credential.
 - `packages/hooks-server/test/e2e/gateway-proxy.ts` (owner G11.5): a proxy that strips the `/hooks` prefix and sets
   the gateway identity headers (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) like the gateway.
 - `packages/hooks-server/test/e2e/install-kit.ts` (owner G11.4): builds a bundle into a temp dir with a test serial and
-  signs it with a fresh test key (`ssh-keygen -t ed25519 -N ''`), returns `{ dir, allowedSigners }`.
+  returns `{ dir, serial, root, cleanup }`.
 - `packages/hooks-server/test/e2e/ohs-forward.test.ts` (G11.10 replacement): what the OHS receives, through the gateway proxy.
 
 ## Branches

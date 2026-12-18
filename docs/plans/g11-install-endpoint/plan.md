@@ -5,6 +5,8 @@ Status: proposed (2026-12-18). Research: `docs/research/studies/2026-12-18-g11-i
 `docs/research/studies/2026-12-18-ohs-caller-auth/README.md` (R-2026-12-18-02, confidence: medium; concluded, and the owner
 chose otherwise on 2026-12-18: see G11.10). Brief: `brief.md`
 in this folder. F1 to F17 refer to the first study's findings, O1 to O6 to the second's.
+**Amended 2026-12-18 (owner decision 6): the install bundle is not signed.** The signature, `allowed_signers`, `not_after`, the `sign:install`
+job and the protected-tag-only bundle of the first draft are gone from this file; decision 6 records what was removed.
 An independent review of the first draft is in the study's `evidence/review-sonnet.md`; this version takes its points
 (see the study's deviation 4).
 
@@ -14,7 +16,8 @@ An independent review of the first draft is in the study's `evidence/review-sonn
   bootstrap command.
 - The bootstrap uses the gateway login the machine already has for MCP.
 - The clients come from the same image that answers the hooks.
-- Nothing is installed or run unless it carries a valid signature made with a key the server never holds.
+- Every download of the bundle carries a valid Authentik JWT (the gateway checks it), and nothing is installed unless each file matches
+  the manifest's sha256 and size. The bundle is not signed (owner decision 6).
 - Every hook fails open.
 - Authentik is the only authentication of a person: client to gateway. The hooks-server to OHS leg has no login of its
   own; it forwards the caller's identity (owner decision of 2026-12-18, "tenancy is the boundary"; G11.10 superseded).
@@ -23,17 +26,15 @@ An independent review of the first draft is in the study's `evidence/review-sonn
 
 - **The install bundle.** hooks-server serves it read-only under `/install/` (public path `/hooks/install/` behind
   the gateway).
-  - CI builds it from the image's commit, signs it on protected tags before the image build, and bakes it into the
-    image.
-  - `manifest.json` lists every file with its sha256, the package version, a `serial` that only goes up, and a
-    `not_after` date.
-  - `manifest.json.sig` is an SSH signature (`ssh-keygen -Y sign`, namespace `harness-hooks-install`).
+  - CI builds it from the image's commit and bakes it into the image. Images from `main` and from tags carry the same bundle.
+  - `manifest.json` lists every file with its sha256 and size, the package version, a `serial` that only goes up, the commit and the
+    build time.
+  - Nothing signs it: no `manifest.json.sig`, no `allowed_signers`, no `not_after`.
 - **The bootstrap snippet**, about 10 lines kept in dotfiles and the README, does this in order:
   1. Runs the header helper.
-  2. Fetches the manifest and its signature.
-  3. Verifies the signature against the pinned `allowed_signers`.
-  4. Fetches `install.sh` and checks its sha256 against the manifest.
-  5. Only then runs `install.sh`.
+  2. Fetches the manifest and `install.sh`.
+  3. Checks the sha256 of `install.sh` against the manifest.
+  4. Only then runs `install.sh`.
 - **`install.sh`** is POSIX sh. It downloads and checks each file and installs into
   `~/.local/share/harness-hooks/versions/<serial>/`. It swaps the `current` link atomically, writes the per-machine
   `client.env`, and wires each harness it finds:
@@ -44,8 +45,8 @@ An independent review of the first draft is in the study's `evidence/review-sonn
 - **One shim for the command-hook harnesses.** `hook-shim.mjs` is one bundled file of about 12 KB (F3).
   `run-shim.sh` starts it with the runtime whose absolute path the script recorded (`HOOK_RUNTIME`). With no runtime
   it prints `{}` and leaves a marker that `--check` reports.
-- **A signed refresh** runs at most once a day, started at each harness's session start. It does the same checks. It
-  refuses a lower serial or an expired manifest. For Claude it ends with `claude plugin update`.
+- **A refresh** runs at most once a day, started at each harness's session start. It does the same checks. It
+  refuses a lower serial. For Claude it ends with `claude plugin update`.
 - **Per-machine values stay local** in `~/.config/harness-hooks/client.env`: the hooks URL, the helper command with
   its identity argument, the env-claim pairs and the runtime path. No artifact carries a token or an identity (F12).
 - Only the **eng hook set** is served. `WorktreeCreate` and `WorktreeRemove` are never served (F11).
@@ -91,11 +92,9 @@ An independent review of the first draft is in the study's `evidence/review-sonn
    - `client.env` has no token key, and the bundled shim never sends `HOOK_TOKEN` when a header helper is configured.
    - `HOOK_TOKEN` remains only for the loopback developer install of `scripts/install.ts`, which never runs behind the
      gateway.
-4. **The SSH signature is for integrity only.** It proves that the bundle came from the release pipeline unchanged.
-   - It never grants access to anything.
-   - The server never checks it, and the gateway does not know it.
-   - `allowed_signers` is a public key, not a credential.
-   - A valid signature with no valid JWT still gets `401` at the gateway.
+4. **There is no signature; the gateway login is the only gate on the bundle** (owner decision 6).
+   - Every `/hooks/install/*` request needs a valid JWT, like every other call. With none, the gateway answers `401`.
+   - The manifest's sha256 and size values guard against a corrupt download only; the manifest comes from the same server as the files.
 5. **Server to server: no login.** The hooks-server to projects-mcp OHS call is an internal call that forwards the
    caller's identity (the gateway's `x-eng-uid`, `x-eng-user`, `x-eng-groups` and `x-eng-locale`, and the project) and
    names itself with the plain header `x-eng-internal-caller: hooks-server`.
@@ -105,14 +104,21 @@ An independent review of the first draft is in the study's `evidence/review-sonn
      gateway's login. The caller name identifies the service; it is not a credential.
    - A set `HOOK_POLICY_TOKEN` stops the server at start (exit 2).
    - This replaces the machine token of the first plan (G11.10), by the owner decision of 2026-12-18.
+6. **The install bundle is not signed (2026-12-18).** The owner dropped the SSH signature.
+   - Why: the download is protected by the same Authentik authentication as everything else, and the manifest's sha256 values guard
+     against a corrupt download. The signature added key handling and protected against nothing that a compromised server could not
+     also do (ADR 0006, "Why the bundle is not signed").
+   - Removed: `sign-install.sh`, `manifest.json.sig`, `allowed_signers` and `--allowed-signers` (and the recorded path),
+     `HOOK_INSTALL_SIGNING_KEY`, the `sign:install` CI job, the protected-tag-only rule for the bundle, `not_after` and its checks, and
+     the `ssh-keygen` requirement on the machine.
+   - Kept: sha256 and size per file; `serial`, which orders versions (a lower serial is refused unless `--allow-downgrade`; `--rollback`).
 
 ## Rules every item keeps
 
 1. **Tests are end to end, through the real server** that `test/e2e/harness.ts` starts. They use real files in a temp
-   `HOME`, a fake helper, stub `claude`/`codex`/`opencode` executables on `PATH` that record their arguments, a test
-   signing key that the test makes, and a small proxy in the harness that strips `/hooks` as the gateway does. No unit
+   `HOME`, a fake helper, stub `claude`/`codex`/`opencode` executables on `PATH` that record their arguments, and a small proxy in the harness that strips `/hooks` as the gateway does. No unit
    tests.
-2. **No per-request templating.** Every served byte is in the signed manifest.
+2. **No per-request templating.** Every served byte is in the manifest.
 3. **No token is ever written.** The JWT exists only in the helper's output and the shim's existing cache
    (`0700`/`0600`).
 4. **A harness config that differs is never overwritten.** If a harness config file exists with different content, the
@@ -131,13 +137,14 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
 
 ### G11.1 Decision record (S)
 
-- ADR 0006, "The server distributes its own clients, signed, and Authentik authenticates every caller". It cites both
+- ADR 0006, "The server distributes its own clients, and Authentik authenticates every caller" (first titled "...signed..."; the
+  signature was dropped, owner decision 6). It cites both
   studies (R-2026-12-18-01, R-2026-12-18-02) and records:
   - option E and the rejected options;
-  - the threat boundary: a compromised CI is outside it (F9);
+  - the threat boundary: a compromised server, repository or CI is outside it (F9);
   - the authentication rules 1 to 5 above as decisions: Authentik JWT on every client call, checked by the gateway;
     the server trusts only the gateway's identity headers; no static token, API key or second scheme for clients; the
-    SSH signature is for integrity only and never for authentication; the OHS leg forwards the caller's identity and
+    bundle is not signed (owner decision 6); the OHS leg forwards the caller's identity and
     hooks-server has no login of its own (this replaced an earlier machine-token decision; see G11.10).
   - Its confirmation is acceptance checks A1 to A8.
 - `docs/architecture.md`: a new "Install bundle" part under Clients, and a note on `run-shim.sh` in the timeout
@@ -183,11 +190,10 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
     nothing.
 - **Acceptance.** A real OpenCode loads the loader (study open question 3; check A1).
 
-### G11.4 Build and sign the install bundle (M)
+### G11.4 Build the install bundle (M)
 
 - **`packages/hooks-server/scripts/build-install.ts`** writes `install/`:
-  - `manifest.json`: `version`, `serial` (`CI_PIPELINE_IID`), `commit`, `not_after` (build time plus 90 days), and
-    `files` (path and sha256 of each).
+  - `manifest.json`: `version`, `serial` (`CI_PIPELINE_IID`), `commit`, `built_at`, and `files` (path, sha256 and size of each).
   - `shim/hook-shim.mjs` and `shim/run-shim.sh`.
   - `opencode/harness-hooks.js` (the bundle) and `opencode/loader.js`.
   - `codex/hooks.json.tmpl`: the five eng events, each running `sh <state>/current/shim/run-shim.sh codex <Event>`.
@@ -203,9 +209,8 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   (F5).
 - **CI order** (F17):
   1. `build:install` runs in every pipeline.
-  2. On protected tags only, `sign:install` adds `manifest.json.sig`, using a protected CI file variable.
-  3. The image build copies `install/` into the image after that.
-  4. Images from `main` carry an unsigned bundle, which `install.sh` refuses. Phase 21 deploys tag images only.
+  2. The image build copies `install/` into the image.
+  3. Images from `main` and from tags carry the same bundle. Phase 21 deploys tag images only (its own rule).
 - **E2e tests:**
   - two builds of one commit with the same serial give byte-equal files;
   - two serials give different plugin versions;
@@ -216,7 +221,7 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
 ### G11.5 Serve `/install/` (M)
 
 - **Route.** `packages/hooks/src/endpoint` serves `GET` and `HEAD` on `/install/<path>` from `HOOK_INSTALL_DIR` (in
-  the image: the baked `install/`). It serves only the paths in the manifest, plus the manifest and its signature.
+  the image: the baked `install/`). It serves only the paths in the manifest, plus the manifest.
 - **Admission** (F17).
   - The identity check of `trusted-proxy` applies to `/install` as to `/hook`. The JSON content-type check applies to
     `POST` only.
@@ -226,8 +231,7 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
 - **Bundle check at start.** The server checks every file against the manifest. On a mismatch, or with no bundle, it
   logs one error and answers 404 on `/install`. `/hook` and `/healthz` keep working. CI verifies the bundle before the
   image build.
-- **Headers.** `ETag` is the sha256, and `If-None-Match` gets 304. `cache-control: no-cache` on the manifest and its
-  signature; `private, no-cache` on every file after the review (ETag and 304 keep it cheap).
+- **Headers.** `ETag` is the sha256, and `If-None-Match` gets 304. `private, no-cache` on every file after the review (ETag and 304 keep it cheap).
 - **E2e tests (real server, through the prefix-stripping proxy):**
   - each listed file is served byte-equal, and a `HEAD` gives the same headers with no body;
   - a bodyless `GET` with the gateway identity headers gets 200;
@@ -242,38 +246,35 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
 
 ### G11.6 `install.sh` and the bootstrap snippet (L)
 
-- **Needs** `curl`, `ssh-keygen`, and `node` 22 or later or `bun`. If one is missing, it stops before it writes
+- **Needs** `curl`, a sha256 tool (`sha256sum`, `shasum` or `openssl`), and `node` 22 or later or `bun`. If one is missing, it stops before it writes
   anything and says which. It records the runtime's absolute path as `HOOK_RUNTIME`.
 - **Flags:**
   - `--url <https base>`, required. `https://` is mandatory except on loopback, and curl never follows redirects.
   - `--identity <id>` and `--helper <cmd>` (default `mcp-gateway-headers`). Both are refused if they contain a
     newline.
   - `--harness claude,codex,opencode` (default: those found on `PATH`).
-  - `--allowed-signers <file>` (default `~/.config/harness-hooks/allowed_signers`).
   - `--apply` (without it, the script prints what it would do), `--check`, `--rollback`, `--refresh`,
     `--allow-downgrade`.
 - **Steps:**
   1. Take a lock (a `mkdir` lock in the state directory).
   2. Run the helper and turn its JSON into a `0600` curl header file in a private temp directory, removed on exit.
-  3. Verify the manifest signature (namespace `harness-hooks-install`).
-  4. Refuse an expired manifest, and a serial lower than the installed one unless `--allow-downgrade`.
-  5. Download each file and check its sha256.
-  6. Write `versions/<serial>/`, swap `current`, and keep the previous version.
-  7. Write `client.env`.
-  8. Wire each harness (see Shape). The Claude merge uses the recorded runtime to edit JSON: it writes a temp file and
+  3. Refuse a serial lower than the installed one unless `--allow-downgrade`.
+  4. Download each file and check its sha256 and size.
+  5. Write `versions/<serial>/`, swap `current`, and keep the previous version.
+  6. Write `client.env`.
+  7. Wire each harness (see Shape). The Claude merge uses the recorded runtime to edit JSON: it writes a temp file and
      renames it, and only when `~/.claude/settings.json` is a regular file and the keys are absent. Otherwise it
      prints the block, for dotfiles or for `/etc/claude-code/managed-settings.d/harness-hooks.json`.
-  9. For Codex, print the `/hooks` approval step.
-- **`--check`** compares the installed files with the signed manifest, reports a no-runtime marker, and compares
+  8. For Codex, print the `/hooks` approval step.
+- **`--check`** compares the installed files with the manifest, reports a no-runtime marker, and compares
   Claude's enabled plugin version. It exits non-zero on any difference.
-- **E2e tests** (real server through the proxy, temp `HOME`, stub harnesses, fake helper, test key):
+- **E2e tests** (real server through the proxy, temp `HOME`, stub harnesses, fake helper):
   - The bootstrap snippet runs end to end. A tampered `install.sh` is refused before it runs.
   - A fresh install wires all three harnesses. The installed Codex command posts a fixture through the real server
     and prints its decision.
   - A second run writes nothing ("unchanged").
-  - These are refused with nothing written: a tampered file; a wrong signature; a wrong namespace; a missing
-    `allowed_signers`; an unsigned bundle; an expired manifest; a lower serial.
-  - An `allowed_signers` with two keys accepts a bundle signed by either.
+  - These are refused with nothing written: a tampered file (sha256 mismatch); a lower serial.
+  - Neither the installer nor the bootstrap asks for a signature file, and `--allowed-signers` is an unknown option.
   - A higher serial updates `current`, and `hooks.json` stays byte-identical. `--rollback` restores the previous
     version.
   - Stopping the server during a download leaves the previous install intact. So does an unwritable `HOME`.
@@ -291,13 +292,13 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
 - Acceptance on a real Claude Code (CI has no Claude login): checks A1, A2, A3 and A6. They also settle study open
   question 1.
 
-### G11.8 Signed refresh (M; needed before phase 21)
+### G11.8 Refresh (M; needed before phase 21)
 
 - **Triggers.** `run-shim.sh`, on `SessionStart` for Claude and Codex, and the OpenCode plugin on `setup`, start
   `current/install.sh --refresh --apply --quiet`. Each does this at most once in 24 h (a stamp file).
 - **Fully detached.** The refresh runs under `setsid` if present, else `nohup`, with stdin, stdout and stderr on
   `/dev/null`. It takes the install lock and gives up if the lock is held.
-- **Checks.** It uses the same signature, expiry and serial checks as G11.6. On any failure `current` stays as it is.
+- **Checks.** It uses the same sha256, size and serial checks as G11.6. On any failure `current` stays as it is.
   This follows TUF and the cadence of Chrome and OpenCode (F13, F14).
 - **Claude.** After a swap, it runs `claude plugin update harness-hooks@harness-hooks` if `claude` is on `PATH`.
 - **E2e tests:**
@@ -305,19 +306,16 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
     timeout.
   - The SessionStart answer is read through a pipe to EOF in under the shim's own timeout, so the child does not hold
     the pipe.
-  - Each of these leaves `current` on v2: a later run against serial 1; a tampered bundle; an expired manifest.
+  - Each of these leaves `current` on v2: a later run against serial 1; a tampered bundle.
   - Two sessions starting together start one refresh.
 
 ### G11.9 Docs and dotfiles hand-off (S)
 
 - **README:**
   - the bootstrap snippet;
-  - `allowed_signers`;
-  - key rotation: dotfiles carry the old and the new key, with `valid-after`/`valid-before`, because a refresh cannot
-    change `allowed_signers`;
   - rollback: release the old code as a new tag, which gives a higher serial, or run `install.sh --rollback` on one
     machine;
-  - the trust boundary (F9).
+  - the trust boundary (F9): the bundle is not signed.
 - The old `scripts/install.ts claude|codex|opencode` stays, documented as the developer install (loopback or socket,
   from a checkout).
 - Tests: none (documentation).
@@ -368,7 +366,7 @@ What replaces it, built in branch `g11/no-ohs-login`:
   of its hooks contract.
 - **A URL marketplace for a managed Claude fleet** (F4), with the helper declared in managed settings.
 - **Codex managed hooks through its configuration server**, if the gateway can do its OAuth flow.
-- **An offline maintainer signing key** (study open question 6).
+- **An offline maintainer signing key** (study open question 6), if the lab grows. The owner dropped the signature on 2026-12-18; this would bring it back.
 - **A local relay for `http` hooks**, if the phase 21 stop rule (median hook time over 500 ms) fires.
 
 ## Order
@@ -397,9 +395,8 @@ superseded; the item was one M).
   - the refresh fails quietly, and `current` is unchanged.
 - **A4 No secret.** No `eyJ` JWT is found in any installed file, `client.env`, the plugin cache or the settings.
 - **A5 Tamper.** These are refused, and the installed version keeps working:
-  - a test bundle with one changed byte;
-  - an unsigned `main` image's bundle;
-  - an expired manifest.
+  - a test bundle with one changed byte (sha256 mismatch);
+  - a manifest whose serial is lower than the installed one.
 - **A6 Update.** A new tag reaches all three harnesses through the refresh within one day, or at once with
   `install.sh --refresh --apply`. Claude Code reports the new plugin version. The server log shows the new
   `client_version`, and `client_skew` goes back to false.
@@ -407,7 +404,6 @@ superseded; the item was one M).
 - **A8 Authentik only.** Through the gateway:
   - `POST /hooks/hook/claude` and `GET /hooks/install/manifest.json` with no token, with an expired token, and with a
     static string as bearer all get `401` from the gateway;
-  - the same with a valid signature file but no JWT also gets `401`;
   - a request that skips the gateway (from a pod that the NetworkPolicy does not allow) cannot connect;
   - the hooks-server Deployment has no `HOOK_TOKEN`.
 
@@ -420,19 +416,19 @@ That step needs a checkout and Bun on each machine (F1). It does not cover Codex
 Proposed replacement, for the eng-platform owner to apply in `plan.md` section 21 and the phase 21 spec:
 
 - **Local:**
-  - Put the harness-kit `allowed_signers` line and the bootstrap snippet in dotfiles.
+  - Put the bootstrap snippet in dotfiles.
   - Run the bootstrap once per machine with `--url https://<gateway>/hooks --identity <identity> --apply`.
-  - It installs the eng hook set, verified, for every harness it finds: Claude Code as a local plugin, Codex through
+  - It installs the eng hook set, checked against the manifest, for every harness it finds: Claude Code as a local plugin, Codex through
     `hooks.json` (approve once in `/hooks`), and OpenCode through its plugin loader.
   - Each client uses the MCP header helper. The launcher still sets `ENG_PROJECT` and `ENG_AGENT_ROLE`.
-  - The clients refresh themselves, signed, at most daily. No harness-kit checkout and no hand merge.
+  - The clients refresh themselves at most daily. No harness-kit checkout and no hand merge.
 - **Authentication:** Authentik everywhere, as in this plan's Authentication section. Every client call carries the
   helper's JWT and the gateway checks it. hooks-server trusts only the gateway's identity headers. No static token or
-  second scheme exists for clients, and the SSH signature is for integrity only.
+  second scheme exists for clients, and the bundle is not signed.
 - **Depends on:** harness-kit G1 to G9 and G11.1 to G11.9. For the OHS leg, eng-platform accepts the internal call with
   the forwarded identity (G11.10, superseded).
 - **k3s-homelab additions:**
-  - deploy only semver tag images (already the spec's rule), because only they carry a signed bundle;
+  - deploy only semver tag images (already the spec's rule);
   - the `/hooks` route passes `GET` and `HEAD` for `/hooks/install/*` under the same JWT policy, and maps them to the
     server's `/install/`. Check this against the phase 04 template; it is not verified here.
   - the hooks-server Deployment sets `HOOK_ADMISSION=trusted-proxy` and no `HOOK_TOKEN`;
@@ -447,9 +443,10 @@ Proposed replacement, for the eng-platform owner to apply in `plan.md` section 2
 
 ## Risks
 
-- **R-G11-1: a compromised repository or CI pipeline signs malicious clients** (F9). The signature does not cover this.
-  - Mitigation: protected tags and a protected file variable for the key.
-  - Accepted for a one-operator lab. An offline maintainer key is the upgrade.
+- **R-G11-1: a compromised server, repository or CI pipeline serves malicious clients** (F9). With no signature, nothing on the machine
+  can tell.
+  - Mitigation: the gateway's Authentik check on every download.
+  - Accepted by the owner for a one-operator lab (2026-12-18, decision 6). An offline maintainer signing key is the upgrade.
 - **R-G11-2: a machine's harness cannot find the runtime.**
   - Mitigation: the recorded `HOOK_RUNTIME`, the no-runtime marker, `--check`, and acceptance check A1.
   - A compiled shim (109 MB per platform) is the fallback if this happens often.
@@ -460,7 +457,6 @@ Proposed replacement, for the eng-platform owner to apply in `plan.md` section 2
   - The G11.4 test keeps the template byte-stable. A deliberate change is announced in the CHANGELOG.
 - **R-G11-5: a freeze.** A blocked refresh leaves machines on an old version.
   - Mitigation: `client_skew` in the server log shows it.
-  - The expiry limits what a fresh machine accepts, but it does not force an update on an installed one.
 - **R-G11-6: the OHS trusts the forwarded identity and the network.** With no machine token, the boundary is the
   tenancy: any pod that can reach the OHS can name any person.
   - Mitigation: a NetworkPolicy that allows the OHS ingress from the hooks-server pod only; hooks-server takes the

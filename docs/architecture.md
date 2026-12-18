@@ -457,11 +457,11 @@ hooks-server calls the projects-mcp OHS for the effective policy (`POST /interna
 
 ### Install bundle
 
-Machines without a checkout get the eng hook set from the server. The bundle is built, signed and served in one path; the design and
-its rejected options are in [ADR 0006](decisions/0006-the-server-distributes-its-own-clients-signed-and-authentik-authenticates-every-caller.md)
+Machines without a checkout get the eng hook set from the server. The bundle is built and served in one path, and it is not signed (the gateway authenticates every download); the design and
+its rejected options are in [ADR 0006](decisions/0006-the-server-distributes-its-own-clients-and-authentik-authenticates-every-caller.md)
 and [plan G11](plans/g11-install-endpoint/plan.md).
 
-- **Build** (`packages/hooks-server/scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--not-after-days 90]`) writes:
+- **Build** (`packages/hooks-server/scripts/build-install.ts --out <dir> [--serial N] [--commit SHA]`) writes:
   - `install.sh`, `shim/run-shim.sh` and `shim/hook-shim.mjs` (one bundled file, the same shim as the library's);
   - `opencode/harness-hooks.js` (the OpenCode plugin bundle) and `opencode/loader.js` (a fail-open loader that imports `current`'s bundle inside
     `try`, and registers nothing on any error);
@@ -471,28 +471,26 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   - `claude-marketplace/`: a marketplace entry with a relative source `./harness-hooks`, and the plugin with its `plugin.json` (version
     `<package version>+<serial>`, so every build is new to Claude), `hooks/hooks.json` (exec form, `"command": "sh"`, `"args"` with
     `${CLAUDE_PLUGIN_ROOT}/shim/run-shim.sh`, and `claude`, `<Event>`, 10 s timeout) and a copy of the shim;
-  - `manifest.json`: `schema`, `name`, `version`, `serial`, `commit`, `built_at`, `not_after` and `files` (path, sha256, size), sorted by
-    path, with a trailing newline. The manifest and its signature are not listed in `files`.
+  - `manifest.json`: `schema`, `name`, `version`, `serial`, `commit`, `built_at` and `files` (path, sha256, size), sorted by
+    path, with a trailing newline. The manifest is not listed in `files`.
 
   Defaults: serial `$CI_PIPELINE_IID` else `0`; commit `$CI_COMMIT_SHA` else `git rev-parse HEAD`; time from `SOURCE_DATE_EPOCH` else the
-  commit time, so two builds of one commit, serial and time are byte-equal. `not_after` is that time plus 90 days. CI sets
-  `SOURCE_DATE_EPOCH` from `CI_PIPELINE_CREATED_AT` (the build time, so a tag on an old commit still gets a full window). The build needs no
+  commit time, so two builds of one commit, serial and time are byte-equal. CI sets
+  `SOURCE_DATE_EPOCH` from `CI_PIPELINE_CREATED_AT`. The build needs no
   git when `CI_COMMIT_SHA` and `SOURCE_DATE_EPOCH` are set; the CI bun image has none. No zip: plain files, so nothing depends on an execute bit.
-- **Sign** (`sh packages/hooks-server/scripts/sign-install.sh <dir> <private-key-file>`) runs `ssh-keygen -Y sign -n harness-hooks-install`
-  on `manifest.json` and writes `manifest.json.sig`. CI runs it on protected tags only, with the key in a protected file variable (a file-type variable cannot be masked), and
-  the image build copies the bundle after that. Images from `main` carry no signature and `install.sh` refuses them.
+- **No signature.** Nothing signs the bundle, and CI has no signing job and no signing key. Images from `main` and from tags carry the same
+  bundle. The gateway's Authentik check covers every download, and the sha256 and size in the manifest catch a corrupt one (ADR 0006).
 - **Serve**: with `HOOK_INSTALL_DIR` set (the image bakes the bundle at `/app/install`), hooks-server answers `GET` and `HEAD` on
-  `/install/<path>` for the manifest's paths, the manifest and the signature. Unset, `/install` answers 404 and nothing else changes. It
+  `/install/<path>` for the manifest's paths and the manifest. Unset, `/install` answers 404 and nothing else changes. It
   checks every file against the manifest at start; on a mismatch or a missing bundle it logs one error and answers 404 on `/install`, while
   `/hook` keeps working. `ETag` is the sha256 (`If-None-Match` gets 304). Every file has `cache-control: private, no-cache`: the paths need the gateway's JWT and
   stay the same across serials, so no shared cache may keep them and every client revalidates. The server reads no credential on this route. Behind the gateway the route is `/hooks/install/`.
-- **Verify** (`install.sh`, the refresh and the tests): `ssh-keygen -Y verify -f allowed_signers -I harness-hooks-release -n harness-hooks-install
-  -s manifest.json.sig < manifest.json`. Only the public key is pinned, in `$CONF/allowed_signers`. Then each file's sha256 is checked.
+- **Check** (`install.sh`, the bootstrap, the refresh and the tests): each file's sha256 and size must match the manifest; the bootstrap checks
+  `install.sh` the same way before it runs it. A serial lower than the installed one is refused unless `--allow-downgrade`.
 - **Install** (`install.sh`, flags in plan G11.6) writes `$STATE/versions/<serial>/`, swaps `$STATE/current` and `$STATE/previous` with
   `ln -s` and `mv -T`, and writes `$CONF/client.env`. The swap is atomic only with `mv -T` (GNU coreutils). Where `mv` has no `-T` (macOS
   without coreutils) the script falls back to `ln -sfn`, which is not atomic: a hook that runs in that gap finds no `current` and answers
-  `{}` (fail-open). The path of the `allowed_signers` file used is recorded in `$STATE/allowed-signers`, and `--refresh`, `--check` and
-  `--rollback` use it unless `--allowed-signers` is given. Every write is a temp file plus a rename. A harness config that differs from what the
+  `{}` (fail-open). Every write is a temp file plus a rename. A harness config that differs from what the
   installer would write is printed and left alone. It never writes `~/.claude/settings.json` unless `--claude-config-dir <dir>` names a
   directory, and then only when that file is absent or a regular file without the keys.
 - **Client config** (`$CONF/client.env`, `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks/`, override `HOOK_CLIENT_ENV`): lines `KEY=value`,
@@ -506,7 +504,7 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   a read loop), then `exec`s `"$HOOK_RUNTIME" <dir>/hook-shim.mjs --harness <harness>`. With no usable runtime it prints `{}`, touches
   `$STATE/no-runtime` and exits 0; `--check` reports that marker. `install.sh` records the runtime's absolute path when it runs, because a
   harness's `PATH` may not have it.
-- **Signed refresh**: `run-shim.sh` on `SessionStart`, and the OpenCode plugin on `setup`, start `sh "$STATE/current/install.sh" --refresh
+- **Refresh**: `run-shim.sh` on `SessionStart`, and the OpenCode plugin on `setup`, start `sh "$STATE/current/install.sh" --refresh
   --apply --quiet` when `$STATE/refresh.stamp` is missing or older than 24 h (`HOOK_REFRESH_INTERVAL_S` overrides the 86400 s) and
   `$STATE/refresh.attempt` is missing or older than 15 min (`HOOK_REFRESH_RETRY_S`, 900 s). The trigger touches only `refresh.attempt`;
   `install.sh --refresh` touches `refresh.stamp` once the server answered the manifest request, so a server that is down is tried again
@@ -515,8 +513,9 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   not writable by others); otherwise it is ignored and `PATH` decides. The refresh runs detached (`setsid` if present, else `nohup`, stdio on `/dev/null`), takes the install lock and gives up if
   it is held. It uses the same checks as the install and leaves `current` unchanged on any failure. For Claude, after a swap it runs
   `claude plugin update harness-hooks@harness-hooks` when `claude` is on `PATH`.
-- **Trust**: the signature proves that a bundle came from the release pipeline unchanged. It never grants access. The gateway's JWT check
-  is the only authentication. A compromised repository or CI can sign anything (ADR 0006, threat boundary).
+- **Trust**: the gateway's JWT check is the only authentication, and it covers every download. The manifest and the files come from the
+  same server, so a compromised server, repository or CI can serve any client; the checksums only catch a corrupt download (ADR 0006,
+  threat boundary).
 
 ## Unresolved (kept, with what would settle each)
 
