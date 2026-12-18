@@ -210,7 +210,7 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   logs one error and answers 404 on `/install`. `/hook` and `/healthz` keep working. CI verifies the bundle before the
   image build.
 - **Headers.** `ETag` is the sha256, and `If-None-Match` gets 304. `cache-control: no-cache` on the manifest and its
-  signature; `max-age` with `immutable` on the other files.
+  signature; `private, no-cache` on every file after the review (ETag and 304 keep it cheap).
 - **E2e tests (real server, through the prefix-stripping proxy):**
   - each listed file is served byte-equal, and a `HEAD` gives the same headers with no body;
   - a bodyless `GET` with the gateway identity headers gets 200;

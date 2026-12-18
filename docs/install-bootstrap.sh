@@ -15,6 +15,9 @@ GW=${1:?gateway hooks URL}; ID=${2:?identity}; shift 2
 GW=${GW%/}
 ALLOWED=${ALLOWED:-$HOME/.config/harness-hooks/allowed_signers}; HELPER=${HELPER:-mcp-gateway-headers}
 case $GW in
+  *[!A-Za-z0-9._~:/%+-]*) echo "install-bootstrap: the gateway URL has a character outside [A-Za-z0-9._~:/%+-]" >&2; exit 1 ;;
+esac
+case $GW in
   https://*) PROTO=https ;;
   http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) PROTO=http ;;
   *) echo "install-bootstrap: the gateway URL must be https (http only for 127.0.0.1 and localhost)" >&2; exit 1 ;;

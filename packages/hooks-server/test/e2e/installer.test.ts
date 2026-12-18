@@ -319,6 +319,19 @@ describe("e2e: the bootstrap snippet", () => {
     nothingWritten(m);
   });
 
+  test("a loopback-looking URL with user info (another host after @) is refused before the helper runs", async () => {
+    const { front, m } = await fresh();
+    const ran = join(m.home, "helper-ran");
+    const helper = join(m.bin, "marking-helper");
+    writeFileSync(helper, `#!/bin/sh\ntouch '${ran}'\necho '{"authorization":"Bearer x"}'\n`, { mode: 0o755 });
+    const sneaky = front.hooksUrl.replace("http://", "http://127.0.0.1:1@");
+    const r = await sh([BOOTSTRAP_SH, sneaky, "qa", "--apply"], { ...m.env, HELPER: helper });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("character outside");
+    expect(existsSync(ran)).toBe(false);
+    nothingWritten(m);
+  });
+
   test("a helper that prints no JSON object stops it before any request", async () => {
     const { front, m } = await fresh();
     const helper = join(m.bin, "bad-helper");
