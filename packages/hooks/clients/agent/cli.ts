@@ -1,0 +1,185 @@
+import { lstat, readFile, rm } from "node:fs/promises";
+import { discover, OidcError, tokenSetFrom, nowSeconds } from "./oidc.ts";
+import { ask, agentRunning, ensureAgent } from "./ipc.ts";
+import { runAgent } from "./agent.ts";
+import { browserLogin, deviceLogin, type Io } from "./login.ts";
+import { accessClaims } from "./jwt.ts";
+import { prepareSocketDir, socketDir, SocketDirError } from "./paths.ts";
+import { authSettings, idleSeconds, SettingsError, type AuthSettings } from "./settings.ts";
+import { openStore, StoreError } from "./store.ts";
+import { clientVersion } from "../../src/env.ts";
+
+const USAGE = `usage: harness-hooks <command>
+  login [--browser] [--no-browser] [--issuer <url>] [--client-id <id>]
+  login --import <file>        store the tokens a bootstrap wrote to a 0600 file, then delete it
+  logout                       delete the stored refresh token and stop the agent
+  status                       exit 0 when logged in, 1 when not
+  agent                        run the token agent in the foreground
+  --version`;
+
+const GROUP_OTHER_BITS = 0o077;
+
+class UsageError extends Error {}
+
+interface Parsed {
+  command: string;
+  flags: Set<string>;
+  values: Map<string, string>;
+}
+
+const VALUE_FLAGS = new Set(["--issuer", "--client-id", "--import"]);
+const BOOL_FLAGS = new Set(["--browser", "--no-browser", "--version", "--help", "--no-refresh"]);
+
+function parse(argv: string[]): Parsed {
+  const [command = "", ...rest] = argv;
+  const flags = new Set<string>();
+  const values = new Map<string, string>();
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    if (BOOL_FLAGS.has(arg)) flags.add(arg);
+    else if (VALUE_FLAGS.has(arg)) {
+      const value = rest[++i];
+      if (value === undefined || value.startsWith("--")) throw new UsageError(`${arg} needs a value`);
+      values.set(arg, value);
+    } else throw new UsageError(`unknown argument: ${arg}`);
+  }
+  return { command, flags, values };
+}
+
+const io: Io = { out: (line) => void process.stdout.write(`${line}\n`), err: (line) => void process.stderr.write(`${line}\n`) };
+
+function settingsFor(p: Parsed): AuthSettings {
+  return authSettings({ issuer: p.values.get("--issuer"), clientId: p.values.get("--client-id") });
+}
+
+/** Stores the refresh token, starts the agent and hands it the tokens. Prints nothing secret. */
+async function finishLogin(settings: AuthSettings, tokens: ReturnType<typeof tokenSetFrom>, expiresIn: number): Promise<void> {
+  if (tokens.refreshToken === undefined) io.err("the identity provider sent no refresh token; this login ends when the access token does");
+  else {
+    const where = await openStore().save({ issuer: settings.issuer, client_id: settings.clientId, refresh_token: tokens.refreshToken });
+    if (where === "file") io.err("no working keyring: the refresh token is in a 0600 file under the config directory");
+  }
+  const dir = socketDir();
+  await ensureAgent(dir, { refreshAtStart: false });
+  const answer = await ask(dir, { op: "set", access_token: tokens.accessToken, refresh_token: tokens.refreshToken, expires_in: expiresIn, issuer: settings.issuer, client_id: settings.clientId });
+  if (answer.ok !== true) throw new Error("the agent refused the tokens");
+  io.out(tokens.user !== undefined ? `logged in as ${tokens.user}` : "logged in");
+}
+
+async function login(p: Parsed): Promise<number> {
+  const imported = p.values.get("--import");
+  const settings = settingsFor(p);
+  if (imported !== undefined) return importLogin(settings, imported);
+  const d = await discover(settings.issuer);
+  const noBrowser = p.flags.has("--no-browser");
+  const tokens = p.flags.has("--browser") ? await browserLogin(d, settings, io, noBrowser) : await deviceLogin(d, settings, io, noBrowser);
+  await finishLogin(settings, tokens, Math.max(0, tokens.exp - nowSeconds()));
+  return 0;
+}
+
+async function importLogin(settings: AuthSettings, file: string): Promise<number> {
+  const st = await lstat(file).catch(() => undefined);
+  const uid = process.getuid?.();
+  if (st === undefined || !st.isFile()) throw new Error(`${file} is not a regular file`);
+  if ((uid !== undefined && st.uid !== uid) || (st.mode & GROUP_OTHER_BITS) !== 0) throw new Error(`${file} must be owned by this user with mode 600`);
+  let body: unknown;
+  try {
+    body = JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    throw new Error(`${file} is not JSON`);
+  }
+  const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  if (typeof fields.access_token !== "string" || typeof fields.refresh_token !== "string" || typeof fields.expires_in !== "number") {
+    throw new Error(`${file} needs access_token, refresh_token and expires_in`);
+  }
+  const tokens = tokenSetFrom({ access_token: fields.access_token, refresh_token: fields.refresh_token, expires_in: fields.expires_in });
+  await finishLogin(settings, tokens, Math.max(0, tokens.exp - nowSeconds()));
+  await rm(file, { force: true });
+  return 0;
+}
+
+async function logout(p: Parsed): Promise<number> {
+  const settings = settingsFor(p);
+  await openStore().clear(settings.issuer);
+  const dir = socketDir();
+  if (await agentRunning(dir)) await ask(dir, { op: "stop" }).catch(() => undefined);
+  io.out("logged out");
+  return 0;
+}
+
+async function status(p: Parsed): Promise<number> {
+  const dir = socketDir();
+  if (!(await agentRunning(dir))) {
+    const settings = settingsFor(p);
+    let stored;
+    try {
+      stored = await openStore().load(settings.issuer);
+    } catch (error) {
+      io.err((error as Error).message);
+    }
+    if (stored === undefined) {
+      io.out("not logged in");
+      return 1;
+    }
+    await ensureAgent(dir);
+  }
+  const answer = await ask(dir, { op: "status" });
+  if (answer.ok !== true || typeof answer.exp !== "number") {
+    io.out("not logged in");
+    if (answer.reason === "refresh_failed") io.err("the stored login could not be renewed; run 'harness-hooks login'");
+    return 1;
+  }
+  const minutes = Math.max(0, Math.floor((answer.exp - nowSeconds()) / 60));
+  io.out(typeof answer.user === "string" && answer.user !== "" ? `logged in as ${answer.user}, token valid for ${minutes} min` : `logged in, token valid for ${minutes} min`);
+  return 0;
+}
+
+async function agent(p: Parsed): Promise<number> {
+  return runAgent({ settings: settingsFor(p), store: openStore(), dir: socketDir(), idleS: idleSeconds(), refreshAtStart: !p.flags.has("--no-refresh") });
+}
+
+async function main(argv: string[]): Promise<number> {
+  const p = parse(argv);
+  if (p.command === "--version" || p.flags.has("--version")) {
+    io.out(clientVersion());
+    return 0;
+  }
+  switch (p.command) {
+    case "login":
+      return login(p);
+    case "logout":
+      return logout(p);
+    case "status":
+      return status(p);
+    case "agent":
+      return agent(p);
+    case "":
+    case "--help":
+    case "help":
+      io.out(USAGE);
+      return p.command === "" ? 2 : 0;
+    default:
+      throw new UsageError(`unknown command: ${p.command}`);
+  }
+}
+
+const drain = (stream: NodeJS.WriteStream): Promise<void> => new Promise((resolve) => stream.write("", () => resolve()));
+
+let code: number;
+try {
+  code = await main(process.argv.slice(2));
+} catch (error) {
+  if (error instanceof UsageError) {
+    io.err(`harness-hooks: ${error.message}`);
+    io.err(USAGE);
+    code = 2;
+  } else if (error instanceof SettingsError || error instanceof SocketDirError || error instanceof StoreError || error instanceof OidcError || error instanceof Error) {
+    io.err(`harness-hooks: ${error.message}`);
+    code = 1;
+  } else {
+    io.err("harness-hooks: failed");
+    code = 1;
+  }
+}
+await Promise.all([drain(process.stdout), drain(process.stderr)]);
+process.exit(code);
