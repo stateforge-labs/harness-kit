@@ -5,7 +5,9 @@ import {
   MAX_COUNT,
   NAME_PATTERN,
   SHA256_HEX_PATTERN,
-  UID_PATTERN,
+  PROJECT_MAX_CHARS,
+  PROJECT_PATTERN,
+  UUID_PATTERN,
   UsageKind,
   type UsageKindName,
 } from "./constants.ts";
@@ -69,7 +71,8 @@ const pattern =
   (v: unknown): string | null =>
     typeof v === "string" && re.test(v) ? v : null;
 const name = pattern(NAME_PATTERN);
-const uid = pattern(UID_PATTERN);
+const uid = (v: unknown): string | null => (typeof v === "string" && UUID_PATTERN.test(v) ? v.toLowerCase() : null);
+const project = (v: unknown): string | null => (typeof v === "string" && v.length <= PROJECT_MAX_CHARS && PROJECT_PATTERN.test(v) ? v : null);
 const effort = pattern(EFFORT_PATTERN);
 const digest = pattern(SHA256_HEX_PATTERN);
 const stamp = (v: unknown): string | null => (typeof v === "string" && ISO_TIMESTAMP_PATTERN.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
@@ -86,7 +89,7 @@ export function sanitize(input: unknown): UsageRecord | undefined {
     kind,
     ts,
     uid: uid(src.uid),
-    project: name(src.project),
+    project: project(src.project),
     role: name(src.role),
     domain: name(src.domain),
     session_key: digest(src.session_key),

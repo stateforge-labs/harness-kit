@@ -5,6 +5,8 @@ export const POLICY_COMMAND_SCAN_CHARS = 65536;
 export const POLICY_PATTERN_MAX_CHARS = 512;
 export const POLICY_COMPILE_CACHE_MAX = 64;
 export const POLICY_TTL_MAX_S = 86400;
+export const POLICY_UID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const POLICY_ROUTE_PATTERN = /^\/[A-Za-z0-9._\/-]*$/;
 export const POLICY_AGENT_TYPE_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 export const POLICY_DECISION_VALUE_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 export const POLICY_FETCH_REDIRECT = "error";
@@ -41,7 +43,7 @@ export const NativeField = {
 
 export const ModelName = { ClaudePrefix: "claude-", Separator: "-" } as const;
 
-export const ToolName = { Agent: "Agent", Task: "Task", Bash: "Bash", McpPrefix: "mcp__" } as const;
+export const ToolName = { Agent: "Agent", Task: "Task", Bash: "Bash", McpPrefix: "mcp__", Separator: "__" } as const;
 
 export const RuleId = {
   SpawnType: "spawn-type",

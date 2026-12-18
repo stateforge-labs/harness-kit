@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,10 @@ import type { EffectivePolicy } from "../../src/policy/index.ts";
 export const SERVER_ROOT = join(import.meta.dir, "..", "..");
 export const MIDDLEWARE_MODULE = join(import.meta.dir, "middleware-modules", "policy-identity.ts");
 export const TOKEN = "policy-token-7f3a91c2";
+export const uidOf = (name: string): string => {
+  const h = createHash("sha256").update(name).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+};
 export const SHA_A = "3d707b5adc84a93272fd10a6cc6a2c6999762e88afda31c5a16e533d32a11e96";
 export const SHA_B = "eb73e5d14a704070a84ab047f31c8b729bdd71e5b0c5bec90e69faae9bb6f137";
 

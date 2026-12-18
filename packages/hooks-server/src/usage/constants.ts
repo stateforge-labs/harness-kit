@@ -33,7 +33,9 @@ export const MAX_RETRY_AFTER_MS = 30000;
 export const TRAILING_SLASHES = /\/+$/;
 
 export const NAME_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
-export const UID_PATTERN = /^[A-Za-z0-9._:@\/-]{1,256}$/;
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const PROJECT_PATTERN = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._:-]*(\/[A-Za-z0-9][A-Za-z0-9._:-]*)?$/;
+export const PROJECT_MAX_CHARS = 200;
 export const EFFORT_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 export const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 export const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;

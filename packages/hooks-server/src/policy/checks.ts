@@ -15,6 +15,7 @@ import {
   PolicyClaim,
   PolicyMessage,
   PolicyReply,
+  POLICY_UID_PATTERN,
   PolicyText,
   RuleId,
   ToolName,
@@ -57,7 +58,16 @@ const sha256Hex = (text: string): string => createHash(POLICY_HASH_ALGORITHM).up
 
 const toolNameOf = (ctx: HookContext): string => ctx.event.tool?.name ?? textOf(ctx.raw[NativeField.ToolName]) ?? "";
 
-const matchesPrefix = (prefixes: readonly string[], tool: string): boolean => prefixes.some((prefix) => tool.startsWith(prefix));
+const toolPartOf = (tool: string): string => {
+  if (!tool.startsWith(ToolName.McpPrefix)) return tool;
+  const at = tool.indexOf(ToolName.Separator, ToolName.McpPrefix.length);
+  return at === -1 ? tool : tool.slice(at + ToolName.Separator.length);
+};
+
+const matchesPrefix = (prefixes: readonly string[], tool: string): boolean => {
+  const part = toolPartOf(tool);
+  return prefixes.some((prefix) => tool.startsWith(prefix) || part.startsWith(prefix));
+};
 
 const injected = (policy: EffectivePolicy, text: string | undefined): string | undefined =>
   text ? `${text}${PolicyText.Separator}${PolicyText.Sha(policy.sha256)}` : undefined;
@@ -216,7 +226,7 @@ export function createPolicyMiddleware(options: PolicyMiddlewareOptions): Middle
 
   return async (ctx, next) => {
     const identity: Identity | undefined = ctx.identity;
-    if (identity === undefined) return next();
+    if (identity === undefined || !POLICY_UID_PATTERN.test(identity.uid)) return next();
     const kind = ctx.event.kind;
     const tool = toolNameOf(ctx);
     const isPreTool = kind === Kind.PreTool;
@@ -227,7 +237,7 @@ export function createPolicyMiddleware(options: PolicyMiddlewareOptions): Middle
     if (!isSession && !isAgent && !isBash && !isMcp) return next();
 
     const key: PolicyKey = {
-      uid: identity.uid,
+      uid: identity.uid.toLowerCase(),
       project: ctx.claims?.[PolicyClaim.Project] ?? null,
       role: ctx.claims?.[PolicyClaim.Role] ?? null,
       domain: ctx.claims?.[PolicyClaim.Domain] ?? null,

@@ -1,7 +1,13 @@
 {
   "sha256": "3d707b5adc84a93272fd10a6cc6a2c6999762e88afda31c5a16e533d32a11e96",
   "ttl_s": 300,
-  "layers": ["base", "team"],
+  "layers": ["global", "project:7c1e5f2a-3b4d-4e6f-8a9b-0c1d2e3f4a5b", "pack:manifests", "pack:core"],
+  "origins": {
+    "contexts.session_start": "global",
+    "roles.reader.models": "global",
+    "domains.core": "pack:core",
+    "domains.mechanical": "pack:manifests"
+  },
   "contexts": {
     "session_start": "Platform rules: delegate reads to a reader agent and keep briefs short.",
     "subagent_start": "Platform subagent rules: return a short structured result."
@@ -30,16 +36,17 @@
     }
   ],
   "domains": {
-    "billing": {
-      "route": "/billing",
-      "tool_prefixes": ["mcp__billing__"],
-      "guides": ["docs/billing.md"],
-      "kind": "specialist"
-    },
-    "crm": {
-      "route": "/crm",
-      "tool_prefixes": ["mcp__crm__"],
+    "core": {
+      "route": "/eng/core",
+      "tool_prefixes": ["proj_"],
+      "guides": ["proactive-design"],
       "kind": "coordinator"
+    },
+    "mechanical": {
+      "route": "/eng/mechanical",
+      "tool_prefixes": ["cad_"],
+      "guides": ["proactive-design"],
+      "kind": "specialist"
     }
   }
 }

@@ -79,7 +79,7 @@ export class HttpRulesProvider implements RulesProvider {
       return stale;
     }
     const policy = stale !== null && stale.sha256 === fetched.sha256 ? stale : fetched;
-    this.#store(id, { policy, expiresAt: this.#now() + (fetched.ttl_s ?? this.#options.defaultTtlS) * MS_PER_SECOND, retryAt: 0 });
+    this.#store(id, { policy, expiresAt: this.#now() + fetched.ttl_s * MS_PER_SECOND, retryAt: 0 });
     return policy;
   }
 
@@ -107,7 +107,7 @@ export class HttpRulesProvider implements RulesProvider {
       method: "POST",
       headers,
       body: JSON.stringify({
-        principal: { uid: principal.uid, user: principal.user, groups: principal.groups, locale: principal.locale },
+        principal: { uid: principal.uid, user: principal.user, groups: principal.groups },
         project: key.project,
         domain: key.domain,
         role: key.role,

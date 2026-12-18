@@ -20,6 +20,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added a policy layer (`HOOK_POLICY_URL`): an HTTP rules provider with a per-user cache and last-good fallback, and data-driven checks on `Agent`, `Bash` and `mcp__*` calls.
 - Added an HTTP usage report: join of agent events, allow-listed records, bounded queue, retry.
 - Added `HOOK_LOG_FILE=-` (log to stdout), a Dockerfile (`deploy/docker/Dockerfile`) and CI jobs that build the image on merge requests and publish semver tags on the default branch.
+- Aligned the policy and usage contract with the policy service: gateway tool prefixes, skill-name guides, UUID uids, a `200` usage answer with a required `idempotency-key`, and fail-open on `404`, `403` and `422`.
 
 ## harness-adapters 0.7.0 - 2026-11-23
 

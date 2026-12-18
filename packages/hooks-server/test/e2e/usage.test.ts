@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
 import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant, type Payload } from "./kit.ts";
+import { uidOf } from "./policy-kit.ts";
+import AGENT_USAGE_FIELDS from "../fixtures/agent-usage-fields.json";
 
 const MODULE = join(import.meta.dir, "middleware-modules", "usage.ts");
 const ENDPOINT_PATH = "/internal/v1/agent-usage";
-const ACCEPTED = 202;
+const ACCEPTED = 200;
 const BAD_REQUEST = 400;
 const SERVER_ERROR = 500;
 const OK = 200;
@@ -20,7 +22,7 @@ const TRANSCRIPT = "/TRANSCRIPT-SECRET/t.jsonl";
 const UNLISTED = "UNLISTED-SECRET-VALUE";
 const POLICY = "test-policy";
 const RULE_DENY = "TEST-RULE-DENY";
-const UID = "uid-1000";
+const UID = uidOf("1000");
 const HUNG_SERVICE_MS = 20_000;
 const ANSWER_CEILING_MS = 12_000;
 const ROLE = "reviewer";
@@ -30,10 +32,10 @@ const EFFORT = "high";
 const CALLER = "test-caller";
 const TOKEN = "test-token";
 const RESOLVED = "claude-haiku-5-5";
-const ALLOWED_KEYS = [
-  "agent_id", "agent_type", "decision", "domain", "duration_ms", "effort", "kind", "policy_sha256", "project", "prompt_chars", "prompt_sha256",
-  "requested_model", "resolved_model", "role", "rule_id", "session_key", "started_at", "stopped_at", "tokens", "tool_uses", "ts", "uid",
-];
+const ALLOWED_KEYS: string[] = AGENT_USAGE_FIELDS;
+const LONG_PROJECT_HANDLE = `acme/${"p".repeat(195)}`;
+const TOO_LONG_PROJECT_HANDLE = `${LONG_PROJECT_HANDLE}p`;
+const STORED_STATUS_BODY = (records: unknown[]): string => JSON.stringify({ stored: records.length });
 
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const session = (): string => `sess-${crypto.randomUUID()}`;
@@ -92,7 +94,8 @@ function fakeService(script: (index: number) => number | Promise<number> = () =>
       const hit: Hit = { path: new URL(req.url).pathname, headers: req.headers, status: 0, records: JSON.parse(body).records, body };
       hits.push(hit);
       hit.status = await script(hits.length - 1);
-      return new Response(null, { status: hit.status, headers: location ? { location } : {} });
+      const answer = hit.status === OK ? STORED_STATUS_BODY(hit.records) : null;
+      return new Response(answer, { status: hit.status, headers: location ? { location } : {} });
     },
   });
   return {
@@ -282,7 +285,7 @@ describe("e2e: agent usage join", () => {
     expect(svc.accepted()).toHaveLength(1);
   });
 
-  test("500 twice then 202 is retried, and the record arrives once", async () => {
+  test("500 twice then 200 is retried, and the record arrives once", async () => {
     const svc = service(async (i) => (i < 2 ? SERVER_ERROR : ACCEPTED));
     const { post } = await usageServer(svc, { TEST_USAGE_RETRIES: "3", TEST_USAGE_BACKOFF_MS: "10" });
     await post(preTool(session(), "toolu_r1", { __test_verdict: "deny" }));
@@ -514,5 +517,85 @@ describe("e2e: agent usage join", () => {
     await landed(svc, known, 1);
     expect(svc.hits).toHaveLength(1);
     expect(bySession(svc.accepted(), anon)).toHaveLength(0);
+  });
+
+  test("every POST carries an idempotency-key of 1 to 200 characters, and a 200 answer is success with no retry", async () => {
+    const svc = service();
+    const { post } = await usageServer(svc, { TEST_USAGE_RETRIES: "3", TEST_USAGE_BACKOFF_MS: "10" });
+    await post(preTool(session(), "toolu_key1", { __test_verdict: "deny" }));
+    await post(preTool(session(), "toolu_key2", { __test_verdict: "deny" }));
+    await eventually(async () => (svc.accepted().length === 2 ? true : undefined));
+    expect(svc.hits.map((h) => h.status)).toEqual([OK, OK]);
+    for (const hit of svc.hits) {
+      const key = hit.headers.get("idempotency-key") ?? "";
+      expect(key.length).toBeGreaterThanOrEqual(1);
+      expect(key.length).toBeLessThanOrEqual(200);
+    }
+  });
+
+  test("a 204 answer is success too: the batch is not retried", async () => {
+    const svc = service(() => 204);
+    const { post } = await usageServer(svc, { TEST_USAGE_RETRIES: "3", TEST_USAGE_BACKOFF_MS: "10" });
+    const first = session();
+    const second = session();
+    await post(preTool(first, "toolu_204a", { __test_verdict: "deny" }));
+    await seen(svc, first);
+    await post(preTool(second, "toolu_204b", { __test_verdict: "deny" }));
+    await seen(svc, second);
+    expect(svc.hits.map((h) => h.records[0]?.session_key)).toEqual([sha(first), sha(second)]);
+  });
+
+  test("a uid that is not a UUID is posted as null, and a UUID in capitals is posted in lower case", async () => {
+    const svc = service();
+    const { post } = await usageServer(svc);
+    const legacy = session();
+    const upper = session();
+    await post(preTool(legacy, "toolu_uid_text", { __test_uid: "legacy-user-7", __test_verdict: "deny" }));
+    await post(preTool(upper, "toolu_uid_upper", { __test_uid: UID.toUpperCase(), __test_verdict: "deny" }));
+    const [textRecord] = await landed(svc, legacy, 1);
+    const [upperRecord] = await landed(svc, upper, 1);
+    expect(textRecord?.uid).toBeNull();
+    expect(upperRecord?.uid).toBe(UID);
+  });
+
+  test("a project handle owner/slug of up to 200 characters is posted, and a longer one is posted as null", async () => {
+    const svc = service();
+    const { post } = await usageServer(svc);
+    const handle = session();
+    const long = session();
+    const tooLong = session();
+    const traversal = session();
+    await post(preTool(traversal, "toolu_traversal", { __test_verdict: "deny", __test_project: "../../etc/passwd" }));
+    await post(preTool(handle, "toolu_handle", { __test_verdict: "deny", __test_project: "acme/bracket" }));
+    await post(preTool(long, "toolu_long", { __test_verdict: "deny", __test_project: LONG_PROJECT_HANDLE }));
+    await post(preTool(tooLong, "toolu_too_long", { __test_verdict: "deny", __test_project: TOO_LONG_PROJECT_HANDLE }));
+    const [handleRecord] = await landed(svc, handle, 1);
+    const [longRecord] = await landed(svc, long, 1);
+    const [tooLongRecord] = await landed(svc, tooLong, 1);
+    const [traversalRecord] = await landed(svc, traversal, 1);
+    expect(traversalRecord?.project).toBeNull();
+    expect(handleRecord?.project).toBe("acme/bracket");
+    expect(longRecord?.project).toBe(LONG_PROJECT_HANDLE);
+    expect(tooLongRecord?.project).toBeNull();
+  });
+
+  test("a decision record and an agent record carry only the fields of the contract", async () => {
+    const svc = service();
+    const { post } = await usageServer(svc);
+    const denySession = session();
+    const agentSession = session();
+    await post(preTool(denySession, "toolu_fields_deny", { __test_verdict: "deny" }));
+    await post(preTool(agentSession, "toolu_fields_agent"));
+    await post(subagentStart(agentSession, "agent-fields"));
+    await post(subagentStop(agentSession, "agent-fields"));
+    await post(postTool(agentSession, "toolu_fields_agent", "agent-fields", { totalTokens: 12 }));
+    const [decision] = await landed(svc, denySession, 1);
+    const agent = await eventually(async () => agents(bySession(svc.accepted(), agentSession))[0]);
+    expect(decision?.kind).toBe("decision");
+    expect(agent?.kind).toBe("agent");
+    for (const record of [decision, agent]) {
+      expect(Object.keys(record ?? {})).toHaveLength(AGENT_USAGE_FIELDS.length);
+      for (const key of Object.keys(record ?? {})) expect(AGENT_USAGE_FIELDS).toContain(key);
+    }
   });
 });
