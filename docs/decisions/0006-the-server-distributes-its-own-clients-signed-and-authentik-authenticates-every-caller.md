@@ -3,6 +3,9 @@
 Status: **accepted** (owner decisions recorded 2026-12-18 in [plan G11](../plans/g11-install-endpoint/plan.md), "Owner decisions" and
 "Authentication"). Amends nothing; it adds to [ADR 0003](0003-the-server-observes-and-never-blocks-on-its-own.md), whose clients stay
 passive.
+Amended on 2026-12-18 by [ADR 0007](0007-one-authentik-login-per-person-a-local-agent-holds-the-token.md): the client's token comes from
+the local agent after one login, and not from the header helper (rules 1 and 3 under "Authentication"). The helper is kept only for the
+developer install.
 Amended on 2026-12-18 by the owner: the hooks-server to OHS leg forwards the caller's identity and hooks-server has no login of its own
 (rule 5 below). That supersedes the machine-token decision this ADR first recorded (G11.10) because tenancy is the boundary.
 Evidence: [install endpoint study](../research/studies/2026-12-18-g11-install-endpoint/README.md) (R-2026-12-18-01, confidence: medium), and
