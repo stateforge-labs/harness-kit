@@ -9,9 +9,9 @@ const SCHEMA = 1;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const BUNDLE_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const IMMUTABLE_MAX_AGE_S = 300;
-const CACHE_REVALIDATE = "no-cache";
-const CACHE_IMMUTABLE = `public, max-age=${IMMUTABLE_MAX_AGE_S}, immutable`;
+// Every install file is authenticated and keeps one path across serials, so no shared cache may store it and every
+// client revalidates (the ETag answers 304). `private` also keeps a CDN or proxy from replaying it without the gateway.
+const CACHE_CONTROL = "private, no-cache";
 const OCTETS = "application/octet-stream";
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   json: "application/json",
@@ -114,14 +114,14 @@ export async function loadInstallBundle(dir: string): Promise<InstallLoad> {
     const manifest = await readRegular(dir, MANIFEST);
     const { version, entries } = parseManifest(new TextDecoder().decode(manifest));
     const files = new Map<string, InstallFile>();
-    files.set(MANIFEST, { bytes: manifest, sha256: sha256Of(manifest), contentType: contentTypeOf(MANIFEST), cacheControl: CACHE_REVALIDATE });
+    files.set(MANIFEST, { bytes: manifest, sha256: sha256Of(manifest), contentType: contentTypeOf(MANIFEST), cacheControl: CACHE_CONTROL });
     const signature = await readRegular(dir, SIGNATURE).catch(() => null);
-    if (signature !== null) files.set(SIGNATURE, { bytes: signature, sha256: sha256Of(signature), contentType: contentTypeOf(SIGNATURE), cacheControl: CACHE_REVALIDATE });
+    if (signature !== null) files.set(SIGNATURE, { bytes: signature, sha256: sha256Of(signature), contentType: contentTypeOf(SIGNATURE), cacheControl: CACHE_CONTROL });
     for (const entry of entries) {
       const bytes = await readRegular(dir, entry.path);
       const sha256 = sha256Of(bytes);
       if (sha256 !== entry.sha256 || bytes.byteLength !== entry.size) throw new Error(InstallReply.Mismatch(entry.path));
-      files.set(entry.path, { bytes, sha256, contentType: contentTypeOf(entry.path), cacheControl: CACHE_IMMUTABLE });
+      files.set(entry.path, { bytes, sha256, contentType: contentTypeOf(entry.path), cacheControl: CACHE_CONTROL });
     }
     return { ok: true, bundle: { version, files } };
   } catch (err) {

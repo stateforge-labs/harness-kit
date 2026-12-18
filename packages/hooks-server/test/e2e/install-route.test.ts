@@ -100,14 +100,16 @@ describe("e2e: /install through the gateway proxy", () => {
     }
   });
 
-  test("cache-control is no-cache on the manifest and its signature and immutable on the other files", async () => {
+  test("cache-control is private, no-cache on every file: authenticated, un-versioned paths are never stored by a shared cache", async () => {
     const { url } = await serve();
-    for (const path of ["manifest.json", "manifest.json.sig"]) expect((await fetch(url(path))).headers.get("cache-control")).toBe("no-cache");
-    for (const path of Object.keys(FILES)) {
-      const cache = (await fetch(url(path))).headers.get("cache-control") ?? "";
-      expect(cache).toMatch(/max-age=\d+/);
-      expect(cache).toContain("immutable");
+    for (const path of ["manifest.json", "manifest.json.sig", ...Object.keys(FILES)]) {
+      const cache = (await fetch(url(path))).headers.get("cache-control");
+      expect({ path, cache }).toEqual({ path, cache: "private, no-cache" });
     }
+    const tag = (await fetch(url("install.sh"))).headers.get("etag") ?? "";
+    const revalidated = await fetch(url("install.sh"), { headers: { "if-none-match": tag } });
+    expect(revalidated.status).toBe(304);
+    expect(revalidated.headers.get("cache-control")).toBe("private, no-cache");
   });
 
   test("If-None-Match with the ETag gets 304 and no body; another tag gets the file", async () => {
