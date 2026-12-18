@@ -1,6 +1,6 @@
 # G12: Authentik changes for the device flow (record)
 
-Done 2026-12-18 through the Authentik API (version 2026.11.0, `https://auth.crisaac.dev`). The admin token was sent only
+Done 2026-12-18 through the Authentik API (version 2026.11.0, `https://<authentik-host>`). The admin token was sent only
 from a mode-600 curl header file, which was deleted afterwards. This record holds no secret.
 
 ## Objects
@@ -39,7 +39,7 @@ redirect URIs, validity times, signing key, scope mappings and authorization flo
 
 - The provider grant is needed. With it removed, `POST /application/o/device/` (`client_id=mcp-gateway`, scope
   `openid profile email offline_access`) answered 400 `invalid_client`. It was set again, and the same request answered
-  200 with `device_code` (not recorded), `user_code` (9 digits), `verification_uri` `https://auth.crisaac.dev/device`,
+  200 with `device_code` (not recorded), `user_code` (9 digits), `verification_uri` `https://<authentik-host>/device`,
   `verification_uri_complete`, `expires_in` **60**, `interval` **5**.
 - One poll of `/application/o/token/` with `grant_type=urn:ietf:params:oauth:grant-type:device_code` answered 400
   `authorization_pending`.
