@@ -42,7 +42,7 @@ function chmodRecursive(path: string, mode: number): void {
 
 const sha = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const run = (cmd: string[], opts: { cwd?: string } = {}) => {
-  const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", ...opts });
+  const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", env: { ...process.env, SOURCE_DATE_EPOCH: String(Math.floor(Date.now() / 1000)) }, ...opts });
   if (r.exitCode !== 0) throw new Error(`${cmd.join(" ")} failed: ${r.stderr.toString()}`);
   return r.stdout.toString();
 };
