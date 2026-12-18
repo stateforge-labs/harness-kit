@@ -69,10 +69,11 @@ invalid setting and exits with code 2. The message never contains the token.
 | `HOOK_SHUTDOWN_GRACE_MS` | `5000` | Time to wait for requests in flight on shutdown, before they are closed |
 | `HOOK_MIDDLEWARE` | empty | Comma-separated absolute paths of middleware modules. Each exports a `Middleware` or an array of them |
 | `HOOK_MIDDLEWARE_TIMEOUT_MS` | `2000` | A middleware layer slower than this is skipped |
-| `HOOK_ADMISSION` | empty | `token`, `loopback` or `trusted-proxy`. Empty means `token` when `HOOK_TOKEN` is set and `loopback` otherwise. See [Behind a gateway](#behind-a-gateway) |
+| `HOOK_ADMISSION` | empty | `token`, `loopback` or `trusted-proxy`. Empty means `token` when `HOOK_TOKEN` is set and `loopback` otherwise. `trusted-proxy` with `HOOK_TOKEN` set is refused at start (exit 2): the gateway's identity is the only credential. See [Behind a gateway](#behind-a-gateway) |
 | `HOOK_IDENTITY_UID_HEADER`, `HOOK_IDENTITY_USER_HEADER`, `HOOK_IDENTITY_GROUPS_HEADER`, `HOOK_IDENTITY_LOCALE_HEADER` | `x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale` | The headers `trusted-proxy` admission reads the identity from |
 | `HOOK_CLAIMS` | `project,role,domain` | The claim names the server accepts. Each is read from the request header `x-hook-<name>` |
 | `HOOK_BUDGET_MS` | `1500` | Time one hook may take in the pipeline. When it runs out the answer is `{}` (or the deny of a fail-closed pipeline). `0` turns it off. Worktree events are exempt |
+| `HOOK_INSTALL_DIR` | empty | Absolute path of the install bundle (`manifest.json`, `manifest.json.sig` and the files it lists). When set, `GET`/`HEAD /install/<path>` serves those files with the same admission as `/hook` (the JSON content-type check is for `POST` only). The server checks every file against the manifest at start; on a mismatch or a missing bundle it logs one error and `/install` answers 404, while `/hook` and `/healthz` keep working. Unset: `/install` answers 404. Files carry an `ETag` (the sha256, `If-None-Match` gets 304); the manifest and signature are `no-cache`, the others `immutable`. Each request logs one line with the method, the manifest path, the status and the bundle version, and no header |
 | `HOOK_POLICY_URL` | empty | Base URL of the policy service. Empty turns the policy middleware and the usage report off |
 | `HOOK_POLICY_CALLER`, `HOOK_POLICY_TOKEN` | `hooks-server`, empty | Caller id and token sent as `x-eng-internal-caller` and `x-eng-internal-token` |
 | `HOOK_POLICY_TIMEOUT_MS` | `800` | Time one policy request may take |

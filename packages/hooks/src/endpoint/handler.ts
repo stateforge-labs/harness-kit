@@ -3,7 +3,8 @@ import type { Pipeline } from "../core/pipeline.ts";
 import type { HarnessAdapter } from "../port.ts";
 import { createAdmission, type AdmissionConfig } from "./admission.ts";
 import { checkClaimNames, readClaims } from "./claims.ts";
-import { DEFAULT_HARNESS, Failure, Header, HEALTH_PATH, HOOK_ROUTE, Reply, Status } from "./constants.ts";
+import { DEFAULT_HARNESS, Failure, Header, HEALTH_PATH, HOOK_ROUTE, INSTALL_ROUTE, Reply, Status } from "./constants.ts";
+import { serveInstallFile, type InstallOptions } from "./install.ts";
 
 /**
  * A web-standard request handler: what `Bun.serve`, `serveNode` or a test can all call. The handler itself imports `node:` modules,
@@ -29,9 +30,13 @@ export interface HookHandlerOptions {
   onError?: HandleOptions["onError"];
   claims?: readonly string[];
   budgetMs?: number;
+  /** Serves `GET`/`HEAD /install/<path>` from a checked bundle, with the hook admission; without it `/install` answers 404. */
+  install?: InstallOptions;
 }
 
 const text = (body: string, status: number) => new Response(body, { status });
+
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
 
 function pathOf(req: Request): string | null {
   try {
@@ -96,11 +101,32 @@ export function createHookHandler(options: HookHandlerOptions): HookHandler {
   if (budgetMs !== undefined && (!Number.isSafeInteger(budgetMs) || budgetMs < 0)) throw new TypeError(Failure.BadBudget);
   const claimNames = checkClaimNames(options.claims ?? []);
   const admit = createAdmission(options.admission);
+  const { install } = options;
+
+  const serveInstall = (req: Request, rest: string): Response => {
+    if (install === undefined) return text(Reply.NotFound, Status.NotFound);
+    const { bundle, onServed } = install;
+    let file: string | null = bundle.files.has(rest) ? rest : null;
+    let response: Response;
+    if (!SAFE_METHODS.has(req.method)) response = text(Reply.MethodNotAllowed, Status.MethodNotAllowed);
+    else {
+      const admission = admit(req);
+      if (admission.refused) response = admission.refused;
+      else ({ response, file } = serveInstallFile(bundle, rest, req));
+    }
+    try {
+      onServed?.({ method: req.method, file, status: response.status, version: bundle.version });
+    } catch {
+    }
+    return response;
+  };
 
   return async (req) => {
     const pathname = pathOf(req);
     if (pathname === null) return text(Reply.BadRequest, Status.BadRequest);
     if (pathname === HEALTH_PATH) return new Response(Reply.Ok);
+    const installRoute = INSTALL_ROUTE.exec(pathname);
+    if (installRoute) return serveInstall(req, installRoute[1] ?? "");
     const route = HOOK_ROUTE.exec(pathname);
     if (!route) return text(Reply.NotFound, Status.NotFound);
     if (req.method !== "POST") return text(Reply.MethodNotAllowed, Status.MethodNotAllowed);
