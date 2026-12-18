@@ -1,11 +1,12 @@
 # G11 interface contract (binding for every G11 agent)
 
-Read `plan.md` in this folder first (items G11.1 to G11.10, "Owner decisions", "Authentication", "Rules"). This file
+Read `plan.md` in this folder first (items G11.1 to G11.9 and the superseded G11.10, "Owner decisions", "Authentication", "Rules"). This file
 fixes the names that more than one item uses. Do not change a name here without telling the orchestrator.
 
 ## Owner rules that override plan.md
 
-- No static token anywhere. G11.10 has no `static` mode. `HOOK_POLICY_TOKEN` / `x-eng-internal-token` are removed from
+- No static token anywhere, and hooks-server has no login of its own for the OHS (owner decision of 2026-12-18,
+  "tenancy is the boundary"; it supersedes G11.10). `HOOK_POLICY_TOKEN` / `x-eng-internal-token` do not exist in
   hooks-server; a set `HOOK_POLICY_TOKEN` is a configuration error (exit 2) that names the setting.
 - `install.sh` never writes `~/.claude/settings.json` by default. It prints the `extraKnownMarketplaces` and
   `enabledPlugins` JSON. It writes Claude settings only with `--claude-config-dir <dir>` (it then merges into
@@ -121,13 +122,20 @@ Principal in `allowed_signers`: `harness-hooks-release`.
   `POST` only.
 - `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` set: exit 2 (G11.5).
 
-## G11.10 settings (hooks-server)
+## The OHS call (hooks-server; G11.10 superseded)
 
-`HOOK_POLICY_TOKEN_URL`, `HOOK_POLICY_CLIENT_ID`, `HOOK_POLICY_ASSERTION_FILE`. When `HOOK_POLICY_URL` is set, all
-three are required (exit 2 naming the missing one). Requests to the OHS carry `authorization: Bearer <access token>` and
-`x-eng-internal-caller`. The usage sink uses the same token source.
-`HOOK_POLICY_TOKEN_SCOPE` (default `openid ohs-caller`) is sent as the form field `scope` in the `client_credentials`
-request; the `ohs-caller` scope mapping emits the claim `ohs_caller = hooks-server`.
+hooks-server has no OHS login setting: `HOOK_POLICY_URL` (with `HOOK_POLICY_CALLER`, default `hooks-server`) is all the
+leg needs. There is no `HOOK_POLICY_TOKEN`, `HOOK_POLICY_TOKEN_URL`, `HOOK_POLICY_CLIENT_ID`,
+`HOOK_POLICY_ASSERTION_FILE` or `HOOK_POLICY_TOKEN_SCOPE`.
+
+| Call | Headers | Body |
+| --- | --- | --- |
+| `POST <HOOK_POLICY_URL>/internal/v1/agent-policy/resolve` | `content-type`, `x-eng-internal-caller: <HOOK_POLICY_CALLER>`, `x-eng-uid`, and `x-eng-user`, `x-eng-groups` (comma-joined), `x-eng-locale` when the gateway set them | `{ principal: { uid, user, groups }, project, domain, role, agent_type }` |
+| `POST <HOOK_POLICY_URL>/internal/v1/agent-usage` | `content-type`, `x-eng-internal-caller: <HOOK_POLICY_CALLER>`, `idempotency-key` | `{ records: [...] }`, each record names its person in `uid` |
+
+Neither call ever carries `authorization` or `x-eng-internal-token`. The identity is the one the gateway wrote after the
+person's Authentik login; hooks-server forwards it unchanged and never reads `Authorization`. The caller name is an
+identifier, not a credential.
 
 ## e2e test helpers (shared; first author owns, others import)
 
@@ -135,7 +143,7 @@ request; the `ohs-caller` scope mapping emits the claim `ohs_caller = hooks-serv
   the gateway identity headers (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) like the gateway.
 - `packages/hooks-server/test/e2e/install-kit.ts` (owner G11.4): builds a bundle into a temp dir with a test serial and
   signs it with a fresh test key (`ssh-keygen -t ed25519 -N ''`), returns `{ dir, allowedSigners }`.
-- `packages/hooks-server/test/e2e/fake-authentik.ts` (owner G11.10).
+- `packages/hooks-server/test/e2e/ohs-forward.test.ts` (G11.10 replacement): what the OHS receives, through the gateway proxy.
 
 ## Branches
 

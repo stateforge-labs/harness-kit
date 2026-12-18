@@ -75,10 +75,8 @@ invalid setting and exits with code 2. The message never contains the token.
 | `HOOK_BUDGET_MS` | `1500` | Time one hook may take in the pipeline. When it runs out the answer is `{}` (or the deny of a fail-closed pipeline). `0` turns it off. Worktree events are exempt |
 | `HOOK_INSTALL_DIR` | empty | Absolute path of the install bundle (`manifest.json`, `manifest.json.sig` and the files it lists). When set, `GET`/`HEAD /install/<path>` serves those files with the same admission as `/hook` (the JSON content-type check is for `POST` only). The server checks every file against the manifest at start; on a mismatch or a missing bundle it logs one error and `/install` answers 404, while `/hook` and `/healthz` keep working. Unset: `/install` answers 404. Files carry an `ETag` (the sha256, `If-None-Match` gets 304); every file is `private, no-cache`. Each request logs one line with the method, the manifest path, the status and the bundle version, and no header |
 | `HOOK_POLICY_URL` | empty | Base URL of the policy service. Empty turns the policy middleware and the usage report off |
-| `HOOK_POLICY_CALLER` | `hooks-server` | Caller id sent as `x-eng-internal-caller` |
-| `HOOK_POLICY_TOKEN_URL`, `HOOK_POLICY_CLIENT_ID`, `HOOK_POLICY_ASSERTION_FILE` | none, all three required when `HOOK_POLICY_URL` is set | The Authentik token endpoint (`.../application/o/token/`), the OAuth client id, and the path of the file with the client assertion (a projected Kubernetes service-account token). A missing one stops the server at start (exit 2). See the Authentik token paragraph below |
-| `HOOK_POLICY_TOKEN_SCOPE` | `openid ohs-caller` | The OAuth `scope` form field of the token request. The `ohs-caller` scope mapping makes Authentik add the claim `ohs_caller = hooks-server`, which the OHS requires |
-| `HOOK_POLICY_TOKEN` | removed | There is no static token. A set `HOOK_POLICY_TOKEN` stops the server at start (exit 2) |
+| `HOOK_POLICY_CALLER` | `hooks-server` | Caller name sent as `x-eng-internal-caller`. It names the service; it is not a credential |
+| `HOOK_POLICY_TOKEN` | not supported | hooks-server has no login of its own for the policy service and holds no static token. A set `HOOK_POLICY_TOKEN` stops the server at start (exit 2) and names the setting. The call forwards the person's identity instead (see Policy) |
 | `HOOK_POLICY_TIMEOUT_MS` | `800` | Time one policy request may take |
 | `HOOK_POLICY_DEFAULT_TTL_S` | `300` | Unused: the contract requires `ttl_s` in every answer, so a policy always gives its own. Kept so that existing configs still load |
 | `HOOK_POLICY_CACHE_MAX` | `1000` | Policies kept in memory, one per (user, project, role, domain, agent type, locale) |
@@ -222,8 +220,9 @@ headers; the server trusts them.
 
 With `HOOK_POLICY_URL` set the server runs two more layers around your `HOOK_MIDDLEWARE` layers. Both need `trusted-proxy` identity: a request without one passes through untouched.
 
-**Policy** (`src/policy/`). The effective policy comes from `POST <HOOK_POLICY_URL>/internal/v1/agent-policy/resolve` (body: the principal, project, domain, role and agent type; headers: `authorization: Bearer <Authentik access token>`, `x-eng-internal-caller` and the identity headers).
+**Policy** (`src/policy/`). The effective policy comes from `POST <HOOK_POLICY_URL>/internal/v1/agent-policy/resolve` (body: the principal, project, domain, role and agent type; headers: `x-eng-internal-caller: <HOOK_POLICY_CALLER>` and the identity headers the gateway wrote, forwarded as they are; never `authorization` and never `x-eng-internal-token`).
 
+- **No login of its own.** hooks-server never logs in to the policy service: no token request, no `authorization` header, no static token. The OHS leg is an internal call that forwards the person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) and names the service with `x-eng-internal-caller`. The tenancy is the boundary: allow OHS ingress from the hooks-server pod only (a NetworkPolicy), and hooks-server ingress from the gateway only.
 - One request per (uid, project, role, domain, agent type, locale), cached for the `ttl_s` of the answer. Requests in flight for the same key share one call, and the cache never serves one user's policy to another. Only a UUID uid is sent: an identity whose uid is not a UUID is treated as no identity (no request, untouched pass-through).
 - The request body `principal` holds only `uid`, `user` and `groups`. The language comes only from the `x-eng-locale` header, which is still sent when known, together with the other `x-eng-*` identity headers.
 - A slow service (`HOOK_POLICY_TIMEOUT_MS`), an error or an invalid document gives the last good copy, and nothing at all when there is none. Any non-200 answer fails open the same way: `404 PROJECT_NOT_FOUND` (a project the person cannot read), `403` (a role the person may not take) and `422` (a bad body) all give `{}` with no built-in rule text, and the key is not asked again for 5 s.
@@ -231,17 +230,10 @@ With `HOOK_POLICY_URL` set the server runs two more layers around your `HOOK_MID
 - `SessionStart` and `SubagentStart` get the policy text plus a line `policy sha256: <hash>`, and not the built-in text.
 - `PreToolUse` on `Agent` checks, in this order: the subagent types the caller's role may start, the model, the effort, the brief length, and then `needs_owner_ok` (the reply is `ask`). On `Bash`, each `child_agents` rule whose `launcher` pattern matches the command must also match `account` and must not match `forbid`. On an `mcp__<server>__<tool>` tool, the tool part (everything after the second `__`, or the whole name when it has no such form) is matched against the `tool_prefixes`; the full name is matched too, so a `mcp__billing__` style prefix still works. A tool of another domain's prefixes is refused unless it also belongs to the caller's own domain, and the `Fix:` hint names that domain's route (for example `/eng/core`). Tools that no domain manages pass. Every deny has a reason and a `Fix:` hint. Only those tools ask the service.
 
-**Authentik token** (`src/auth/`). The policy client and the usage sink share one token source. No static secret is used.
-
-- It posts `grant_type=client_credentials`, `client_id`, `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and `client_assertion` and `scope` (`HOOK_POLICY_TOKEN_SCOPE`) to `HOOK_POLICY_TOKEN_URL`. The assertion is read from `HOOK_POLICY_ASSERTION_FILE` on every token request, because the kubelet rotates a projected token.
-- The access token is cached until 60 s before its `exp`. One request at a time fetches a new token, so 20 hook calls make one token request.
-- Every request to the policy service carries `authorization: Bearer <token>` and `x-eng-internal-caller`. On a `401` the token is dropped, a new one is fetched, and the request is sent once more (a second `401` is a failure).
-- A token failure is a policy failure: the last good policy is used, or none, and the hook answers as it does when the service is down (fail-open). The usage sink treats it as a failed send and retries by its normal backoff.
-- The token and the assertion are never logged. The log line names only the failure (`token request failed: HTTP 500`).
-
 **Usage** (`src/usage/`). One record per agent run and one per deny or ask, sent in batches to `POST <HOOK_POLICY_URL>/internal/v1/agent-usage`. The answer is `200` with `{"stored": n}`; any 2xx is success and the body is not read.
 
-- Every POST carries an `idempotency-key` header of 1 to 200 characters (a UUID here). A retry sends the same key; the next batch gets a new one.
+- Every POST carries `x-eng-internal-caller` and an `idempotency-key` header, and never `authorization` or `x-eng-internal-token`. A batch can hold records of several people, so the person is in each record's `uid`, not in a header.
+- The `idempotency-key` header is 1 to 200 characters (a UUID here). A retry sends the same key; the next batch gets a new one.
 - A `uid` that is not a UUID is sent as `null`; a UUID in capitals is sent in lower case. A `project` is a handle (`owner/slug`), a slug or an id, up to 200 characters; a longer one is sent as `null`. The other name fields keep the 64-character name pattern.
 
 - The records join `PreToolUse` and `PostToolUse` of an `Agent` call (by `tool_use_id`) with `SubagentStart` and `SubagentStop` (by agent id) and give model, start, stop, duration, tool uses and tokens when the harness sends them.

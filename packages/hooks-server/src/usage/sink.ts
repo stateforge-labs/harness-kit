@@ -1,4 +1,3 @@
-import { BEARER_PREFIX, type TokenSource } from "../auth/index.ts";
 import { sanitize, type UsageRecord } from "./record.ts";
 import {
   BACKOFF_EXPONENT_BASE,
@@ -20,7 +19,6 @@ import {
   SERVER_ERROR_STATUS,
   SUCCESS_MAX_STATUS,
   SUCCESS_MIN_STATUS,
-  UNAUTHORIZED_STATUS,
   TOO_MANY_REQUESTS_STATUS,
   TRAILING_SLASHES,
   USAGE_PATH,
@@ -30,7 +28,6 @@ import {
 export interface UsageSinkOptions {
   url: string;
   caller: string;
-  tokens: TokenSource;
   batchSize: number;
   flushMs: number;
   queueMax: number;
@@ -80,7 +77,6 @@ export class HttpUsageSink {
   readonly #queue: UsageRecord[] = [];
   readonly #endpoint: string;
   readonly #headers: Record<string, string>;
-  readonly #tokens: TokenSource;
   readonly #batchSize: number;
   readonly #queueMax: number;
   readonly #retries: number;
@@ -105,7 +101,6 @@ export class HttpUsageSink {
       [UsageHeader.ContentType]: CONTENT_TYPE_JSON,
       [UsageHeader.Caller]: options.caller,
     };
-    this.#tokens = options.tokens;
     this.#backoffBaseMs = options.backoffBaseMs === undefined ? DEFAULT_BACKOFF_BASE_MS : bounded("backoffBaseMs", options.backoffBaseMs, MIN_COUNT);
     this.#fetch = options.fetch ?? fetch;
     this.#onError = options.onError ?? (() => {});
@@ -187,30 +182,19 @@ export class HttpUsageSink {
   async #post(body: string, key: string): Promise<Attempt> {
     if (this.#abort.signal.aborted) return { status: null, retryable: false, retryAfterMs: null };
     try {
-      let token = await this.#tokens.get();
-      let res = await this.#sendOnce(token, body, key);
-      if (res.status === UNAUTHORIZED_STATUS) {
-        void res.body?.cancel().catch(() => {});
-        this.#tokens.invalidate(token);
-        token = await this.#tokens.get();
-        res = await this.#sendOnce(token, body, key);
-      }
+      const res = await this.#fetch(this.#endpoint, {
+        method: HTTP_POST,
+        headers: { ...this.#headers, [UsageHeader.IdempotencyKey]: key },
+        body,
+        redirect: REDIRECT_MODE,
+        signal: AbortSignal.any([AbortSignal.timeout(this.#timeoutMs), this.#abort.signal]),
+      });
       void res.body?.cancel().catch(() => {});
       const retryAfterMs = res.status === TOO_MANY_REQUESTS_STATUS ? retryAfterOf(res.headers.get(RETRY_AFTER_HEADER)) : null;
       return { status: res.status, retryable: isRetryable(res.status), retryAfterMs };
     } catch {
       return { status: null, retryable: true, retryAfterMs: null };
     }
-  }
-
-  #sendOnce(token: string, body: string, key: string): Promise<Response> {
-    return this.#fetch(this.#endpoint, {
-      method: HTTP_POST,
-      headers: { ...this.#headers, [UsageHeader.Authorization]: `${BEARER_PREFIX}${token}`, [UsageHeader.IdempotencyKey]: key },
-      body,
-      redirect: REDIRECT_MODE,
-      signal: AbortSignal.any([AbortSignal.timeout(this.#timeoutMs), this.#abort.signal]),
-    });
   }
 
   #report(message: string): void {

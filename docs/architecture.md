@@ -441,6 +441,20 @@ into another's files, imports an undeclared package, or (hooks, adapters) uses a
 - Claude's settings are only printed, because they live in dotfiles.
 - It is not the route to a machine without a checkout. That is the install bundle below (ADR 0006).
 
+### OHS leg: policy and usage (no login)
+
+hooks-server calls the projects-mcp OHS for the effective policy (`POST /internal/v1/agent-policy/resolve`) and reports usage
+(`POST /internal/v1/agent-usage`) when `HOOK_POLICY_URL` is set. It has no login of its own for this leg (owner decision of 2026-12-18,
+"tenancy is the boundary"; ADR 0006, rule 5; it replaced the machine token of plan item G11.10):
+
+- The person logged in at the gateway with their Authentik JWT. The gateway wrote `x-eng-uid`, `x-eng-user`, `x-eng-groups` and
+  `x-eng-locale`, and hooks-server forwards that identity on the policy call, with the project, domain and role in the body.
+- Both calls name the service with `x-eng-internal-caller: hooks-server`. The usage batch can hold several people, so each record
+  carries its own `uid`.
+- Neither call carries `authorization` or `x-eng-internal-token`. There is no token source, no `client_credentials`, no scope and no
+  static token; a set `HOOK_POLICY_TOKEN` stops the server at start (exit 2).
+- The boundary is the network: OHS ingress from the hooks-server pod only, hooks-server ingress from the gateway only.
+
 ### Install bundle
 
 Machines without a checkout get the eng hook set from the server. The bundle is built, signed and served in one path; the design and

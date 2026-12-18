@@ -16,13 +16,11 @@ export const POLICY_HASH_ALGORITHM = "sha256";
 export const POLICY_HASH_ENCODING = "hex";
 export const POLICY_JSON_CONTENT_TYPE = "application/json";
 export const HTTP_OK = 200;
-export const HTTP_UNAUTHORIZED = 401;
 export const MS_PER_SECOND = 1000;
 
 export const PolicyHeader = {
   ContentType: "content-type",
   Caller: "x-eng-internal-caller",
-  Authorization: "authorization",
   Uid: "x-eng-uid",
   User: "x-eng-user",
   Groups: "x-eng-groups",

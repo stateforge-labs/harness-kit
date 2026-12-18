@@ -130,7 +130,7 @@ describe("e2e: scripts/install.ts --hook-set eng", () => {
     const service = await new FakePolicyService().start();
     services.push(service);
     service.documents.set(HELPER_UID, policyDoc());
-    const srv = await startServer({ ...PROXY, ...service.authentik.env(), [EnvVar.PolicyUrl]: service.url });
+    const srv = await startServer({ ...PROXY, [EnvVar.PolicyUrl]: service.url });
     started.push(srv);
 
     const work = await tempDir();

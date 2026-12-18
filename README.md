@@ -135,7 +135,9 @@ is a new release.
 **Trust boundary.** The signature proves that a bundle came from the release pipeline unchanged. It guards against a compromised server,
 cluster or registry, because the route is read-only and the key is held outside the server. It does **not** guard against a compromised
 repository or CI pipeline, which can sign any client. The gateway's JWT check is the only authentication. The signature never grants
-access, and a valid signature without a JWT gets `401` at the gateway. Details: [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-signed-and-authentik-authenticates-every-caller.md).
+access, and a valid signature without a JWT gets `401` at the gateway. The hooks-server to OHS leg has no login: hooks-server forwards the
+person's identity (the headers the gateway wrote) with the plain caller name `x-eng-internal-caller: hooks-server`, and sends no token, no
+`authorization` header and no static secret; `HOOK_POLICY_TOKEN` is refused at start. Details: [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-signed-and-authentik-authenticates-every-caller.md).
 
 **Developer install.** From a checkout, `packages/hooks-server/scripts/install.ts claude|codex|opencode` still wires the three harnesses
 to a loopback or socket server. It is the developer install, not the route to a machine without a checkout. The

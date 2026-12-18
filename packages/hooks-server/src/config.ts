@@ -58,16 +58,6 @@ const EnvSchema = z.object({
     .default("")
     .refine((v) => v === "" || URL.canParse(v), `${EnvVar.PolicyUrl} must be an absolute URL`),
   [EnvVar.PolicyCaller]: z.string().min(1, `${EnvVar.PolicyCaller} must not be empty`).default(EnvDefault.PolicyCaller),
-  [EnvVar.PolicyTokenUrl]: z
-    .string()
-    .default("")
-    .refine((v) => v === "" || URL.canParse(v), `${EnvVar.PolicyTokenUrl} must be an absolute URL`),
-  [EnvVar.PolicyClientId]: z.string().default(""),
-  [EnvVar.PolicyAssertionFile]: z
-    .string()
-    .default("")
-    .refine((v) => v === "" || isAbsolute(v), `${EnvVar.PolicyAssertionFile} must be an absolute path`),
-  [EnvVar.PolicyTokenScope]: z.string().trim().min(1, `${EnvVar.PolicyTokenScope} must not be empty`).default(EnvDefault.PolicyTokenScope),
   [EnvVar.PolicyTimeoutMs]: digits(EnvVar.PolicyTimeoutMs, 1, 60_000).default(EnvDefault.PolicyTimeoutMs),
   [EnvVar.PolicyDefaultTtlS]: digits(EnvVar.PolicyDefaultTtlS, 0, 86_400).default(EnvDefault.PolicyDefaultTtlS),
   [EnvVar.PolicyCacheMax]: digits(EnvVar.PolicyCacheMax, 1, 1_000_000).default(EnvDefault.PolicyCacheMax),
@@ -78,17 +68,9 @@ const EnvSchema = z.object({
   [EnvVar.UsageTimeoutMs]: digits(EnvVar.UsageTimeoutMs, 1, 60_000).default(EnvDefault.UsageTimeoutMs),
 });
 
-export interface PolicyAuthConfig {
-  readonly tokenUrl: string;
-  readonly clientId: string;
-  readonly assertionFile: string;
-  readonly scope: string;
-}
-
 export interface PolicyConfig {
   readonly url: string;
   readonly caller: string;
-  readonly auth: PolicyAuthConfig;
   readonly timeoutMs: number;
   readonly defaultTtlS: number;
   readonly cacheMax: number;
@@ -124,7 +106,7 @@ export class ServerConfig {
 
   constructor(env: EnvSource = processEnv()) {
     if (env[REMOVED_POLICY_TOKEN] !== undefined) {
-      throw new ConfigError(`${REMOVED_POLICY_TOKEN} is no longer supported: the policy service is called with an Authentik token (set ${EnvVar.PolicyTokenUrl}, ${EnvVar.PolicyClientId} and ${EnvVar.PolicyAssertionFile})`);
+      throw new ConfigError(`${REMOVED_POLICY_TOKEN} is not supported: hooks-server has no credential of its own, the policy service gets the identity of the person the gateway forwarded, so unset ${REMOVED_POLICY_TOKEN}`);
     }
     const parsed = EnvSchema.safeParse(env);
     if (!parsed.success) throw new ConfigError(parsed.error.issues.map((i) => i.message).join("; "));
@@ -157,7 +139,6 @@ export class ServerConfig {
         : {
             url: e[EnvVar.PolicyUrl],
             caller: e[EnvVar.PolicyCaller],
-            auth: { tokenUrl: e[EnvVar.PolicyTokenUrl], clientId: e[EnvVar.PolicyClientId], assertionFile: e[EnvVar.PolicyAssertionFile], scope: e[EnvVar.PolicyTokenScope] },
             timeoutMs: e[EnvVar.PolicyTimeoutMs],
             defaultTtlS: e[EnvVar.PolicyDefaultTtlS],
             cacheMax: e[EnvVar.PolicyCacheMax],
@@ -171,14 +152,6 @@ export class ServerConfig {
     };
     if (this.admission === AdmissionMode.TrustedProxy && this.token !== "") {
       throw new ConfigError(`${EnvVar.HookAdmission}=${AdmissionMode.TrustedProxy} cannot be combined with ${EnvVar.HookToken}: the gateway's identity is the only credential, so unset ${EnvVar.HookToken}`);
-    }
-    if (this.policy !== undefined) {
-      const missing = [
-        [EnvVar.PolicyTokenUrl, this.policy.auth.tokenUrl],
-        [EnvVar.PolicyClientId, this.policy.auth.clientId],
-        [EnvVar.PolicyAssertionFile, this.policy.auth.assertionFile],
-      ].filter(([, value]) => value === "");
-      if (missing.length > 0) throw new ConfigError(`${missing.map(([name]) => name).join(", ")} must be set when ${EnvVar.PolicyUrl} is set`);
     }
     if (this.admission === AdmissionMode.Token && this.token === "") {
       throw new ConfigError(`${EnvVar.HookAdmission}=${AdmissionMode.Token} needs ${EnvVar.HookToken}`);

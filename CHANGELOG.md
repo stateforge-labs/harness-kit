@@ -22,6 +22,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added `install.ts claude --hook-set eng` with `--headers-helper` and `--env-headers`: a Claude Code block of five command hooks that run the TypeScript shim with the helper and the `ENG_PROJECT`/`ENG_AGENT_ROLE` headers.
 - Added `HOOK_LOG_FILE=-` (log to stdout), a Dockerfile (`deploy/docker/Dockerfile`) and CI jobs that build the image on merge requests and publish semver tags on the default branch.
 - Aligned the policy and usage contract with the policy service: gateway tool prefixes, skill-name guides, UUID uids, a `200` usage answer with a required `idempotency-key`, and fail-open on `404`, `403` and `422`.
+- Changed: the calls to the policy service forward the person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) and name the service with `x-eng-internal-caller`; hooks-server has no login of its own and sends no `authorization` header and no `x-eng-internal-token`. `HOOK_POLICY_TOKEN` is removed: a set value stops the server at start (exit 2). `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` also stops it. See ADR 0006.
 
 ## harness-adapters 0.7.0 - 2026-11-23
 

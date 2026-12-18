@@ -2,7 +2,8 @@
 
 Status: proposed (2026-12-18). Research: `docs/research/studies/2026-12-18-g11-install-endpoint/README.md`
 (R-2026-12-18-01, confidence: medium) and, for authentication on the server-to-server leg,
-`docs/research/studies/2026-12-18-ohs-caller-auth/README.md` (R-2026-12-18-02, confidence: medium). Brief: `brief.md`
+`docs/research/studies/2026-12-18-ohs-caller-auth/README.md` (R-2026-12-18-02, confidence: medium; concluded, and the owner
+chose otherwise on 2026-12-18: see G11.10). Brief: `brief.md`
 in this folder. F1 to F17 refer to the first study's findings, O1 to O6 to the second's.
 An independent review of the first draft is in the study's `evidence/review-sonnet.md`; this version takes its points
 (see the study's deviation 4).
@@ -15,7 +16,8 @@ An independent review of the first draft is in the study's `evidence/review-sonn
 - The clients come from the same image that answers the hooks.
 - Nothing is installed or run unless it carries a valid signature made with a key the server never holds.
 - Every hook fails open.
-- Authentik is the only authentication, on every leg: client to gateway, and hooks-server to the OHS (G11.10).
+- Authentik is the only authentication of a person: client to gateway. The hooks-server to OHS leg has no login of its
+  own; it forwards the caller's identity (owner decision of 2026-12-18, "tenancy is the boundary"; G11.10 superseded).
 
 ## Shape (option E of the study)
 
@@ -50,18 +52,25 @@ An independent review of the first draft is in the study's `evidence/review-sonn
 
 ## Owner decisions (2026-12-18, after the plan)
 
-1. No fixed token anywhere. The OHS leg uses Authentik from the start (G11.10). `HOOKS_SERVER_OHS_TOKEN` is never
-   created, and phase 21 deploys with Authentik only. The readers-first static-token option in Order is withdrawn.
-2. G11.1 to G11.10 ship now as one harness-kit MR. Agents build it in parallel, each in its own worktree branch, merged
+1. No fixed token anywhere. `HOOKS_SERVER_OHS_TOKEN` is never created, and phase 21 deploys with no static token. The
+   readers-first static-token option in Order is withdrawn. (Amended on 2026-12-18 by decision 5: the OHS leg no longer
+   uses an Authentik machine token either.)
+2. G11.1 to G11.9 ship now as one harness-kit MR (G11.10 is superseded by decision 5). Agents build it in parallel, each in
+   its own worktree branch, merged
    into the integration branch `feat/g11-install-endpoint`. Two Sonnet reviews of the whole MR come before it is called
    ready. Tests are end to end only, through the real server.
-3. Cross-repo parts of G11.10:
-   - The eng-platform `OhsRoutes` JWT check and the ADR-0038 amendment go through the integration lead.
-   - The k3s-homelab parts are one MR: the projected token volume, the issuer exposure, the egress, and the Authentik
-     source and provider if k3s-homelab manages Authentik. Otherwise exact manual steps are written for the owner.
+3. Cross-repo parts of G11.10: superseded by decision 5. The eng-platform JWT check on `OhsRoutes`, the projected token
+   volume, the issuer exposure and the Authentik source and provider are not built. What replaces them is in the item
+   G11.10 below.
 4. Settings: by default `install.sh` never writes `~/.claude/settings.json`; it prints the `extraKnownMarketplaces` and
    `enabledPlugins` lines. It writes settings only with an explicit `--claude-config-dir <dir>` that points at a test
    agent's config directory, which the acceptance checks use. This replaces the merge step in G11.6.
+5. **G11.10 is superseded (2026-12-18). Reason: tenancy is the boundary.** The owner decided that clients log in with
+   the person's Authentik JWT at the gateway, the gateway writes the identity headers, and hooks-server forwards that
+   person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`, and the project in the request body)
+   to the projects-mcp OHS as an internal call. hooks-server has no login of its own: no Authentik token source, no
+   `client_credentials`, no scope, no static token. The earlier study R-2026-12-18-02 (concluded, immutable) found a
+   machine token feasible; the owner chose otherwise. What replaces G11.10 is in the item of that name.
 
 ## Authentication: Authentik everywhere (owner rule, 2026-12-18)
 
@@ -87,8 +96,15 @@ An independent review of the first draft is in the study's `evidence/review-sonn
    - The server never checks it, and the gateway does not know it.
    - `allowed_signers` is a public key, not a credential.
    - A valid signature with no valid JWT still gets `401` at the gateway.
-5. **Server to server:** hooks-server to the projects-mcp OHS moves from the static caller token
-   `HOOKS_SERVER_OHS_TOKEN` to an Authentik machine token. See G11.10 and study R-2026-12-18-02.
+5. **Server to server: no login.** The hooks-server to projects-mcp OHS call is an internal call that forwards the
+   caller's identity (the gateway's `x-eng-uid`, `x-eng-user`, `x-eng-groups` and `x-eng-locale`, and the project) and
+   names itself with the plain header `x-eng-internal-caller: hooks-server`.
+   - hooks-server has no credential of its own for this leg: no Authentik token, no `client_credentials`, no scope, no
+     static token, no `authorization` and no `x-eng-internal-token` header.
+   - The boundary is the tenancy: the OHS is reachable only from inside it, and the person's identity comes from the
+     gateway's login. The caller name identifies the service; it is not a credential.
+   - A set `HOOK_POLICY_TOKEN` stops the server at start (exit 2).
+   - This replaces the machine token of the first plan (G11.10), by the owner decision of 2026-12-18.
 
 ## Rules every item keeps
 
@@ -121,7 +137,8 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   - the threat boundary: a compromised CI is outside it (F9);
   - the authentication rules 1 to 5 above as decisions: Authentik JWT on every client call, checked by the gateway;
     the server trusts only the gateway's identity headers; no static token, API key or second scheme for clients; the
-    SSH signature is for integrity only and never for authentication; the OHS leg uses an Authentik machine token.
+    SSH signature is for integrity only and never for authentication; the OHS leg forwards the caller's identity and
+    hooks-server has no login of its own (this replaced an earlier machine-token decision; see G11.10).
   - Its confirmation is acceptance checks A1 to A8.
 - `docs/architecture.md`: a new "Install bundle" part under Clients, and a note on `run-shim.sh` in the timeout
   table.
@@ -305,48 +322,45 @@ Sizes: S is at most 1 day, M is 2 to 3 days, L is more than 3 days.
   from a checkout).
 - Tests: none (documentation).
 
-### G11.10 Authentik machine token for the OHS leg (M; needs eng-platform's ADR-0038 amendment)
+### G11.10 The OHS leg forwards the caller's identity (superseded 2026-12-18)
 
-Study R-2026-12-18-02 found this feasible with no static secret: Authentik's `client_credentials` grant accepts a
-projected Kubernetes service-account token as `client_assertion`.
+**Status: superseded by the owner decision of 2026-12-18. Reason: tenancy is the boundary.** The first plan of this item
+was an Authentik machine token for hooks-server (study R-2026-12-18-02: `client_credentials` with a projected
+Kubernetes service-account token as `client_assertion`). The owner chose a smaller design. The study stays as it is; it
+is concluded and immutable.
 
-- **hooks-server**, a token source shared by the policy client (`src/policy/provider.ts`) and the usage sink
-  (`src/usage/sink.ts`):
-  - Settings: `HOOK_POLICY_AUTH=authentik|static` (`static` only for the one readers-first release),
-    `HOOK_POLICY_TOKEN_URL` (Authentik's `/application/o/token/`), `HOOK_POLICY_CLIENT_ID`, and
-    `HOOK_POLICY_ASSERTION_FILE` (the projected token path).
-  - It reads the assertion file on every token request, because the kubelet rotates it.
-  - It posts `grant_type=client_credentials` with `client_assertion_type` and `client_assertion`.
-  - It caches the access token until 60 s before `exp`, and lets one request at a time fetch a new token.
-  - On a `401` from the OHS it drops the cache and retries once.
-  - It sends `Authorization: Bearer <token>` and `x-eng-internal-caller`, and never `x-eng-internal-token` in
-    `authentik` mode.
-  - A token failure is a policy failure: the last good policy, or no rules, and the hook answers as today (fail-open).
-  - The token and the assertion are never logged.
-- **E2e tests (real server, a fake Authentik token endpoint that signs JWTs with a test key, the existing fake policy
-  service):**
-  - the OHS sees a bearer JWT and the caller header, and no static token;
-  - 20 hook calls cause one token request;
-  - a token near `exp` is refreshed before use;
-  - a rewritten assertion file is used for the next token request;
-  - a `401` from the OHS gives exactly one new token request and one retry;
-  - with the token endpoint down, hooks answer within the shim's budget with the last good policy;
-  - the assertion never reaches the OHS, and no log line holds a token;
-  - `HOOK_POLICY_AUTH=authentik` with a missing setting stops the server at start (exit 2).
-- **Outside harness-kit**, listed so that the owner can schedule it:
-  - eng-platform: amend ADR-0038 and teach phase 05 `OhsRoutes` to accept an Authentik JWT (issuer, audience, JWKS
-    cached by `kid`, `exp`). The caller id comes from a verified claim, and the allow-list per caller stays. Static
-    tokens are accepted for one release, then removed.
-  - k3s-homelab:
-    - a projected service-account token volume in the hooks-server Deployment;
-    - the cluster's service-account issuer exposed to Authentik (OIDC discovery or JWKS);
-    - NetworkPolicy egress from hooks-server to Authentik;
-    - after the switch, delete `HOOKS_SERVER_OHS_TOKEN` from Infisical and the template.
-  - Authentik: a generic OAuth source on the cluster issuer, and an OAuth2 provider for the OHS audience with that
-    source as a Federated OIDC Source and a scope mapping that puts the service-account subject in a claim.
-  - The gateway: no change. This leg does not pass through it (R-2026-12-18-02, O3 and O4).
-- **Acceptance (operator):** the OHS rejects the old static token after the switch. A policy lookup works with only the
-  projected token. `grep HOOKS_SERVER_OHS_TOKEN` in k3s-homelab finds nothing.
+What replaces it, built in branch `g11/no-ohs-login`:
+
+- **hooks-server has no login of its own.** The token source (`src/auth`), the settings `HOOK_POLICY_TOKEN_URL`,
+  `HOOK_POLICY_CLIENT_ID`, `HOOK_POLICY_ASSERTION_FILE` and `HOOK_POLICY_TOKEN_SCOPE`, and the bearer and 401-retry logic
+  in `src/policy/provider.ts` and `src/usage/sink.ts` are removed. `HOOK_POLICY_URL` alone turns the policy client and
+  the usage report on.
+- **The OHS call is an internal call with the forwarded identity.**
+  - Policy (`POST /internal/v1/agent-policy/resolve`): `x-eng-uid`, and `x-eng-user`, `x-eng-groups`, `x-eng-locale`
+    when the gateway set them; `x-eng-internal-caller: hooks-server`; the body holds the principal and the project,
+    domain, role and agent type.
+  - Usage (`POST /internal/v1/agent-usage`): `x-eng-internal-caller: hooks-server` and an `idempotency-key`. A batch can
+    hold records of several people, so the person is in each record (`uid`), not in a header.
+  - Neither call carries `authorization` or `x-eng-internal-token`.
+- **Kept:** a set `HOOK_POLICY_TOKEN` stops the server at start (exit 2) and names itself, so that no static token
+  creeps back; `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` stops the server at start (exit 2).
+- **E2e tests (real server, the fake policy service, the gateway proxy that writes the identity headers):**
+  - the policy call carries the person's identity headers and the caller name, the project in the body, and no
+    `authorization` or `x-eng-internal-token` header, even when the client's own JWT reached hooks-server;
+  - the usage report carries the caller name and neither header, and its records name the person;
+  - a second person's call carries their own identity;
+  - `HOOK_POLICY_TOKEN` is refused (exit 2) and its value is not echoed;
+  - `HOOK_POLICY_URL` alone starts the server.
+- **Outside harness-kit** (for the owner and the integration lead; nothing here is built in this MR):
+  - eng-platform: `OhsRoutes` accepts the internal call from hooks-server by the tenancy boundary (a NetworkPolicy from
+    the hooks-server pod only) and takes the person from the forwarded identity headers. The per-caller allow-list
+    keeps the caller name as a label. The ADR-0038 amendment records this and drops the static-token release.
+  - k3s-homelab: the NetworkPolicy that lets only hooks-server reach the OHS. No projected token volume, issuer
+    exposure or Authentik egress is needed. `HOOKS_SERVER_OHS_TOKEN` is never created.
+  - Authentik and the gateway: no change.
+- **Acceptance (operator):** a policy lookup through the gateway reaches the OHS with the person's `x-eng-uid`; a call
+  to the OHS from any other pod is refused by the network policy; `grep HOOKS_SERVER_OHS_TOKEN` in k3s-homelab finds
+  nothing.
 
 ### Later, on request (not sized)
 
@@ -363,14 +377,14 @@ projected Kubernetes service-account token as `client_assertion`.
 G11.1 ─┬─ G11.2 ─┐
        └─ G11.3 ─┴─ G11.4 ── G11.5 ── G11.6 ─┬─ G11.7 ─┬─ G11.9 ── (phase 21 local step)
                                              └─ G11.8 ─┘
-G11.10 (independent; with eng-platform's ADR-0038 amendment and phase 05) ── switch the OHS leg ── delete HOOKS_SERVER_OHS_TOKEN
+G11.10 superseded (2026-12-18): the OHS leg forwards the caller's identity; no login, no token, nothing to switch
 ```
 
 G11.2 and G11.3 can run in parallel, and so can G11.7 and G11.8. G11.4 needs G11.2, because the bundled shim must
-read `client.env`. G11.10 runs beside the others. Phase 21 may go with the per-caller static token for the one
-readers-first release that ADR-0038 already plans, and switch as soon as `OhsRoutes` accepts Authentik JWTs. Whether
-phase 21 waits for the switch instead is the owner's call. Total: 4 S, 5 M and 1 L, about 4 weeks for one person
-(estimate).
+read `client.env`. G11.10 is superseded and is not a step any more. The readers-first static-token release that
+ADR-0038 planned is withdrawn: phase 21 needs `OhsRoutes` to accept the internal call with the forwarded identity
+(tenancy boundary) and nothing else. Total: about 4 weeks for one person (estimate, made before G11.10 was
+superseded; the item was one M).
 
 ## Acceptance checks (operator, on real harnesses, before phase 21's go)
 
@@ -415,16 +429,17 @@ Proposed replacement, for the eng-platform owner to apply in `plan.md` section 2
 - **Authentication:** Authentik everywhere, as in this plan's Authentication section. Every client call carries the
   helper's JWT and the gateway checks it. hooks-server trusts only the gateway's identity headers. No static token or
   second scheme exists for clients, and the SSH signature is for integrity only.
-- **Depends on:** harness-kit G1 to G9 and G11.1 to G11.9. G11.10 is for the OHS leg (see Order).
+- **Depends on:** harness-kit G1 to G9 and G11.1 to G11.9. For the OHS leg, eng-platform accepts the internal call with
+  the forwarded identity (G11.10, superseded).
 - **k3s-homelab additions:**
   - deploy only semver tag images (already the spec's rule), because only they carry a signed bundle;
   - the `/hooks` route passes `GET` and `HEAD` for `/hooks/install/*` under the same JWT policy, and maps them to the
     server's `/install/`. Check this against the phase 04 template; it is not verified here.
   - the hooks-server Deployment sets `HOOK_ADMISSION=trusted-proxy` and no `HOOK_TOKEN`;
-  - for G11.10: the projected token volume, the issuer exposure and the egress to Authentik. `HOOKS_SERVER_OHS_TOKEN`
-    is removed after the switch.
-- **Operator checks:** add A1, A3, A4, A5 and A8 to the two existing checks, and the G11.10 acceptance after the
-  switch.
+  - for the OHS leg: a NetworkPolicy that lets only the hooks-server pod reach the OHS. `HOOKS_SERVER_OHS_TOKEN` is
+    never created; no token volume or Authentik egress is needed.
+- **Operator checks:** add A1, A3, A4, A5 and A8 to the two existing checks, and the G11.10
+  acceptance (identity forwarded, network policy).
 - **Unchanged:**
   - no hook sets `onFailure: "block"`;
   - the shim times out at 5 s and prints `{}`;
@@ -446,7 +461,9 @@ Proposed replacement, for the eng-platform owner to apply in `plan.md` section 2
 - **R-G11-5: a freeze.** A blocked refresh leaves machines on an old version.
   - Mitigation: `client_skew` in the server log shows it.
   - The expiry limits what a fresh machine accepts, but it does not force an update on an installed one.
-- **R-G11-6: Authentik is on the policy path** once G11.10 lands.
-  - Mitigation: the cached machine token (up to its lifetime), the last good policy, and fail-open hooks.
-  - If Authentik is down for longer than the token lifetime, policy lookups fail open. That shows as usage rows with no
-    rule ids (phase 21 R11).
+- **R-G11-6: the OHS trusts the forwarded identity and the network.** With no machine token, the boundary is the
+  tenancy: any pod that can reach the OHS can name any person.
+  - Mitigation: a NetworkPolicy that allows the OHS ingress from the hooks-server pod only; hooks-server takes the
+    identity from the gateway's headers only (`trusted-proxy`, ingress from the gateway only); both are operator checks.
+  - Accepted by the owner (2026-12-18). Authentik is no longer on the policy path, so an Authentik outage does not
+    change policy lookups (the clients' own login still needs it).

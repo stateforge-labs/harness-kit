@@ -3,8 +3,11 @@
 Status: **accepted** (owner decisions recorded 2026-12-18 in [plan G11](../plans/g11-install-endpoint/plan.md), "Owner decisions" and
 "Authentication"). Amends nothing; it adds to [ADR 0003](0003-the-server-observes-and-never-blocks-on-its-own.md), whose clients stay
 passive.
+Amended on 2026-12-18 by the owner: the hooks-server to OHS leg forwards the caller's identity and hooks-server has no login of its own
+(rule 5 below). That supersedes the machine-token decision this ADR first recorded (G11.10) because tenancy is the boundary.
 Evidence: [install endpoint study](../research/studies/2026-12-18-g11-install-endpoint/README.md) (R-2026-12-18-01, confidence: medium), and
-[Authentik for the hooks-server to OHS leg](../research/studies/2026-12-18-ohs-caller-auth/README.md) (R-2026-12-18-02, confidence: medium).
+[Authentik for the hooks-server to OHS leg](../research/studies/2026-12-18-ohs-caller-auth/README.md) (R-2026-12-18-02, confidence: medium;
+concluded and unchanged: it found a machine token feasible, and the owner chose otherwise).
 
 ## Context and Problem Statement
 
@@ -39,8 +42,9 @@ already has, and keeps the clients in step with the server.
 
 ## Decision Outcome
 
-**The server serves its own clients as a signed, read-only bundle, and every caller on every route authenticates with an Authentik JWT that
-the gateway checks. No other scheme exists for clients.**
+**The server serves its own clients as a signed, read-only bundle, and every client call on every route authenticates with an Authentik JWT
+that the gateway checks. No other scheme exists for clients. On the server-to-server leg, hooks-server forwards the caller's identity to the
+OHS and has no login of its own.**
 
 ### Distribution (option E)
 
@@ -61,12 +65,14 @@ the gateway checks. No other scheme exists for clients.**
 ### Owner decisions (2026-12-18)
 
 - **No fixed token anywhere.** No static token, API key, basic auth or signed URL on any route. `HOOK_POLICY_TOKEN` and the
-  `x-eng-internal-token` header are removed from hooks-server. A set `HOOK_POLICY_TOKEN` stops the server at start with exit 2 that names the
-  setting. The OHS leg uses Authentik from the start, with no static-token release first, and phase 21 deploys with Authentik only.
+  `x-eng-internal-token` header do not exist in hooks-server. A set `HOOK_POLICY_TOKEN` stops the server at start with exit 2 that names the
+  setting. There is no static-token release first, and phase 21 deploys with no static token.
+- **Tenancy is the boundary on the OHS leg (2026-12-18, supersedes G11.10).** hooks-server has no Authentik token source, no
+  `client_credentials`, no scope and no token of any kind for the OHS. It forwards the person's identity (rule 5).
 - **Settings are printed, not written, by default.** `install.sh` never writes `~/.claude/settings.json` by default. It prints the
   `extraKnownMarketplaces` and `enabledPlugins` JSON. It writes Claude settings only with an explicit `--claude-config-dir <dir>`, and then
   only when that file is absent or a regular file without those keys.
-- **One merged MR.** G11.1 to G11.10 ship as one harness-kit MR, built in parallel and merged into the integration branch
+- **One merged MR.** G11.1 to G11.9 ship as one harness-kit MR, built in parallel and merged into the integration branch
   `feat/g11-install-endpoint`. Tests are end to end, through the real server, and nothing else.
 
 ### Authentication: Authentik everywhere
@@ -87,11 +93,17 @@ the gateway checks. No other scheme exists for clients.**
 4. **The SSH signature is for integrity only.** It proves that a bundle came from the release pipeline unchanged. It never grants access.
    The server never checks it, and the gateway does not know it. `allowed_signers` is a public key, not a credential. A valid signature
    with no valid JWT still gets `401` at the gateway.
-5. **Server to server: an Authentik machine token for the OHS leg.** hooks-server to the projects-mcp OHS moves from the static caller token
-   `HOOKS_SERVER_OHS_TOKEN` to an Authentik `client_credentials` token. The client assertion is the cluster's projected service-account
-   token, which Authentik accepts with no static secret (study R-2026-12-18-02, O1). The gateway is not on this leg (O3, O4), so no gateway
-   change is needed. The token is never logged, and the assertion never reaches the OHS. The eng-platform `OhsRoutes` check and the
-   ADR-0038 amendment are outside this repository; `HOOKS_SERVER_OHS_TOKEN` is deleted after the switch.
+5. **Server to server: the OHS leg forwards the caller's identity, and hooks-server has no login.**
+   - The gateway has logged the person in and written `x-eng-uid`, `x-eng-user`, `x-eng-groups` and `x-eng-locale`. hooks-server forwards
+     those to the projects-mcp OHS, with the project in the body, as an internal call named by the plain header
+     `x-eng-internal-caller: hooks-server`. The usage report carries the caller name, and each record names its person.
+   - The call never carries `authorization` or `x-eng-internal-token`. There is no token source, no `client_credentials`, no scope and
+     no static token (`HOOK_POLICY_TOKEN`, `HOOK_POLICY_TOKEN_URL`, `HOOK_POLICY_CLIENT_ID`, `HOOK_POLICY_ASSERTION_FILE` and
+     `HOOK_POLICY_TOKEN_SCOPE` do not exist; the first is refused with exit 2).
+   - The boundary is the tenancy: the OHS is reachable only from hooks-server (a NetworkPolicy), and hooks-server takes the identity only
+     from the gateway (`trusted-proxy`, ingress from the gateway only). The caller name identifies the service and is not a credential.
+   - This replaces the machine-token decision first recorded here (G11.10, study R-2026-12-18-02). The eng-platform `OhsRoutes` change and
+     the k3s-homelab NetworkPolicy are outside this repository; `HOOKS_SERVER_OHS_TOKEN` is never created.
 
 ### Threat boundary
 
@@ -112,8 +124,9 @@ signing key is a protected CI file variable. This is accepted for a one-operator
   `client_skew` in the server log shows it.
 - Cost: a fresh machine accepts any signed bundle that has not expired, so the manifest needs an expiry.
 - Cost: Codex needs one `/hooks` approval per machine, and the Codex `hooks.json` must stay byte-stable across versions.
-- Cost: Authentik is on the policy path once G11.10 lands. A cached machine token covers its lifetime. When Authentik is down for longer than
-  that, policy lookups fail open, which shows as usage rows with no rule ids.
+- Good: hooks-server holds no credential for the OHS. No token source, no rotation, no Authentik egress from the server.
+- Cost: the OHS trusts the forwarded identity and the network. Any pod that can reach the OHS can name any person, so the NetworkPolicy
+  (OHS ingress from hooks-server only, hooks-server ingress from the gateway only) is the control, and the operator checks it.
 - Not covered: a compromised repository or CI (above); the Claude plugin cache when Claude runs without the network (it loads installed
   plugins from its cache).
 

@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { EffectivePolicySchema } from "../../src/policy/index.ts";
 import { POLICY_RESOLVE_PATH } from "../../src/policy/constants.ts";
-import { stopSharedAuthentik } from "./fake-authentik.ts";
 import { startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
-import { answerOf, asUser, closedUrl, FakePolicyService, policyDoc, policyEnv, SHA_A, SHA_B, startCapturingServer, uidOf } from "./policy-kit.ts";
+import { answerOf, asUser, closedUrl, FakePolicyService, policyDoc, policyEnv, SHA_A, SHA_B, startCapturingServer, uidOf, LOGIN_HEADERS } from "./policy-kit.ts";
 
+const CLIENT_JWT = "client-jwt-9d41b7e0";
 const sessionStart = (patch: Record<string, unknown>) => variant(fixture("claude", "SessionStart", "01-startup"), patch);
 const contextOf = (body: Record<string, any>): string | undefined => body.hookSpecificOutput?.additionalContext;
 const BUILT_IN = "Delegation rules";
@@ -26,7 +26,6 @@ afterAll(async () => {
   await main?.stop();
   await Promise.all(servers.map((s) => s.stop()));
   service.stop();
-  stopSharedAuthentik();
 });
 
 describe("e2e: policy at session start", () => {
@@ -77,7 +76,7 @@ describe("e2e: policy at session start", () => {
     expect(service.requests.length).toBe(before);
   });
 
-  test("the request carries the caller, the token, the identity headers and the principal, and the claims", async () => {
+  test("the request carries the caller, the identity headers, no login and the principal, and the claims", async () => {
     service.documents.set(uidOf("headers"), policyDoc({ sessionText: "Headers rules." }));
     const claims = { project: "acme/bracket", role: "lead", domain: "mechanical" };
     await answerOf(main.base, "claude", sessionStart({ ...asUser(uidOf("headers"), claims), __test_user: "ana", __test_groups: ["ops", "dev"], __test_locale: "fr-FR" }));
@@ -86,8 +85,7 @@ describe("e2e: policy at session start", () => {
     expect(request?.path).toBe("/internal/v1/agent-policy/resolve");
     expect(request?.headers["content-type"]).toBe("application/json");
     expect(request?.headers["x-eng-internal-caller"]).toBe("hooks-test");
-    expect(service.authentik.isValid(request?.headers.authorization?.replace(/^Bearer /, "") ?? "")).toBe(true);
-    expect(request?.headers["x-eng-internal-token"]).toBeUndefined();
+    for (const name of LOGIN_HEADERS) expect(request?.headers[name]).toBeUndefined();
     expect(request?.headers["x-eng-uid"]).toBe(uidOf("headers"));
     expect(request?.headers["x-eng-user"]).toBe("ana");
     expect(request?.headers["x-eng-groups"]).toBe("ops,dev");
@@ -216,20 +214,21 @@ describe("e2e: policy at session start", () => {
     }
   });
 
-  test("the token never appears in the server's stdout or stderr, even when a call fails", async () => {
+  test("the forwarded identity and a client credential stay out of the server's stdout and stderr, even when a call fails", async () => {
     const captured = await startCapturingServer(policyEnv(service));
     service.failStatus = 500;
     try {
-      await answerOf(captured.base, "claude", sessionStart(asUser(uidOf("leak"))));
+      await fetch(`${captured.base}/hook/claude`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${CLIENT_JWT}` },
+        body: JSON.stringify(sessionStart(asUser(uidOf("leak")))),
+      });
     } finally {
       service.failStatus = null;
     }
     const { stdout, stderr } = await captured.stop();
     expect(stderr).toContain("policy service: HTTP 500");
-    expect(service.authentik.issued.length).toBeGreaterThan(0);
-    for (const secret of [...service.authentik.issued, await Bun.file(service.authentik.assertionFile).text().then((t) => t.trim())]) {
-      expect(stdout).not.toContain(secret);
-      expect(stderr).not.toContain(secret);
-    }
+    expect(stdout).not.toContain(CLIENT_JWT);
+    expect(stderr).not.toContain(CLIENT_JWT);
   });
 });
