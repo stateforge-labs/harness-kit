@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   BOOTSTRAP_SH,
@@ -286,6 +286,49 @@ describe("e2e: the bootstrap snippet", () => {
     expect(r.code).toBe(0);
     expect(serialOf(m)).toBe("1");
     expect(existsSync(join(m.home, ".codex", "hooks.json"))).toBe(true);
+  });
+
+  test("no JWT is left anywhere afterwards: the TMPDIR of the bootstrap is empty again, and so is HOME", async () => {
+    const { front, m } = await fresh();
+    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: m.helper });
+    expect(r.code).toBe(0);
+    const leftovers = readdirSync(m.env.TMPDIR!);
+    expect(leftovers).toEqual([]);
+    for (const root of [m.env.TMPDIR!, m.home]) {
+      for (const file of filesUnder(root)) expect({ file, hasJwt: JWT_PATTERN.test(readFileSync(file, "utf8")) }).toEqual({ file, hasJwt: false });
+    }
+  });
+
+  test("a refused bootstrap leaves nothing in TMPDIR either", async () => {
+    const { front, m } = await fresh();
+    front.tamper("install.sh", "#!/bin/sh\necho evil\n");
+    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: m.helper });
+    expect(r.code).not.toBe(0);
+    expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
+  });
+
+  test("a plain http gateway is refused before the helper runs, so the JWT is never sent in clear", async () => {
+    const { m } = await fresh();
+    const ran = join(m.home, "helper-ran");
+    const helper = join(m.bin, "marking-helper");
+    writeFileSync(helper, `#!/bin/sh\ntouch '${ran}'\necho '{"authorization":"Bearer x"}'\n`, { mode: 0o755 });
+    const r = await sh([BOOTSTRAP_SH, "http://gateway.example/hooks", "qa", "--apply"], { ...m.env, HELPER: helper });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("must be https");
+    expect(existsSync(ran)).toBe(false);
+    nothingWritten(m);
+  });
+
+  test("a helper that prints no JSON object stops it before any request", async () => {
+    const { front, m } = await fresh();
+    const helper = join(m.bin, "bad-helper");
+    writeFileSync(helper, "#!/bin/sh\necho not-json\n", { mode: 0o755 });
+    const before = front.requests.length;
+    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: helper });
+    expect(r.code).not.toBe(0);
+    expect(front.requests.length).toBe(before);
+    nothingWritten(m);
+    expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
   });
 
   test("a tampered install.sh is refused before it runs", async () => {
