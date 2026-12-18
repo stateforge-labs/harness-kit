@@ -13,3 +13,4 @@ export const USAGE_JOIN_TTL_MS = 30 * 60 * 1000;
 export const USAGE_JOIN_MAX_ENTRIES = 5000;
 export const USAGE_CLOSE_DEADLINE_MS = 2000;
 export const STDOUT_LOG = "-";
+export const REMOVED_POLICY_TOKEN = "HOOK_POLICY_TOKEN";

@@ -8,6 +8,7 @@ import { bindUserOnly, clearStaleSocket } from "./socket.ts";
 import { USAGE_CLOSE_DEADLINE_MS, USAGE_JOIN_MAX_ENTRIES, USAGE_JOIN_TTL_MS } from "./constants.ts";
 import { DecisionLog } from "./decision.ts";
 import { createPolicyMiddleware, HttpRulesProvider } from "./policy/index.ts";
+import { AuthentikTokenSource } from "./auth/index.ts";
 import { createUsage } from "./usage/index.ts";
 
 const admissionOf = (config: ServerConfig): AdmissionConfig => {
@@ -60,13 +61,14 @@ export class HookServerBuilder {
     const layers: Middleware[] = [];
     if (config.policy !== undefined) {
       const decisions = new DecisionLog();
+      const tokens = new AuthentikTokenSource({ ...config.policy.auth, timeoutMs: config.policy.timeoutMs });
       const usage = createUsage({
-        sink: { ...config.policy, ...config.usage, onError: reportError },
+        sink: { url: config.policy.url, caller: config.policy.caller, tokens, ...config.usage, onError: reportError },
         joiner: { ttlMs: USAGE_JOIN_TTL_MS, maxEntries: USAGE_JOIN_MAX_ENTRIES },
         decisions,
       });
       this.#closers.push(() => usage.sink.close(USAGE_CLOSE_DEADLINE_MS));
-      const provider = new HttpRulesProvider({ ...config.policy, onError: reportError });
+      const provider = new HttpRulesProvider({ ...config.policy, tokens, onError: reportError });
       layers.push(usage.middleware, createPolicyMiddleware({ provider, decisions, onError: reportError }));
     }
     const pipeline = new Pipeline({ timeoutMs: config.middlewareTimeoutMs, onFault: (message) => console.error(message) })

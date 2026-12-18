@@ -3,7 +3,7 @@ export const USAGE_PATH = "/internal/v1/agent-usage";
 export const UsageHeader = {
   ContentType: "content-type",
   Caller: "x-eng-internal-caller",
-  Token: "x-eng-internal-token",
+  Authorization: "authorization",
   IdempotencyKey: "idempotency-key",
 } as const;
 
@@ -14,6 +14,7 @@ export type UsageKindName = (typeof UsageKind)[keyof typeof UsageKind];
 
 export const SUCCESS_MIN_STATUS = 200;
 export const SUCCESS_MAX_STATUS = 299;
+export const UNAUTHORIZED_STATUS = 401;
 export const REQUEST_TIMEOUT_STATUS = 408;
 export const TOO_MANY_REQUESTS_STATUS = 429;
 export const SERVER_ERROR_STATUS = 500;

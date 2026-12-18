@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { EffectivePolicySchema } from "../../src/policy/index.ts";
 import { POLICY_RESOLVE_PATH } from "../../src/policy/constants.ts";
+import { stopSharedAuthentik } from "./fake-authentik.ts";
 import { startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
-import { answerOf, asUser, closedUrl, FakePolicyService, policyDoc, policyEnv, SHA_A, SHA_B, startCapturingServer, TOKEN, uidOf } from "./policy-kit.ts";
+import { answerOf, asUser, closedUrl, FakePolicyService, policyDoc, policyEnv, SHA_A, SHA_B, startCapturingServer, uidOf } from "./policy-kit.ts";
 
 const sessionStart = (patch: Record<string, unknown>) => variant(fixture("claude", "SessionStart", "01-startup"), patch);
 const contextOf = (body: Record<string, any>): string | undefined => body.hookSpecificOutput?.additionalContext;
@@ -25,6 +26,7 @@ afterAll(async () => {
   await main?.stop();
   await Promise.all(servers.map((s) => s.stop()));
   service.stop();
+  stopSharedAuthentik();
 });
 
 describe("e2e: policy at session start", () => {
@@ -84,7 +86,8 @@ describe("e2e: policy at session start", () => {
     expect(request?.path).toBe("/internal/v1/agent-policy/resolve");
     expect(request?.headers["content-type"]).toBe("application/json");
     expect(request?.headers["x-eng-internal-caller"]).toBe("hooks-test");
-    expect(request?.headers["x-eng-internal-token"]).toBe(TOKEN);
+    expect(service.authentik.isValid(request?.headers.authorization?.replace(/^Bearer /, "") ?? "")).toBe(true);
+    expect(request?.headers["x-eng-internal-token"]).toBeUndefined();
     expect(request?.headers["x-eng-uid"]).toBe(uidOf("headers"));
     expect(request?.headers["x-eng-user"]).toBe("ana");
     expect(request?.headers["x-eng-groups"]).toBe("ops,dev");
@@ -223,7 +226,10 @@ describe("e2e: policy at session start", () => {
     }
     const { stdout, stderr } = await captured.stop();
     expect(stderr).toContain("policy service: HTTP 500");
-    expect(stdout).not.toContain(TOKEN);
-    expect(stderr).not.toContain(TOKEN);
+    expect(service.authentik.issued.length).toBeGreaterThan(0);
+    for (const secret of [...service.authentik.issued, await Bun.file(service.authentik.assertionFile).text().then((t) => t.trim())]) {
+      expect(stdout).not.toContain(secret);
+      expect(stderr).not.toContain(secret);
+    }
   });
 });
