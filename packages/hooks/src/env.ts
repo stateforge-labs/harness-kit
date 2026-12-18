@@ -1,5 +1,6 @@
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 
@@ -26,6 +27,10 @@ export const EnvVar = {
   HookMiddlewareTimeoutMs: "HOOK_MIDDLEWARE_TIMEOUT_MS",
   XdgConfigHome: "XDG_CONFIG_HOME",
   XdgStateHome: "XDG_STATE_HOME",
+  XdgDataHome: "XDG_DATA_HOME",
+  ClientEnvFile: "HOOK_CLIENT_ENV",
+  Runtime: "HOOK_RUNTIME",
+  RefreshIntervalS: "HOOK_REFRESH_INTERVAL_S",
   CodexHome: "CODEX_HOME",
   HeadersHelper: "HOOK_HEADERS_HELPER",
   HeadersHelperTimeoutMs: "HOOK_HEADERS_HELPER_TIMEOUT_MS",
@@ -76,6 +81,7 @@ export const EnvDefault = {
   HookShutdownGraceMs: 5000,
   HookMiddlewareTimeoutMs: 2000,
   HeadersHelperTimeoutMs: 3000,
+  RefreshIntervalS: 86_400,
   IdentityUidHeader: "x-eng-uid",
   IdentityUserHeader: "x-eng-user",
   IdentityGroupsHeader: "x-eng-groups",
@@ -109,11 +115,93 @@ export function setEnv(values: Partial<Record<EnvVarName, string | undefined>>):
   return () => apply(saved);
 }
 
+const CLIENT_ENV_KEYS: ReadonlySet<string> = new Set([
+  EnvVar.HookUrl,
+  EnvVar.HeadersHelper,
+  EnvVar.ShimEnvHeaders,
+  EnvVar.ShimTimeoutMs,
+  EnvVar.PluginTimeoutMs,
+  EnvVar.Runtime,
+]);
+const CLIENT_ENV_DIR = "harness-hooks";
+const CLIENT_ENV_NAME = "client.env";
+const CLIENT_ENV_ASSIGNMENT = "=";
+const CLIENT_ENV_COMMENT = "#";
+const OTHERS_WRITABLE_BITS = 0o022;
+const SEMVER_AT_START = /^\d+\.\d+\.\d+/;
+
+declare const __HARNESS_HOOKS_VERSION__: string | undefined;
+
+/** Where the client config file is: `HOOK_CLIENT_ENV`, else `$XDG_CONFIG_HOME/harness-hooks/client.env`. */
+export function clientEnvPath(source: EnvSource = processEnv()): string {
+  return source[EnvVar.ClientEnvFile] || join(installEnv(source).configHome, CLIENT_ENV_DIR, CLIENT_ENV_NAME);
+}
+
+function clientFileIsSafe(file: string): boolean {
+  try {
+    const st = lstatSync(file);
+    const uid = process.getuid?.();
+    if (!st.isFile() || (uid !== undefined && st.uid !== uid) || (st.mode & OTHERS_WRITABLE_BITS) !== 0) return false;
+    return (statSync(dirname(file)).mode & OTHERS_WRITABLE_BITS) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Parses `KEY=value` lines. Nothing is interpreted or run; keys outside the client set (such as `HOOK_TOKEN`) are dropped. */
+export function parseClientEnv(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith(CLIENT_ENV_COMMENT)) continue;
+    const at = line.indexOf(CLIENT_ENV_ASSIGNMENT);
+    if (at < 0) continue;
+    const key = line.slice(0, at).trim();
+    if (CLIENT_ENV_KEYS.has(key)) out[key] = line.slice(at + CLIENT_ENV_ASSIGNMENT.length).trim();
+  }
+  return out;
+}
+
+/** The process environment with the client config file under it: a set process variable wins; an unsafe or missing file adds nothing. */
+export function withClientFile(source: EnvSource = processEnv()): EnvSource {
+  const file = clientEnvPath(source);
+  if (!clientFileIsSafe(file)) return source;
+  let values: Record<string, string>;
+  try {
+    values = parseClientEnv(readFileSync(file, "utf8"));
+  } catch {
+    return source;
+  }
+  const merged: Record<string, string | undefined> = { ...source };
+  for (const [key, value] of Object.entries(values)) if (merged[key] === undefined) merged[key] = value;
+  return merged;
+}
+
+/** The version of this package, or `0.0.0` when it cannot be read. */
+export function packageVersion(): string {
+  for (const relative of ["../package.json", "../../package.json"]) {
+    try {
+      const pkg: unknown = JSON.parse(readFileSync(new URL(relative, import.meta.url), "utf8"));
+      const version = typeof pkg === "object" && pkg !== null ? (pkg as { version?: unknown }).version : undefined;
+      if (typeof version === "string" && SEMVER_AT_START.test(version)) return version;
+    } catch {
+      continue;
+    }
+  }
+  return "0.0.0";
+}
+
+/** `<version>+<serial>` from the build (`--define __HARNESS_HOOKS_VERSION__`), else `<package version>+dev`. */
+export function clientVersion(): string {
+  return typeof __HARNESS_HOOKS_VERSION__ === "string" && __HARNESS_HOOKS_VERSION__ ? __HARNESS_HOOKS_VERSION__ : `${packageVersion()}+dev`;
+}
+
 const positive = (v: string | undefined, fallback: number): number => (v && /^\d+$/.test(v) && Number(v) > 0 ? Number(v) : fallback);
 const baseUrl = (v: string | undefined): string => (v ?? EnvDefault.HookUrl).replace(/\/+$/, "");
 
 export interface ClientEnv {
   url: string;
+  /** The static token. Empty when a header helper is set: then only the helper's headers authenticate. */
   token: string;
   timeoutMs: number;
   failClosed: boolean;
@@ -127,8 +215,7 @@ const ENV_HEADER_PAIR_SEPARATOR = ",";
 const ENV_HEADER_ASSIGNMENT = "=";
 const HEADERS_CACHE_PATH = ["harness-hooks", "headers"];
 
-export interface ShimEnv extends ClientEnv {
-  debug: boolean;
+export interface HelperSettings {
   headersHelper: string;
   headersHelperTimeoutMs: number;
   headersCacheDir: string;
@@ -136,7 +223,11 @@ export interface ShimEnv extends ClientEnv {
   envValues: Readonly<Record<string, string>>;
 }
 
-export interface PluginEnv extends ClientEnv {
+export interface ShimEnv extends ClientEnv, HelperSettings {
+  debug: boolean;
+}
+
+export interface PluginEnv extends ClientEnv, HelperSettings {
   maxContinues: number;
 }
 
@@ -161,15 +252,9 @@ function setEnvValues(source: EnvSource, names: readonly string[]): Record<strin
   return out;
 }
 
-export function shimEnv(source: EnvSource = processEnv()): ShimEnv {
+function helperSettings(source: EnvSource): HelperSettings {
   const envHeaders = parseEnvHeaders(source[EnvVar.ShimEnvHeaders]);
   return {
-    url: baseUrl(source[EnvVar.HookUrl]),
-    token: source[EnvVar.HookToken] ?? "",
-    timeoutMs: positive(source[EnvVar.ShimTimeoutMs], EnvDefault.ClientTimeoutMs),
-    failClosed: source[EnvVar.ShimFail] === FailMode.Closed,
-    denyReason: source[EnvVar.ShimDenyReason] || EnvDefault.DenyReason,
-    debug: source[EnvVar.ShimDebug] === ENABLED,
     headersHelper: source[EnvVar.HeadersHelper] ?? "",
     headersHelperTimeoutMs: positive(source[EnvVar.HeadersHelperTimeoutMs], EnvDefault.HeadersHelperTimeoutMs),
     headersCacheDir: source[EnvVar.HeadersCacheDir] || join(installEnv(source).stateHome, ...HEADERS_CACHE_PATH),
@@ -178,14 +263,29 @@ export function shimEnv(source: EnvSource = processEnv()): ShimEnv {
   };
 }
 
-export function pluginEnv(source: EnvSource = processEnv()): PluginEnv {
+const staticToken = (source: EnvSource): string => ((source[EnvVar.HeadersHelper] ?? "") === "" ? (source[EnvVar.HookToken] ?? "") : "");
+
+export function shimEnv(source: EnvSource = withClientFile()): ShimEnv {
   return {
     url: baseUrl(source[EnvVar.HookUrl]),
-    token: source[EnvVar.HookToken] ?? "",
+    token: staticToken(source),
+    timeoutMs: positive(source[EnvVar.ShimTimeoutMs], EnvDefault.ClientTimeoutMs),
+    failClosed: source[EnvVar.ShimFail] === FailMode.Closed,
+    denyReason: source[EnvVar.ShimDenyReason] || EnvDefault.DenyReason,
+    debug: source[EnvVar.ShimDebug] === ENABLED,
+    ...helperSettings(source),
+  };
+}
+
+export function pluginEnv(source: EnvSource = withClientFile()): PluginEnv {
+  return {
+    url: baseUrl(source[EnvVar.HookUrl]),
+    token: staticToken(source),
     timeoutMs: positive(source[EnvVar.PluginTimeoutMs], EnvDefault.ClientTimeoutMs),
     failClosed: source[EnvVar.PluginFail] === FailMode.Closed,
     denyReason: source[EnvVar.PluginDenyReason] || EnvDefault.DenyReason,
     maxContinues: positive(source[EnvVar.PluginMaxContinues], EnvDefault.PluginMaxContinues),
+    ...helperSettings(source),
   };
 }
 
@@ -201,6 +301,11 @@ export function installEnv(source: EnvSource = processEnv()): InstallEnv {
     stateHome: source[EnvVar.XdgStateHome] ?? join(homedir(), ".local", "state"),
     codexHome: source[EnvVar.CodexHome] ?? join(homedir(), ".codex"),
   };
+}
+
+/** `$XDG_DATA_HOME`, else `~/.local/share`. */
+export function installDataHome(source: EnvSource = processEnv()): string {
+  return source[EnvVar.XdgDataHome] || join(homedir(), ".local", "share");
 }
 
 export interface CaptureEnv {

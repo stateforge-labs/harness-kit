@@ -16,7 +16,8 @@ may be written.
    validation result, and each event handler's `meta`. Allowed in `meta`:
    - trigger, source, tool name, permission mode, subagent type, model alias;
    - exit code number, abort flag, duration, MCP server name and source, the `PreModelSwitch` pricing label (`catalog`);
-   - error category, counts, and whether advice was given.
+   - error category, counts, and whether advice was given;
+   - from the `x-hook-client` header, `client_version` (the `<version>+<serial>` part, only when the header matches `harness-hooks/<major>.<minor>.<patch>[+<serial>]`) and `client_skew` (major or minor differs from the server). Any other header value is dropped.
 2. **Never logged:**
    - prompt text and attached files;
    - tool input (command, path, subagent brief), tool output, error text and error details;

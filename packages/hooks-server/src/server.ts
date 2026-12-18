@@ -67,8 +67,8 @@ export class HookServerBuilder {
       budgetMs: config.budgetMs,
       maxBodyBytes: config.maxBodyBytes,
       onError: (message, error) => console.error(message, error),
-      onHandled: ({ payload, handled }) => {
-        void logEvent(config.logFile, payload, handled, config.logFullPayload, new Date().toISOString(), config.logMaxBytes);
+      onHandled: ({ payload, handled, client }) => {
+        void logEvent(config.logFile, payload, handled, config.logFullPayload, new Date().toISOString(), config.logMaxBytes, client);
       },
     });
     const endpoint = await this.#listen(config, handler);

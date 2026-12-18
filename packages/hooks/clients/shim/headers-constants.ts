@@ -57,3 +57,6 @@ export const CACHE_TMP_SUFFIX = ".tmp";
 export const UTF8 = "utf8";
 export const BASE64URL = "base64url";
 export const HEX = "hex";
+
+export const HEADER_CLIENT = "x-hook-client";
+export const CLIENT_PRODUCT = "harness-hooks";

@@ -1,6 +1,6 @@
 import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { Handled } from "@stateforge-labs/harness-hooks";
+import { packageVersion, type Handled } from "@stateforge-labs/harness-hooks";
 import { STDOUT_LOG } from "./constants.ts";
 
 let queue: Promise<void> = Promise.resolve();
@@ -11,6 +11,16 @@ export function flushLog(): Promise<void> {
 
 const MAX_FIELD_CHARS = 256;
 const MAX_KEYS = 100;
+
+const CLIENT_PATTERN = /^harness-hooks\/(\d{1,4})\.(\d{1,4})\.\d{1,4}(?:\+[A-Za-z0-9.]{1,32})?$/;
+
+/** The two labels for the `x-hook-client` header: its version and whether major or minor differs from this server's. Nothing else of the header is logged. */
+function clientLabels(client: string | undefined): Record<string, unknown> {
+  const m = client === undefined ? null : CLIENT_PATTERN.exec(client);
+  if (!client || !m) return {};
+  const [major, minor] = packageVersion().split(".");
+  return { client_version: client.slice(client.indexOf("/") + 1), client_skew: m[1] !== major || m[2] !== minor };
+}
 
 const label = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
@@ -27,10 +37,11 @@ export function logEvent(
   full: boolean,
   ts: string,
   maxBytes: number,
+  client?: string,
 ): Promise<void> {
   let text: string;
   try {
-    text = JSON.stringify(lineFor(payload, handled, full, ts)) + "\n";
+    text = JSON.stringify(lineFor(payload, handled, full, ts, client)) + "\n";
   } catch (err) {
     console.error("log line failed:", err);
     return queue;
@@ -40,7 +51,7 @@ export function logEvent(
   return next;
 }
 
-function lineFor(payload: Record<string, unknown>, handled: Handled, full: boolean, ts: string): Record<string, unknown> {
+function lineFor(payload: Record<string, unknown>, handled: Handled, full: boolean, ts: string, client?: string): Record<string, unknown> {
   const { decoded, common } = handled;
   if (full) return { ts, harness: handled.harness, payload, known: decoded.known, missing: decoded.missing, wrong_type: decoded.wrong_type };
   const line: Record<string, unknown> = {
@@ -56,6 +67,7 @@ function lineFor(payload: Record<string, unknown>, handled: Handled, full: boole
     missing: decoded.missing,
     wrong_type: decoded.wrong_type,
     ...decoded.meta,
+    ...clientLabels(client),
   };
   return Object.fromEntries(Object.entries(line).map(([k, v]) => [k, clip(v)]));
 }
