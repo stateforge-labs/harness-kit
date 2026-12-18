@@ -38,6 +38,9 @@ function grandchildPid(child: ChildProcess): Promise<number> {
   });
 }
 
+const PARENT_STDERR = "parent-stderr";
+const STDERR_WAIT_MS = 10_000;
+const STDERR_POLL_MS = 20;
 const FAST = { ...defaultTreeDeps(nodeClock), killAfterMs: 200, giveUpMs: 4000 };
 
 describe("sdk process tree", () => {
@@ -48,11 +51,13 @@ describe("sdk process tree", () => {
     emitter(child).on("error", () => undefined);
     const pid = await grandchildPid(child);
     expect(alive(pid)).toBe(true);
+    const stderrDeadline = Date.now() + STDERR_WAIT_MS;
+    while (!tree.stderrTail().includes(PARENT_STDERR) && Date.now() < stderrDeadline) await new Promise((resolve) => setTimeout(resolve, STDERR_POLL_MS));
     abort.abort();
     expect(await tree.reap()).toBe("gone");
     expect(alive(pid)).toBe(false);
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
-    expect(tree.stderrTail()).toContain("parent-stderr");
+    expect(tree.stderrTail()).toContain(PARENT_STDERR);
   }, 20_000);
 
   test("a reap with nothing spawned returns at once", async () => {

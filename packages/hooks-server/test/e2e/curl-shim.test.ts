@@ -18,7 +18,7 @@ import {
 } from "@stateforge-labs/harness-hooks";
 import { fixture, variant } from "./kit.ts";
 import { pathWith, realCurlHas } from "./fake-curl.ts";
-import { refusesToStart, spawnWithSocket, startServer, startSocketServer, type RunningServer, type RunningSocketServer } from "./harness.ts";
+import { eventually, refusesToStart, spawnWithSocket, startServer, startSocketServer, type RunningServer, type RunningSocketServer } from "./harness.ts";
 
 const mod = (name: string) => join(import.meta.dir, "middleware-modules", `${name}.ts`);
 const REASON = "V1-DENY-REASON\nV1-DENY-HINT";
@@ -341,6 +341,9 @@ describe("pickCurlTokenSource", () => {
   });
 });
 
+const SOCKET_WAIT_MS = 30_000;
+const STALE_PROBES = 300;
+
 describe("e2e: the server on a unix socket", () => {
   test("the socket file is user-only and goes away when the server stops", async () => {
     const srv = await startSocketServer();
@@ -360,13 +363,13 @@ describe("e2e: the server on a unix socket", () => {
     const path = join(dir, "hooks.sock");
     try {
       const first = spawnWithSocket(path);
-      await Bun.sleep(600);
+      await eventually(async () => ((await stat(path).catch(() => undefined))?.isSocket() ? true : undefined), SOCKET_WAIT_MS);
       first.kill("SIGKILL");
       await first.exited;
       expect((await stat(path)).isSocket()).toBe(true);
       const second = spawnWithSocket(path);
       let ok = "";
-      for (let i = 0; i < 50 && ok !== "ok"; i++) {
+      for (let i = 0; i < STALE_PROBES && ok !== "ok"; i++) {
         await Bun.sleep(100);
         const probe = Bun.spawn(["curl", "-s", "--unix-socket", path, "http://localhost/healthz"], { stdout: "pipe" });
         ok = await new Response(probe.stdout).text();

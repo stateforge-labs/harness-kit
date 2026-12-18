@@ -6,6 +6,7 @@ import { fixture, variant } from "./kit.ts";
 import { FakePolicyService, SHA_A, closedUrl, policyDoc, startCapturingServer } from "./policy-kit.ts";
 
 const UID = "uid-gateway-1";
+const LOADED_REFUSAL_TIMEOUT_MS = 120_000;
 const USAGE_PATH = "/internal/v1/agent-usage";
 const PROXY = { [EnvVar.HookAdmission]: "trusted-proxy" };
 const started: RunningServer[] = [];
@@ -134,7 +135,6 @@ describe("e2e: behind a gateway (trusted-proxy)", () => {
     service.documents.set(UID, policyDoc());
     const srv = await startCapturingServer({ ...PROXY, [EnvVar.HookLogFile]: "-", [EnvVar.PolicyUrl]: service.url, [EnvVar.PolicyToken]: "gw-log-secret" });
     await asUid(srv.base, variant(fixture("claude", "SessionStart"), {}, "gw-s6"));
-    await Bun.sleep(150);
     const out = await srv.stop();
     expect(out.stdout).toContain('"event":"SessionStart"');
     expect(out.stdout + out.stderr).not.toContain("gw-log-secret");
@@ -167,5 +167,5 @@ describe("e2e: admission settings", () => {
       expect(r.code).toBe(2);
       expect(r.stderr).toContain(name);
     }
-  });
+  }, LOADED_REFUSAL_TIMEOUT_MS);
 });

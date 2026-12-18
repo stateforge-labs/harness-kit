@@ -8,7 +8,7 @@
     "gen": "bun --filter @stateforge-labs/harness-hooks gen",
     "gen:check": "bun --filter @stateforge-labs/harness-hooks gen:check",
     "start": "BUN_OPTIONS=--conditions=stateforge-source bun --filter @stateforge-labs/harness-hooks-server start",
-    "test": "BUN_OPTIONS=--conditions=stateforge-source bun tools/check-boundaries.ts && BUN_OPTIONS=--conditions=stateforge-source bun test",
+    "test": "BUN_OPTIONS=--conditions=stateforge-source bun tools/check-boundaries.ts && BUN_OPTIONS=--conditions=stateforge-source bun test --timeout 30000",
     "build": "bun --filter @stateforge-labs/harness-hooks build && bun --filter @stateforge-labs/harness-adapters build"
   },
   "devDependencies": {

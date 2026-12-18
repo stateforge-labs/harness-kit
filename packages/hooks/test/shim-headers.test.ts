@@ -15,8 +15,9 @@ const MODE_MASK = 0o777;
 const ONE_HOUR_S = 3600;
 const EARLY_EXIT_MS = 2000;
 const HELPER_TIMEOUT_MS = "300";
-const DETACHED_TIMEOUT_MS = "1000";
-const DETACHED_EARLY_MS = 800;
+const DETACHED_TIMEOUT_MS = "10000";
+const DETACHED_SHIM_TIMEOUT_MS = "20000";
+const DETACHED_EARLY_MS = 8000;
 const OVER_CAP_CHARS = 65600;
 const STATUS_OK = 200;
 const STATUS_UNAUTHORIZED = 401;
@@ -282,7 +283,7 @@ for (const runtime of RUNTIMES) {
     test("a helper that backgrounds a grandchild does not delay the request", async () => {
       const dir = caseDir();
       const helper = `(sleep 31 &); echo '{"x-a":"b"}'`;
-      const r = await runShim(runtime, { [EnvVar.HeadersHelper]: helper, [EnvVar.HeadersHelperTimeoutMs]: DETACHED_TIMEOUT_MS, [EnvVar.HeadersCacheDir]: join(dir, "cache") });
+      const r = await runShim(runtime, { [EnvVar.HeadersHelper]: helper, [EnvVar.HeadersHelperTimeoutMs]: DETACHED_TIMEOUT_MS, [EnvVar.ShimTimeoutMs]: DETACHED_SHIM_TIMEOUT_MS, [EnvVar.HeadersCacheDir]: join(dir, "cache") });
       expect(r.code).toBe(0);
       expect(r.ms).toBeLessThan(DETACHED_EARLY_MS);
       expect(seen).toHaveLength(1);

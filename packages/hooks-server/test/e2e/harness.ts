@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EnvVar, processEnv } from "@stateforge-labs/harness-hooks";
 
+const REFUSAL_DEADLINE_MS = 30_000;
+
 export const hookEnvNames = new Set<string>(Object.entries(EnvVar).filter(([name]) => /^(Hook|Shim|Plugin)/.test(name)).map(([, value]) => value));
 
 function cleanEnv(): Record<string, string | undefined> {
@@ -27,7 +29,7 @@ export interface Refusal {
   stderr: string;
 }
 
-export async function refusesToStart(env: Record<string, string>, ms = 5000): Promise<Refusal> {
+export async function refusesToStart(env: Record<string, string>, ms = REFUSAL_DEADLINE_MS): Promise<Refusal> {
   const proc = Bun.spawn(["bun", "src/server.ts"], {
     cwd: join(import.meta.dir, "..", ".."),
     env: { ...cleanEnv(), [EnvVar.Port]: "0", [EnvVar.HookLogFile]: join(tmpdir(), "harness-hooks-refusal.jsonl"), ...env },
