@@ -1,3 +1,4 @@
+import { PermissionDecision } from "../core/constants.ts";
 import { continueText, denyText, type NeutralReply } from "../core/reply.ts";
 
 export interface HookOutputRules {
@@ -6,12 +7,16 @@ export interface HookOutputRules {
   context: ReadonlySet<string>;
   stop: ReadonlySet<string>;
   worktreeCreate?: string;
+  ask?: boolean;
 }
 
 export function encodeHookOutput(reply: NeutralReply, native: string | undefined, rules: HookOutputRules): Record<string, unknown> {
   if (!native) return {};
   if (native === rules.preTool && reply.deny) {
-    return { hookSpecificOutput: { hookEventName: native, permissionDecision: "deny", permissionDecisionReason: denyText(reply.deny) } };
+    return { hookSpecificOutput: { hookEventName: native, permissionDecision: PermissionDecision.Deny, permissionDecisionReason: denyText(reply.deny) } };
+  }
+  if (native === rules.preTool && reply.ask && rules.ask) {
+    return { hookSpecificOutput: { hookEventName: native, permissionDecision: PermissionDecision.Ask, permissionDecisionReason: denyText(reply.ask) } };
   }
   if (native === rules.permission) {
     if (reply.deny) return { hookSpecificOutput: { hookEventName: native, decision: { behavior: "deny", message: denyText(reply.deny) } } };

@@ -1,5 +1,5 @@
 export { AdmissionMode } from "./constants.ts";
-export { createAdmission, type Admit, type AdmissionConfig } from "./admission.ts";
+export { createAdmission, type Admission, type Admit, type AdmissionConfig, type TrustedHeaders } from "./admission.ts";
 export { createHookHandler, type HandledHook, type HookHandler, type HookHandlerOptions } from "./handler.ts";
 export { isLoopbackHost } from "./loopback.ts";
 export { serveNode } from "./node.ts";

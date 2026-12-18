@@ -36,7 +36,8 @@ export function mergeReplies(a: NeutralReply, b: NeutralReply): NeutralReply {
   const cont = a.continue ?? b.continue;
   if (cont) out.continue = cont;
   const ask = a.ask ?? b.ask;
-  if (ask) out.ask = ask;
+  if (a.ask && b.ask) out.ask = { reason: `${a.ask.reason}\n\n${b.ask.reason}`, ...(a.ask.hint !== undefined ? { hint: a.ask.hint } : {}) };
+  else if (ask) out.ask = ask;
   if (a.allow || b.allow) out.allow = true;
   const worktree = a.worktree ?? b.worktree;
   if (worktree) out.worktree = worktree;

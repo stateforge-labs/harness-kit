@@ -2,6 +2,7 @@ import { handle, type HandleOptions, type Handled } from "../handle.ts";
 import type { Pipeline } from "../core/pipeline.ts";
 import type { HarnessAdapter } from "../port.ts";
 import { createAdmission, type AdmissionConfig } from "./admission.ts";
+import { checkClaimNames, readClaims } from "./claims.ts";
 import { DEFAULT_HARNESS, Failure, Header, HEALTH_PATH, HOOK_ROUTE, Reply, Status } from "./constants.ts";
 
 /**
@@ -26,6 +27,8 @@ export interface HookHandlerOptions {
   onHandled?: (hook: HandledHook) => void | Promise<void>;
   /** Receives a decode, pipeline or encode failure from `handle`; silent when omitted. */
   onError?: HandleOptions["onError"];
+  claims?: readonly string[];
+  budgetMs?: number;
 }
 
 const text = (body: string, status: number) => new Response(body, { status });
@@ -88,8 +91,10 @@ async function notify(onHandled: HookHandlerOptions["onHandled"], hook: HandledH
  * writes no log; everything is an argument.
  */
 export function createHookHandler(options: HookHandlerOptions): HookHandler {
-  const { adapters, pipeline, maxBodyBytes, onHandled, onError } = options;
+  const { adapters, pipeline, maxBodyBytes, onHandled, onError, budgetMs } = options;
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) throw new TypeError(Failure.MaxBodyBytes);
+  if (budgetMs !== undefined && (!Number.isSafeInteger(budgetMs) || budgetMs < 0)) throw new TypeError(Failure.BadBudget);
+  const claimNames = checkClaimNames(options.claims ?? []);
   const admit = createAdmission(options.admission);
 
   return async (req) => {
@@ -100,8 +105,8 @@ export function createHookHandler(options: HookHandlerOptions): HookHandler {
     if (!route) return text(Reply.NotFound, Status.NotFound);
     if (req.method !== "POST") return text(Reply.MethodNotAllowed, Status.MethodNotAllowed);
 
-    const refused = admit(req);
-    if (refused) return refused;
+    const admission = admit(req);
+    if (admission.refused) return admission.refused;
 
     const adapter = adapters.get(route[1] ?? DEFAULT_HARNESS);
     if (!adapter) return text(Reply.NotFound, Status.NotFound);
@@ -109,7 +114,12 @@ export function createHookHandler(options: HookHandlerOptions): HookHandler {
     const payload = await readPayload(req, maxBodyBytes);
     if (payload instanceof Response) return payload;
 
-    const handled = await handle(adapter, payload, pipeline, { onError });
+    const handled = await handle(adapter, payload, pipeline, {
+      onError,
+      identity: admission.identity,
+      claims: readClaims(req, claimNames),
+      budgetMs,
+    });
     void notify(onHandled, { payload, handled });
     return Response.json(handled.body);
   };

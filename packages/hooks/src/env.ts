@@ -120,15 +120,49 @@ export interface ClientEnv {
   denyReason: string;
 }
 
+const ENV_HEADER_NAME_PATTERN = /^[A-Z][A-Z0-9_]*$/;
+const CLAIM_NAME_MAX = 32;
+const CLAIM_NAME_PATTERN = new RegExp(`^[a-z0-9_-]{1,${CLAIM_NAME_MAX}}$`);
+const ENV_HEADER_PAIR_SEPARATOR = ",";
+const ENV_HEADER_ASSIGNMENT = "=";
+const HEADERS_CACHE_PATH = ["harness-hooks", "headers"];
+
 export interface ShimEnv extends ClientEnv {
   debug: boolean;
+  headersHelper: string;
+  headersHelperTimeoutMs: number;
+  headersCacheDir: string;
+  envHeaders: Readonly<Record<string, string>>;
+  envValues: Readonly<Record<string, string>>;
 }
 
 export interface PluginEnv extends ClientEnv {
   maxContinues: number;
 }
 
+function parseEnvHeaders(raw: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of (raw ?? "").split(ENV_HEADER_PAIR_SEPARATOR)) {
+    const at = pair.indexOf(ENV_HEADER_ASSIGNMENT);
+    if (at < 0) continue;
+    const name = pair.slice(0, at).trim();
+    const claim = pair.slice(at + ENV_HEADER_ASSIGNMENT.length).trim();
+    if (ENV_HEADER_NAME_PATTERN.test(name) && CLAIM_NAME_PATTERN.test(claim)) out[name] = claim;
+  }
+  return out;
+}
+
+function setEnvValues(source: EnvSource, names: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    const value = source[name];
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
 export function shimEnv(source: EnvSource = processEnv()): ShimEnv {
+  const envHeaders = parseEnvHeaders(source[EnvVar.ShimEnvHeaders]);
   return {
     url: baseUrl(source[EnvVar.HookUrl]),
     token: source[EnvVar.HookToken] ?? "",
@@ -136,6 +170,11 @@ export function shimEnv(source: EnvSource = processEnv()): ShimEnv {
     failClosed: source[EnvVar.ShimFail] === FailMode.Closed,
     denyReason: source[EnvVar.ShimDenyReason] || EnvDefault.DenyReason,
     debug: source[EnvVar.ShimDebug] === ENABLED,
+    headersHelper: source[EnvVar.HeadersHelper] ?? "",
+    headersHelperTimeoutMs: positive(source[EnvVar.HeadersHelperTimeoutMs], EnvDefault.HeadersHelperTimeoutMs),
+    headersCacheDir: source[EnvVar.HeadersCacheDir] || join(installEnv(source).stateHome, ...HEADERS_CACHE_PATH),
+    envHeaders,
+    envValues: setEnvValues(source, Object.keys(envHeaders)),
   };
 }
 
