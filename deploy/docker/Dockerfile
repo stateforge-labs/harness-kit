@@ -14,7 +14,7 @@ ENV NODE_ENV=production \
     BUN_OPTIONS=--conditions=stateforge-source \
     PORT=8787 \
     HOOK_HOST=0.0.0.0 \
-    HOOK_LOG_FILE=-
+    HOOK_LOG_FILE=- \
     HOOK_INSTALL_DIR=/app/install
 COPY --from=deps --chown=root:root /app/node_modules ./node_modules
 COPY --from=deps --chown=root:root /app/packages/hooks-server/node_modules ./packages/hooks-server/node_modules
