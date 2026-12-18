@@ -38,6 +38,7 @@ export const EnvVar = {
   IdentityLocaleHeader: "HOOK_IDENTITY_LOCALE_HEADER",
   HookClaims: "HOOK_CLAIMS",
   HookBudgetMs: "HOOK_BUDGET_MS",
+  HookInstallDir: "HOOK_INSTALL_DIR",
   PolicyUrl: "HOOK_POLICY_URL",
   PolicyCaller: "HOOK_POLICY_CALLER",
   PolicyToken: "HOOK_POLICY_TOKEN",

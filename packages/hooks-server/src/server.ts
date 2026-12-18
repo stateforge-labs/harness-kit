@@ -1,8 +1,8 @@
 import { ConfigError, ServerConfig } from "./config.ts";
 import { adapters as allAdapters, EnvVar, Pipeline, policyLayer, WORKTREE_TIMEOUT_MS, worktreeLayer, type HarnessAdapter, type Middleware } from "@stateforge-labs/harness-hooks";
 import { loadMiddleware } from "./middleware-loader.ts";
-import { AdmissionMode, createHookHandler, serveBun, type AdmissionConfig, type HookHandler, type RunningEndpoint } from "@stateforge-labs/harness-hooks/endpoint";
-import { logEvent } from "./log.ts";
+import { AdmissionMode, createHookHandler, loadInstallBundle, serveBun, type AdmissionConfig, type HookHandler, type InstallOptions, type RunningEndpoint } from "@stateforge-labs/harness-hooks/endpoint";
+import { logEvent, logInstall } from "./log.ts";
 import { installGracefulShutdown } from "./shutdown.ts";
 import { bindUserOnly, clearStaleSocket } from "./socket.ts";
 import { USAGE_CLOSE_DEADLINE_MS, USAGE_JOIN_MAX_ENTRIES, USAGE_JOIN_TTL_MS } from "./constants.ts";
@@ -17,6 +17,21 @@ const admissionOf = (config: ServerConfig): AdmissionConfig => {
 };
 
 const reportError = (message: string): void => console.error(`harness-hooks: ${message}`);
+
+async function installOf(config: ServerConfig): Promise<InstallOptions | undefined> {
+  if (config.installDir === undefined) return undefined;
+  const loaded = await loadInstallBundle(config.installDir);
+  if (!loaded.ok) {
+    reportError(`${EnvVar.HookInstallDir} ${config.installDir} is not served: ${loaded.reason}; /install answers 404`);
+    return undefined;
+  }
+  return {
+    bundle: loaded.bundle,
+    onServed: (served) => {
+      void logInstall(config.logFile, served, new Date().toISOString(), config.logMaxBytes);
+    },
+  };
+}
 
 export class HookServerBuilder {
   #config: ServerConfig | undefined;
@@ -66,6 +81,7 @@ export class HookServerBuilder {
       claims: config.admission === AdmissionMode.TrustedProxy ? config.claims : [],
       budgetMs: config.budgetMs,
       maxBodyBytes: config.maxBodyBytes,
+      install: await installOf(config),
       onError: (message, error) => console.error(message, error),
       onHandled: ({ payload, handled }) => {
         void logEvent(config.logFile, payload, handled, config.logFullPayload, new Date().toISOString(), config.logMaxBytes);

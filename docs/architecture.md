@@ -118,6 +118,7 @@ Each stage must give up before the one that called it, with a margin, or the cal
 | A layer's own work | 2000 ms | `LayerOptions.timeoutMs`, `PipelineOptions.timeoutMs`, `HOOK_MIDDLEWARE_TIMEOUT_MS` |
 | The service's pipeline (n `HOOK_MIDDLEWARE` layers + the built-in policy) | at most (n + 1) × `HOOK_MIDDLEWARE_TIMEOUT_MS`; with the defaults, n ≥ 2 already exceeds the shim's 5000 ms, so lower the layer timeout or raise the shim's | |
 | Shim (`HOOK_SHIM_TIMEOUT_MS`), plugin (`HOOK_PLUGIN_TIMEOUT_MS`) | 5000 ms | environment |
+| Install bundle's `run-shim.sh` (the entry point the Claude, Codex and OpenCode hooks run from the bundle) | No bound of its own: it reads `HOOK_RUNTIME` and `exec`s the shim, so the shim's timeout applies. With no usable runtime it prints `{}` and exits 0 at once. At `SessionStart` it starts the signed refresh fully detached (at most once a day) and does not wait for it, so the refresh adds no time to the hook | `client.env` (`HOOK_RUNTIME`), `HOOK_REFRESH_INTERVAL_S` |
 | Codex handler `timeout` | its own default | `hooks.json`; set it well above the shim's (a late Codex hook fails **open**) |
 | Claude Code | its own hook `timeout` (the installer writes 10 s); a non-2xx or unreachable http hook is non-blocking by default. PreToolUse goes over HTTP, not the shim, so `HOOK_SHIM_FAIL` does not cover it: fail-closed there is Claude's own `onFailure: "block"` (per its docs) | settings |
 | OpenCode | waits as long as the hook takes (75 s seen) | none; the plugin's timeout decides |
@@ -432,12 +433,66 @@ into another's files, imports an undeclared package, or (hooks, adapters) uses a
   model request's system text (OpenCode notes, Rules).
 - It is bundled into one file at install time (see Code conventions).
 
-**Installer** (`packages/hooks-server/scripts/install.ts`):
+**Developer installer** (`packages/hooks-server/scripts/install.ts`, `claude|codex|opencode`, run from a checkout against a loopback or socket server):
 - Nothing changes without `--apply`.
 - It never replaces a different existing file; it writes only when the file is absent and says what it did. The plugin bundle is the
   exception, because it is the installer's own file: it is updated, and an older `harness-hooks.ts` copy is removed so OpenCode does not
   load the plugin twice.
 - Claude's settings are only printed, because they live in dotfiles.
+- It is not the route to a machine without a checkout. That is the install bundle below (ADR 0006).
+
+### Install bundle
+
+Machines without a checkout get the eng hook set from the server. The bundle is built, signed and served in one path; the design and
+its rejected options are in [ADR 0006](decisions/0006-the-server-distributes-its-own-clients-signed-and-authentik-authenticates-every-caller.md)
+and [plan G11](plans/g11-install-endpoint/plan.md).
+
+- **Build** (`packages/hooks-server/scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--not-after-days 90]`) writes:
+  - `install.sh`, `shim/run-shim.sh` and `shim/hook-shim.mjs` (one bundled file, the same shim as the library's);
+  - `opencode/harness-hooks.js` (the OpenCode plugin bundle) and `opencode/loader.js` (a fail-open loader that imports `current`'s bundle inside
+    `try`, and registers nothing on any error);
+  - `codex/hooks.json.tmpl`: the five eng events, each running `sh <STATE>/current/shim/run-shim.sh codex <Event>`, with `@STATE@` as the
+    placeholder that `install.sh` fills in. It has no `WorktreeCreate` or `WorktreeRemove`, and it is byte-identical across serials;
+  - `claude-marketplace/`: a marketplace entry with a relative source `./harness-hooks`, and the plugin with its `plugin.json` (version
+    `<package version>+<serial>`, so every build is new to Claude), `hooks/hooks.json` (exec form, `"command": "sh"`, `"args"` with
+    `${CLAUDE_PLUGIN_ROOT}/shim/run-shim.sh`, and `claude`, `<Event>`, 10 s timeout) and a copy of the shim;
+  - `manifest.json`: `schema`, `name`, `version`, `serial`, `commit`, `built_at`, `not_after` and `files` (path, sha256, size), sorted by
+    path, with a trailing newline. The manifest and its signature are not listed in `files`.
+
+  Defaults: serial `$CI_PIPELINE_IID` else `0`; commit `$CI_COMMIT_SHA` else `git rev-parse HEAD`; time from `SOURCE_DATE_EPOCH` else the
+  commit time, so two builds of one commit and serial are byte-equal. No zip: plain files, so nothing depends on an execute bit.
+- **Sign** (`sh packages/hooks-server/scripts/sign-install.sh <dir> <private-key-file>`) runs `ssh-keygen -Y sign -n harness-hooks-install`
+  on `manifest.json` and writes `manifest.json.sig`. CI runs it on protected tags only, with the key in a protected, masked variable, and
+  the image build copies the bundle after that. Images from `main` carry no signature and `install.sh` refuses them.
+- **Serve**: with `HOOK_INSTALL_DIR` set (the image bakes the bundle at `/app/install`), hooks-server answers `GET` and `HEAD` on
+  `/install/<path>` for the manifest's paths, the manifest and the signature. Unset, `/install` answers 404 and nothing else changes. It
+  checks every file against the manifest at start; on a mismatch or a missing bundle it logs one error and answers 404 on `/install`, while
+  `/hook` keeps working. `ETag` is the sha256 (`If-None-Match` gets 304); the manifest and signature are `no-cache`, the other files
+  `max-age` with `immutable`. The server reads no credential on this route. Behind the gateway the route is `/hooks/install/`.
+- **Verify** (`install.sh`, the refresh and the tests): `ssh-keygen -Y verify -f allowed_signers -I harness-hooks-release -n harness-hooks-install
+  -s manifest.json.sig < manifest.json`. Only the public key is pinned, in `$CONF/allowed_signers`. Then each file's sha256 is checked.
+- **Install** (`install.sh`, flags in plan G11.6) writes `$STATE/versions/<serial>/`, swaps `$STATE/current` and `$STATE/previous` with
+  `ln -s` and `mv -T`, and writes `$CONF/client.env`. Every write is a temp file plus a rename. A harness config that differs from what the
+  installer would write is printed and left alone. It never writes `~/.claude/settings.json` unless `--claude-config-dir <dir>` names a
+  directory, and then only when that file is absent or a regular file without the keys.
+- **Client config** (`$CONF/client.env`, `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks/`, override `HOOK_CLIENT_ENV`): lines `KEY=value`,
+  never sourced and never shell-expanded. The keys read are `HOOK_URL`, `HOOK_HEADERS_HELPER`, `HOOK_SHIM_ENV_HEADERS`,
+  `HOOK_SHIM_TIMEOUT_MS`, `HOOK_PLUGIN_TIMEOUT_MS` and `HOOK_RUNTIME`. A file that is a symlink, not owned by the user, or writable by a
+  group or others (or in such a directory) is ignored. The process environment wins over the file. There is no token key.
+- **Client version**: `clientVersion()` in `packages/hooks/src/env.ts` returns the build-time `__HARNESS_HOOKS_VERSION__` (`<version>+<serial>`),
+  else `<package version>+dev`. The shim and the plugin send it as `x-hook-client: harness-hooks/<clientVersion()>`. The server logs
+  `client_version` and `client_skew` (true when the major or minor differs from the server's package version), both allowlisted.
+- **Shell entry points**: `run-shim.sh <harness> <Event>` reads `HOOK_RUNTIME` (environment first, then `client.env`, parsed with `sed` and
+  a read loop), then `exec`s `"$HOOK_RUNTIME" <dir>/hook-shim.mjs --harness <harness>`. With no usable runtime it prints `{}`, touches
+  `$STATE/no-runtime` and exits 0; `--check` reports that marker. `install.sh` records the runtime's absolute path when it runs, because a
+  harness's `PATH` may not have it.
+- **Signed refresh**: `run-shim.sh` on `SessionStart`, and the OpenCode plugin on `setup`, start `sh "$STATE/current/install.sh" --refresh
+  --apply --quiet` when `$STATE/refresh.stamp` is missing or older than 24 h (`HOOK_REFRESH_INTERVAL_S` overrides the 86400 s). The stamp is
+  touched first. The refresh runs detached (`setsid` if present, else `nohup`, stdio on `/dev/null`), takes the install lock and gives up if
+  it is held. It uses the same checks as the install and leaves `current` unchanged on any failure. For Claude, after a swap it runs
+  `claude plugin update harness-hooks@harness-hooks` when `claude` is on `PATH`.
+- **Trust**: the signature proves that a bundle came from the release pipeline unchanged. It never grants access. The gateway's JWT check
+  is the only authentication. A compromised repository or CI can sign anything (ADR 0006, threat boundary).
 
 ## Unresolved (kept, with what would settle each)
 

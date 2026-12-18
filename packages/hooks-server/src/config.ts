@@ -39,6 +39,10 @@ const EnvSchema = z.object({
     .string()
     .default("")
     .refine((v) => v === "" || ADMISSION_MODES.includes(v), `${EnvVar.HookAdmission} must be one of ${ADMISSION_MODES.join(", ")}`),
+  [EnvVar.HookInstallDir]: z
+    .string()
+    .default("")
+    .refine((v) => v === "" || isAbsolute(v), `${EnvVar.HookInstallDir} must be an absolute path`),
   [EnvVar.IdentityUidHeader]: headerName(EnvVar.IdentityUidHeader).default(EnvDefault.IdentityUidHeader),
   [EnvVar.IdentityUserHeader]: headerName(EnvVar.IdentityUserHeader).default(EnvDefault.IdentityUserHeader),
   [EnvVar.IdentityGroupsHeader]: headerName(EnvVar.IdentityGroupsHeader).default(EnvDefault.IdentityGroupsHeader),
@@ -95,6 +99,7 @@ export class ServerConfig {
   readonly middleware: readonly string[];
   readonly middlewareTimeoutMs: number;
   readonly admission: AdmissionName;
+  readonly installDir: string | undefined;
   readonly identityHeaders: { uid: string; user: string; groups: string; locale: string };
   readonly claims: readonly string[];
   readonly budgetMs: number;
@@ -118,6 +123,7 @@ export class ServerConfig {
     this.middlewareTimeoutMs = e[EnvVar.HookMiddlewareTimeoutMs];
     const chosen = e[EnvVar.HookAdmission];
     this.admission = (chosen === "" ? (this.token === "" ? AdmissionMode.Loopback : AdmissionMode.Token) : chosen) as AdmissionName;
+    this.installDir = e[EnvVar.HookInstallDir] === "" ? undefined : e[EnvVar.HookInstallDir];
     this.identityHeaders = {
       uid: e[EnvVar.IdentityUidHeader],
       user: e[EnvVar.IdentityUserHeader],
@@ -144,6 +150,9 @@ export class ServerConfig {
       retries: e[EnvVar.UsageRetries],
       timeoutMs: e[EnvVar.UsageTimeoutMs],
     };
+    if (this.admission === AdmissionMode.TrustedProxy && this.token !== "") {
+      throw new ConfigError(`${EnvVar.HookAdmission}=${AdmissionMode.TrustedProxy} cannot be combined with ${EnvVar.HookToken}: the gateway's identity is the only credential, so unset ${EnvVar.HookToken}`);
+    }
     if (this.admission === AdmissionMode.Token && this.token === "") {
       throw new ConfigError(`${EnvVar.HookAdmission}=${AdmissionMode.Token} needs ${EnvVar.HookToken}`);
     }
