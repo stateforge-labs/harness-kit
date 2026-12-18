@@ -13,12 +13,12 @@ export interface RenderOptions {
 
 const CLAUDE_COMMAND_ONLY: ReadonlySet<string> = new Set([ClaudeHook.SessionStart, ClaudeHook.Setup]);
 const CLAUDE_WORKTREE_HOOKS: ReadonlySet<string> = new Set([ClaudeHook.WorktreeCreate, ClaudeHook.WorktreeRemove]);
-const HOOK_TIMEOUT_S = 10;
+export const HOOK_TIMEOUT_S = 10;
 const WORKTREE_HOOK_TIMEOUT_S = WORKTREE_TIMEOUT_MS / 1000;
 export const ENG_ENV_HEADERS = "ENG_PROJECT=project,ENG_AGENT_ROLE=role";
 const ENG_PRE_TOOL_MATCHER = "Agent|Bash";
 const ENG_POST_TOOL_MATCHER = "Agent";
-const ENG_HOOKS: ReadonlyArray<{ event: string; matcher?: string }> = [
+export const ENG_HOOKS: ReadonlyArray<{ event: string; matcher?: string }> = [
   { event: ClaudeHook.SessionStart },
   { event: ClaudeHook.SubagentStart },
   { event: ClaudeHook.PreToolUse, matcher: ENG_PRE_TOOL_MATCHER },
