@@ -37,5 +37,8 @@
     "url": "https://github.com/stateforge-labs/harness-kit/issues"
   },
   "author": "stateforge-labs",
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "cross-spawn": "7.1.2"
+  }
 }
