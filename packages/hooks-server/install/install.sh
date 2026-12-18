@@ -508,12 +508,14 @@ write_client_env() {
   } >"$we_new"
   if [ -f "$CLIENT_ENV" ] && [ ! -L "$CLIENT_ENV" ] && cmp -s "$we_new" "$CLIENT_ENV"; then
     say "client.env: unchanged $CLIENT_ENV"
+    safe_env_file "$CLIENT_ENV" || warn "client.env is in a directory or file that others can write, so the clients will ignore it: fix the permissions of $(dirname "$CLIENT_ENV")"
     return 0
   fi
   if [ -L "$CLIENT_ENV" ]; then rm -f "$CLIENT_ENV"; fi
   [ -d "$(dirname "$CLIENT_ENV")" ] || { mkdir -p "$(dirname "$CLIENT_ENV")" && chmod 700 "$(dirname "$CLIENT_ENV")"; }
   put_file "$we_new" "$CLIENT_ENV" 600
   say "client.env: wrote $CLIENT_ENV"
+  safe_env_file "$CLIENT_ENV" || warn "client.env is in a directory or file that others can write, so the clients will ignore it: fix the permissions of $(dirname "$CLIENT_ENV")"
 }
 
 record_file() { # <name> <content>   (writes $STATE/<name> only when it differs)
