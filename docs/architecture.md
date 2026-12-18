@@ -441,6 +441,37 @@ into another's files, imports an undeclared package, or (hooks, adapters) uses a
 - Claude's settings are only printed, because they live in dotfiles.
 - It is not the route to a machine without a checkout. That is the install bundle below (ADR 0006).
 
+### Agent and login
+
+The person logs in once. Every client call then carries the Authentik access token, which the shim fetches from a local agent and never
+from a file or a helper ([ADR 0007](decisions/0007-one-authentik-login-per-person-a-local-agent-holds-the-token.md)). The provider is the
+existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway already accepts.
+
+- **Login** (`harness-hooks login`, bundle `agent/harness-hooks.mjs`, wrapper `bin/harness-hooks`): the device authorization grant first,
+  which prints a verification URL and a user code and polls. `--browser` uses the authorization code grant with PKCE S256 and a one-shot
+  listener on `127.0.0.1:<free port>/callback`. On success it stores the refresh token, starts the agent if it is not running, and prints
+  `logged in` and the user name. It never prints a token. `harness-hooks status` reports the user and the minutes left, and
+  `harness-hooks logout` deletes the refresh token and stops the agent. The bootstrap runs the first login itself, with no helper.
+- **Agent** (`harness-hooks agent`, in the foreground; the shim starts it detached): it holds the access token in memory only. It refreshes
+  when the token has under 120 s left, stores whatever refresh token comes back, and exits after `HOOK_AGENT_IDLE_S` (default 28800 s) with
+  no request. It listens on `agent.sock` (mode 0600) in a socket directory that must be 0700, owned by the user:
+  `$XDG_RUNTIME_DIR/harness-hooks/` when `XDG_RUNTIME_DIR` is set, else `${TMPDIR:-/tmp}/harness-hooks-<uid>/`. It refuses to start if the
+  directory is not ours or not 0700, and it removes a stale socket.
+- **Refresh token storage**: the OS keyring (`secret-tool` with `service harness-hooks` and `issuer <issuer>` on Linux; `security` on macOS)
+  when the tool exists and a store and lookup round trip works; otherwise `$CONF/refresh-token`, mode 0600 in a 0700 directory, as JSON
+  `{"issuer","client_id","refresh_token"}`. `HOOK_TOKEN_STORE=file|keyring` forces one (tests).
+- **Socket protocol** (one newline-delimited JSON request per connection): `token` returns `{"ok":true,"authorization":"Bearer <jwt>","exp"}`
+  or `{"ok":false,"reason":"not_logged_in"|"refresh_failed"}`; `status` returns the user and `exp`; `set` takes the tokens from a login;
+  `forget` drops the access token, so the next `token` refreshes (the shim sends it after a 401 or 403); `stop` exits the agent.
+- **Shim order**: `HOOK_HEADERS_HELPER` from the process environment if set (developer install only); else the agent; else a static
+  `HOOK_TOKEN` only in the loopback developer setup. With no token the hook answers its fallback and shows one notice per harness session
+  (`harness-hooks: not logged in; run 'harness-hooks login'`), then never blocks.
+- **Fail open**: the login, the agent and the refresh never block a hook. The access token goes to the gateway as `authorization: Bearer`
+  and nowhere else; no token or identity is written to `client.env`, the plugin, the settings or the log.
+- **Install**: `install.sh` takes `--issuer <url>` (required) and `--client-id` (default `mcp-gateway`), writes `HOOK_AUTH_ISSUER` and
+  `HOOK_AUTH_CLIENT_ID` to `client.env`, and links `~/.local/bin/harness-hooks`. With `--login-file <f>` it runs
+  `harness-hooks login --import <f>` after the swap; the file is the bootstrap's 0600 token response, and the import deletes it.
+
 ### OHS leg: policy and usage (no login)
 
 hooks-server calls the projects-mcp OHS for the effective policy (`POST /internal/v1/agent-policy/resolve`) and reports usage
@@ -496,9 +527,10 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   installer would write is printed and left alone. It never writes `~/.claude/settings.json` unless `--claude-config-dir <dir>` names a
   directory, and then only when that file is absent or a regular file without the keys.
 - **Client config** (`$CONF/client.env`, `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks/`, override `HOOK_CLIENT_ENV`): lines `KEY=value`,
-  never sourced and never shell-expanded. The keys read are `HOOK_URL`, `HOOK_HEADERS_HELPER`, `HOOK_SHIM_ENV_HEADERS`,
-  `HOOK_SHIM_TIMEOUT_MS`, `HOOK_PLUGIN_TIMEOUT_MS` and `HOOK_RUNTIME`. A file that is a symlink, not owned by the user, or writable by a
-  group or others (or in such a directory) is ignored. The process environment wins over the file. There is no token key.
+  never sourced and never shell-expanded. The keys read are `HOOK_URL`, `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`, `HOOK_AUTH_SCOPE`,
+  `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS`, `HOOK_PLUGIN_TIMEOUT_MS` and `HOOK_RUNTIME`. A file that is a symlink, not owned by the
+  user, or writable by a group or others (or in such a directory) is ignored. The process environment wins over the file. There is no token
+  key and no identity key; `HOOK_HEADERS_HELPER` is ignored in the file ([Agent and login](#agent-and-login)).
 - **Client version**: `clientVersion()` in `packages/hooks/src/env.ts` returns the build-time `__HARNESS_HOOKS_VERSION__` (`<version>+<serial>`),
   else `<package version>+dev`. The shim and the plugin send it as `x-hook-client: harness-hooks/<clientVersion()>`. The server logs
   `client_version` and `client_skew` (true when the major or minor differs from the server's package version), both allowlisted.
