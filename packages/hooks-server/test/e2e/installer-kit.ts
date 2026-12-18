@@ -244,7 +244,7 @@ export interface Machine {
 }
 
 /** Stops the login agent of a machine (the agent exits on `stop`) and waits until its socket is gone. */
-async function stopAgent(runtime: string): Promise<void> {
+export async function stopAgent(runtime: string): Promise<void> {
   const socket = join(runtime, "harness-hooks", "agent.sock");
   await new Promise<void>((done) => {
     const timer = setTimeout(done, 2000);

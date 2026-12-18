@@ -16,6 +16,7 @@ import {
   sh,
   snapshot,
   startFront,
+  stopAgent,
 } from "./installer-kit.ts";
 
 afterAll(cleanupAll);
@@ -356,7 +357,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
   });
 });
 
-const boot = (front: { hooksUrl: string }, m: { issuer: string }, ...extra: string[]) => [BOOTSTRAP_SH, front.hooksUrl, m.issuer, ...extra];
+const boot = (front: { hooksUrl: string }, m: { issuer: string }, ...extra: string[]) => [BOOTSTRAP_SH, front.hooksUrl, "--issuer", m.issuer, ...extra];
 
 describe("e2e: the bootstrap snippet (device flow against the fake Authentik)", () => {
   test("logs in with the device flow, verifies the manifest, checks install.sh against it, runs it, and the agent holds the login", async () => {
@@ -444,10 +445,10 @@ describe("e2e: the bootstrap snippet (device flow against the fake Authentik)", 
 
   test("a plain http gateway or issuer is refused before any login request", async () => {
     const { m } = await fresh();
-    const gateway = await sh([BOOTSTRAP_SH, "http://gateway.example/hooks", m.issuer, "--apply"], m.env);
+    const gateway = await sh([BOOTSTRAP_SH, "http://gateway.example/hooks", "--issuer", m.issuer, "--apply"], m.env);
     expect(gateway.code).toBe(1);
     expect(gateway.stderr).toContain("must be https");
-    const issuer = await sh([BOOTSTRAP_SH, "https://gateway.example/hooks", "http://auth.example/application/o/mcp-gateway/", "--apply"], m.env);
+    const issuer = await sh([BOOTSTRAP_SH, "https://gateway.example/hooks", "--issuer", "http://auth.example/application/o/mcp-gateway/", "--apply"], m.env);
     expect(issuer.code).toBe(1);
     expect(issuer.stderr).toContain("issuer URL must be https");
     expect(m.authentik.requests).toHaveLength(0);
@@ -457,15 +458,27 @@ describe("e2e: the bootstrap snippet (device flow against the fake Authentik)", 
   test("a loopback-looking URL with user info (another host after @) is refused before any login request", async () => {
     const { front, m } = await fresh();
     const sneaky = front.hooksUrl.replace("http://", "http://127.0.0.1:1@");
-    const r = await sh([BOOTSTRAP_SH, sneaky, m.issuer, "--apply"], m.env);
+    const r = await sh([BOOTSTRAP_SH, sneaky, "--issuer", m.issuer, "--apply"], m.env);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("character outside");
     const sneakyIssuer = m.issuer.replace("http://", "http://127.0.0.1:1@");
-    const i = await sh([BOOTSTRAP_SH, front.hooksUrl, sneakyIssuer, "--apply"], m.env);
+    const i = await sh([BOOTSTRAP_SH, front.hooksUrl, "--issuer", sneakyIssuer, "--apply"], m.env);
     expect(i.code).toBe(1);
     expect(i.stderr).toContain("character outside");
     expect(m.authentik.requests).toHaveLength(0);
     nothingWritten(m);
+  });
+
+  test("--issuer is required, and install.sh options after it reach install.sh (--harness codex wires only Codex)", async () => {
+    const { front, m } = await fresh();
+    const none = await sh([BOOTSTRAP_SH, front.hooksUrl, "--apply"], m.env);
+    expect(none.code).toBe(1);
+    expect(none.stderr).toContain("--issuer");
+    expect(m.authentik.requests).toHaveLength(0);
+    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "--harness", "codex", "--issuer", m.issuer, "--client-id", "mcp-gateway", "--apply"], m.env);
+    expect(r.code).toBe(0);
+    expect(existsSync(join(m.home, ".codex", "hooks.json"))).toBe(true);
+    expect(existsSync(join(m.home, ".config", "opencode"))).toBe(false);
   });
 
   test("a discovery document that names another issuer stops the login before the device request", async () => {
@@ -510,6 +523,35 @@ describe.skipIf(!REAL_BUILD)("e2e: the installed shim", () => {
     expect(r.code).toBe(0);
     expect(() => JSON.parse(r.stdout)).not.toThrow();
     expect(r.stderr).toBe("");
+  });
+
+  test("with the agent stopped, the installed command starts it through bin/harness-hooks, the agent refreshes, and the server answers", async () => {
+    const { front, m } = await fresh();
+    await install(front, m);
+    await stopAgent(m.runtime);
+    const socket = join(m.runtime, "harness-hooks", "agent.sock");
+    expect(existsSync(socket)).toBe(false);
+    const refreshes = m.authentik.grants("refresh_token").length;
+    const r = await sh(["-c", `sh ${m.stateDir}/current/shim/run-shim.sh codex SessionStart`], m.env, stdinOf);
+    expect(r.code).toBe(0);
+    const answer = JSON.parse(r.stdout) as { hookSpecificOutput?: unknown; systemMessage?: string };
+    expect(answer.hookSpecificOutput).toBeDefined();
+    expect(answer.systemMessage).toBeUndefined();
+    expect(existsSync(socket)).toBe(true);
+    expect(m.authentik.grants("refresh_token").length).toBe(refreshes + 1);
+  });
+
+  test("after logout the installed command answers {} and tells the person once to log in", async () => {
+    const { front, m } = await fresh();
+    await install(front, m);
+    expect((await sh([join(m.stateDir, "current", "bin", "harness-hooks"), "logout"], m.env)).code).toBe(0);
+    const claude = `sh ${m.stateDir}/current/shim/run-shim.sh claude SessionStart`;
+    const payload = JSON.stringify({ session_id: "s-logout", hook_event_name: "SessionStart", source: "startup", cwd: "/tmp", transcript_path: "/tmp/t.jsonl" });
+    const first = await sh(["-c", claude], m.env, payload);
+    expect(JSON.parse(first.stdout)).toEqual({ systemMessage: "harness-hooks: not logged in; run 'harness-hooks login'" });
+    const second = await sh(["-c", claude], m.env, payload);
+    expect(JSON.parse(second.stdout)).toEqual({});
+    await stopAgent(m.runtime);
   });
 
   test("with the runtime gone from client.env and PATH a hook answers {} and --check reports the marker", async () => {

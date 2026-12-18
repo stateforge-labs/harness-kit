@@ -3,22 +3,35 @@
 # match a signed manifest: it verifies manifest.json against your pinned allowed_signers, checks install.sh against the
 # manifest's sha256, and only then runs it. The signature is for integrity only; the gateway still authenticates you.
 #
-#   sh install-bootstrap.sh https://<gateway>/hooks https://<authentik>/application/o/mcp-gateway/ [install.sh options, e.g. --apply]
+#   sh install-bootstrap.sh https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/ [--client-id <id>] [install.sh options, e.g. --apply]
 #
 # It logs you in with Authentik (the device flow: it prints a URL and a code, you approve in a browser), then fetches and
 # verifies the install and runs install.sh, which stores the login for the harness-hooks agent.
 # Needs curl, ssh-keygen, node or bun, and one of sha256sum, shasum or openssl. ALLOWED (default
-# ~/.config/harness-hooks/allowed_signers), HOOK_AUTH_CLIENT_ID (default mcp-gateway) and HOOK_AUTH_SCOPE (default
-# "openid profile email offline_access") may be set in the environment.
+# ~/.config/harness-hooks/allowed_signers) and HOOK_AUTH_SCOPE (default "openid profile email offline_access") may be set in
+# the environment. --client-id (default mcp-gateway) sets the OAuth client id.
 # The gateway URL and the issuer must be https; http is accepted only for 127.0.0.1 and localhost. The tokens are held in
 # files in a private temporary directory (mode 700, files 600) and are never printed; install.sh hands them to the agent,
 # and the directory is removed when the script ends.
 set -eu
 umask 077
-GW=${1:?gateway hooks URL}; ISSUER=${2:?OIDC issuer URL}; shift 2
+GW=${1:?gateway hooks URL}; shift
 GW=${GW%/}
 ALLOWED=${ALLOWED:-$HOME/.config/harness-hooks/allowed_signers}
-CLIENT_ID=${HOOK_AUTH_CLIENT_ID:-mcp-gateway}; SCOPE=${HOOK_AUTH_SCOPE:-openid profile email offline_access}
+ISSUER=; CLIENT_ID=mcp-gateway; SCOPE=${HOOK_AUTH_SCOPE:-openid profile email offline_access}
+# --issuer and --client-id are ours; every other argument is install.sh's (rotated to the end of "$@").
+n=$#
+while [ "$n" -gt 0 ]; do
+  arg=$1; shift; n=$((n - 1))
+  case $arg in
+    --issuer | --client-id)
+      [ "$n" -gt 0 ] || { echo "install-bootstrap: $arg needs a value" >&2; exit 1; }
+      if [ "$arg" = --issuer ]; then ISSUER=$1; else CLIENT_ID=$1; fi
+      shift; n=$((n - 1)) ;;
+    *) set -- "$@" "$arg" ;;
+  esac
+done
+[ -n "$ISSUER" ] || { echo "install-bootstrap: --issuer <OIDC issuer URL> is required (for example https://<authentik>/application/o/mcp-gateway/)" >&2; exit 1; }
 case $GW in
   *[!A-Za-z0-9._~:/%+-]*) echo "install-bootstrap: the gateway URL has a character outside [A-Za-z0-9._~:/%+-]" >&2; exit 1 ;;
 esac
