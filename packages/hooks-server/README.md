@@ -115,9 +115,14 @@ The installer reads `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `CODEX_HOME` for the
 | Command | What it does |
 | --- | --- |
 | `bun scripts/install.ts claude` | Prints the `hooks` block for Claude Code's `settings.json`. It is never written, because those settings live in your dotfiles. Every hook gets a 10 s timeout, and the two worktree hooks get 60 s |
+| `--hook-set all` or `eng` | `all` (the default) prints every event, as above. `eng` prints only the five command hooks of the engineering set (SessionStart, SubagentStart, PreToolUse on `Agent\|Bash`, PostToolUse on `Agent`, SubagentStop), each running the TypeScript shim with a 10 s timeout. `eng` needs `--url` and `--headers-helper`. `--hook-set`, `--headers-helper` and `--env-headers` are accepted only for `claude` |
+| `--headers-helper <cmd>` | A command that prints the identity headers as a JSON object (`HOOK_HEADERS_HELPER`). The shim runs it as one command string with `sh -c`, so arguments are allowed inside the string (quote any path that has a space). It is added to the command hooks the block prints; with `--hook-set all` that is SessionStart and Setup, and the http hooks carry no helper. It needs the TypeScript shim, so `--shim curl` and `--socket` are refused with it |
+| `--env-headers <ENV=claim,...>` | With `--hook-set eng`, replaces the default `ENG_PROJECT=project,ENG_AGENT_ROLE=role` (`HOOK_SHIM_ENV_HEADERS`), which sends those env vars as `x-hook-<claim>` headers. Each ENV name is upper case and each claim is lower case, up to 32 characters of `a-z`, `0-9`, `_` and `-` |
 | `bun scripts/install.ts codex [--apply] [--codex-home <dir>]` | Codex `hooks.json`, with command hooks that run the shim |
 | `bun scripts/install.ts opencode [--apply] [--config-dir <dir>]` | Bundles the plugin into one file, `plugins/harness-hooks.js`. It removes an older `harness-hooks.ts` |
 | `bun scripts/install.ts service [--apply] [--unit-dir <dir>] [--no-systemctl]` | The systemd user unit that runs this server |
+
+A flag value may not start with `--`, and an unknown option (including `--flag=value` style) or a repeated `--hook-set`, `--headers-helper`, `--env-headers` or `--url` is refused with an `install:` message.
 
 `claude` and `codex` register one shim per hook event. `--shim auto|curl|ts` chooses it: the curl shim, a POSIX sh script written to `--shim-dir`
 (default `$XDG_STATE_HOME/harness-hooks/bin`) as `harness-hooks-<harness>.sh`, is the default when curl 7.55.0 or later is on PATH; the TypeScript shim
@@ -139,6 +144,14 @@ keeps the TypeScript shim, which cannot reach a socket, so `--socket` with `--sh
 
 `claude`, `codex` and `service` take `--url <base>` (default `http://127.0.0.1:8787`) and write it into the config. `opencode` ignores
 `--url`, because the plugin reads `HOOK_URL` from OpenCode's environment.
+
+The `eng` set is for the gateway. The launcher sets `ENG_PROJECT` and `ENG_AGENT_ROLE` in the environment of each agent, and the shim sends them to the server as the `project` and `role` claims:
+
+```sh
+bun scripts/install.ts claude --hook-set eng --url https://hooks.example.internal --headers-helper "$HOME/bin/eng-headers"
+```
+
+The helper prints a JSON object such as `{"x-eng-uid":"<uid>"}`, and the shim caches it on disk until its `exp`. Merge the printed block into `settings.json` by hand, as for the other sets.
 
 Nothing changes without `--apply`. An existing file with different content is never replaced; merge it by hand. The plugin bundle is the
 installer's own file, so the installer updates it.

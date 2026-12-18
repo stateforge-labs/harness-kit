@@ -19,6 +19,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added `HOOK_ADMISSION`, the identity header settings, `HOOK_CLAIMS` and `HOOK_BUDGET_MS`.
 - Added a policy layer (`HOOK_POLICY_URL`): an HTTP rules provider with a per-user cache and last-good fallback, and data-driven checks on `Agent`, `Bash` and `mcp__*` calls.
 - Added an HTTP usage report: join of agent events, allow-listed records, bounded queue, retry.
+- Added `install.ts claude --hook-set eng` with `--headers-helper` and `--env-headers`: a Claude Code block of five command hooks that run the TypeScript shim with the helper and the `ENG_PROJECT`/`ENG_AGENT_ROLE` headers.
 - Added `HOOK_LOG_FILE=-` (log to stdout), a Dockerfile (`deploy/docker/Dockerfile`) and CI jobs that build the image on merge requests and publish semver tags on the default branch.
 - Aligned the policy and usage contract with the policy service: gateway tool prefixes, skill-name guides, UUID uids, a `200` usage answer with a required `idempotency-key`, and fail-open on `404`, `403` and `422`.
 
