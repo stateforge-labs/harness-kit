@@ -80,7 +80,7 @@ lint:shell:
   needs: []
   script:
     - shellcheck --version
-    - shellcheck ci/*.sh ci/lib/*.sh packages/hooks-server/install/*.sh packages/hooks-server/scripts/*.sh docs/install-bootstrap.sh
+    - shellcheck ci/*.sh ci/lib/*.sh packages/hooks-server/install/*.sh packages/hooks-server/install/harness-hooks packages/hooks-server/scripts/*.sh docs/install-bootstrap.sh
 
 lint:typecheck:
   extends: .bun
