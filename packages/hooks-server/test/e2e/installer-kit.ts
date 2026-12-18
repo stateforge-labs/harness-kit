@@ -11,6 +11,8 @@ import { startServer, type RunningServer } from "./harness.ts";
 const SERVER_DIR = join(import.meta.dir, "..", "..");
 const BUILD_SCRIPT = join(SERVER_DIR, "scripts", "build-install.ts");
 export const INSTALL_SH = join(SERVER_DIR, "install", "install.sh");
+/** The folder of the `bun` that PATH names (CI installs it with npm, so process.execPath is `.../bun/bin/bun.exe`, a name install.sh does not take). */
+const RUNTIME_DIR = dirname(Bun.which("bun") ?? process.execPath);
 export const BOOTSTRAP_SH = join(SERVER_DIR, "..", "..", "docs", "install-bootstrap.sh");
 export const REAL_BUILD = existsSync(BUILD_SCRIPT);
 export const PRINCIPAL = "harness-hooks-release";
@@ -254,7 +256,7 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
     confDir,
     env: {
       HOME: home,
-      PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+      PATH: `${bin}:${RUNTIME_DIR}:/usr/bin:/bin`,
       TMPDIR: temp("installer-tmp"),
       LANG: "C",
     },

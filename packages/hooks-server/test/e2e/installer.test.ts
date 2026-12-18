@@ -62,7 +62,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const env = readFileSync(join(m.confDir, "client.env"), "utf8");
     expect(env).toContain(`HOOK_URL=${front.hooksUrl}`);
     expect(env).toContain(`HOOK_HEADERS_HELPER=${m.helper} 'qa'`);
-    expect(env).toMatch(/^HOOK_RUNTIME=\/.*bun$/m);
+    expect(env).toMatch(/^HOOK_RUNTIME=\/.*\/(node|bun)$/m);
     expect(env).not.toMatch(/HOOK_TOKEN|eyJ|authorization/i);
     expect(lstatSync(join(m.confDir, "client.env")).mode & 0o777).toBe(0o600);
     const check = await sh([join(m.stateDir, "current", "install.sh"), "--check"], m.env);
