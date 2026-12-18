@@ -1,0 +1,45 @@
+{
+  "sha256": "3d707b5adc84a93272fd10a6cc6a2c6999762e88afda31c5a16e533d32a11e96",
+  "ttl_s": 300,
+  "layers": ["base", "team"],
+  "contexts": {
+    "session_start": "Platform rules: delegate reads to a reader agent and keep briefs short.",
+    "subagent_start": "Platform subagent rules: return a short structured result."
+  },
+  "roles": {
+    "reader": {
+      "models": ["haiku"],
+      "efforts": ["low", "medium"],
+      "max_brief_chars": 2000
+    },
+    "architect": {
+      "models": ["opus"],
+      "needs_owner_ok": true
+    },
+    "lead": {
+      "subagent_types": ["reader"]
+    }
+  },
+  "child_agents": [
+    {
+      "id": "claude-account",
+      "launcher": "^claude\\b",
+      "account": "--account work",
+      "forbid": "--dangerously-skip-permissions",
+      "message": "Launch Claude only with the work account."
+    }
+  ],
+  "domains": {
+    "billing": {
+      "route": "/billing",
+      "tool_prefixes": ["mcp__billing__"],
+      "guides": ["docs/billing.md"],
+      "kind": "specialist"
+    },
+    "crm": {
+      "route": "/crm",
+      "tool_prefixes": ["mcp__crm__"],
+      "kind": "coordinator"
+    }
+  }
+}
