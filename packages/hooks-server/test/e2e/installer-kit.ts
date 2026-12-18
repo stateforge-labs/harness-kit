@@ -1,0 +1,330 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, lstatSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { startGatewayProxy, type GatewayProxy } from "./gateway-proxy.ts";
+import { startServer, type RunningServer } from "./harness.ts";
+
+/** Helpers for the install.sh e2e tests: a signed bundle, a switchable front door, a temp HOME and stub harnesses. */
+
+const SERVER_DIR = join(import.meta.dir, "..", "..");
+const BUILD_SCRIPT = join(SERVER_DIR, "scripts", "build-install.ts");
+export const INSTALL_SH = join(SERVER_DIR, "install", "install.sh");
+export const BOOTSTRAP_SH = join(SERVER_DIR, "..", "..", "docs", "install-bootstrap.sh");
+export const REAL_BUILD = existsSync(BUILD_SCRIPT);
+export const PRINCIPAL = "harness-hooks-release";
+export const NAMESPACE = "harness-hooks-install";
+const FAKE_JWT = "eyJhbGciOiJub25lIn0.eyJleHAiOjk5OTk5OTk5OTl9.c2lnbmF0dXJl";
+
+const cleanups: Array<() => unknown> = [];
+export async function cleanupAll(): Promise<void> {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+}
+export function temp(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `${prefix}-`));
+  cleanups.push(() => {
+    try {
+      chmodRecursive(dir, 0o755);
+    } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+function chmodRecursive(path: string, mode: number): void {
+  const st = lstatSync(path);
+  if (st.isSymbolicLink()) return;
+  if (st.isDirectory()) {
+    chmodSync(path, mode);
+    for (const e of readdirSync(path)) chmodRecursive(join(path, e), mode);
+  }
+}
+
+const sha = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const run = (cmd: string[], opts: { cwd?: string } = {}) => {
+  const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", ...opts });
+  if (r.exitCode !== 0) throw new Error(`${cmd.join(" ")} failed: ${r.stderr.toString()}`);
+  return r.stdout.toString();
+};
+
+export interface SigningKey {
+  priv: string;
+  /** An allowed_signers line for this key. */
+  line(principal?: string, namespaces?: string): string;
+}
+export function makeKey(): SigningKey {
+  const dir = temp("installer-key");
+  const priv = join(dir, "key");
+  run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", priv, "-C", "test"]);
+  const [type, blob] = readFileSync(`${priv}.pub`, "utf8").trim().split(" ");
+  return { priv, line: (principal = PRINCIPAL, namespaces = NAMESPACE) => `${principal} namespaces="${namespaces}" ${type} ${blob}\n` };
+}
+
+export interface BundleOptions {
+  serial: number;
+  /** Days until `not_after`; negative gives an expired manifest. */
+  days?: number;
+  key?: SigningKey | null;
+  namespace?: string;
+  /** Runs after the build and before the signature. */
+  edit?: (dir: string) => void;
+  /** Runs after the signature. */
+  afterSign?: (dir: string) => void;
+}
+
+const STUB_FILES: Record<string, string> = {
+  "shim/run-shim.sh": "#!/bin/sh\necho '{}'\n",
+  "shim/hook-shim.mjs": "// stub shim\n",
+  "opencode/loader.js": "// stub loader\n",
+  "opencode/harness-hooks.js": "// stub plugin\n",
+  "codex/hooks.json.tmpl": '{\n  "hooks": {\n    "SessionStart": [{ "hooks": [{ "type": "command", "command": "sh @STATE@/current/shim/run-shim.sh codex SessionStart" }] }]\n  }\n}\n',
+  "claude-marketplace/.claude-plugin/marketplace.json": '{ "name": "harness-hooks", "plugins": [{ "name": "harness-hooks", "source": "./harness-hooks" }] }\n',
+  "claude-marketplace/harness-hooks/.claude-plugin/plugin.json": '{ "name": "harness-hooks", "version": "0.4.0+@SERIAL@" }\n',
+};
+
+/** Builds a signed bundle: the real build-install.ts when it exists, otherwise a small stand-in with the same layout. */
+export function buildBundle(o: BundleOptions): string {
+  const dir = temp("installer-bundle");
+  rmSync(dir, { recursive: true });
+  if (REAL_BUILD) {
+    run(["bun", BUILD_SCRIPT, "--out", dir, "--serial", String(o.serial), "--commit", "a".repeat(40)], { cwd: SERVER_DIR });
+  } else {
+    mkdirSync(dir, { recursive: true });
+    const files: Record<string, string> = { "install.sh": readFileSync(INSTALL_SH, "utf8") };
+    for (const [p, body] of Object.entries(STUB_FILES)) files[p] = body.replace("@SERIAL@", String(o.serial));
+    files["opencode/harness-hooks.js"] += `// serial ${o.serial}\n`;
+    for (const [p, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, p)), { recursive: true });
+      writeFileSync(join(dir, p), body);
+    }
+    writeManifest(dir, o, files);
+  }
+  const manifestPath = join(dir, "manifest.json");
+  const m = JSON.parse(readFileSync(manifestPath, "utf8"));
+  if (o.days !== undefined) {
+    m.not_after = new Date(Date.now() + o.days * 86_400_000).toISOString();
+    writeFileSync(manifestPath, `${JSON.stringify(m, null, 2)}\n`);
+  }
+  o.edit?.(dir);
+  if (o.key !== null && o.key !== undefined) {
+    rmSync(join(dir, "manifest.json.sig"), { force: true });
+    run(["ssh-keygen", "-q", "-Y", "sign", "-n", o.namespace ?? NAMESPACE, "-f", o.key.priv, manifestPath]);
+  }
+  o.afterSign?.(dir);
+  return dir;
+}
+
+function writeManifest(dir: string, o: BundleOptions, files: Record<string, string>): void {
+  const manifest = {
+    schema: 1,
+    name: "harness-hooks",
+    version: "0.4.0",
+    serial: o.serial,
+    commit: "a".repeat(40),
+    built_at: new Date().toISOString(),
+    not_after: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+    files: Object.entries(files)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([path, body]) => ({ path, sha256: sha(body), size: Buffer.byteLength(body) })),
+  };
+  writeFileSync(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+/** The address the machine knows. It forwards to whatever is plugged in, so a new serial can appear at the same HOOK_URL. */
+export interface Front {
+  readonly base: string;
+  /** `${base}/hooks`: the value of HOOK_URL. */
+  readonly hooksUrl: string;
+  /** Plugs a bundle in: a real server and the gateway stand-in in front of it. */
+  plug(bundleDir: string): Promise<void>;
+  unplug(): Promise<void>;
+  /** Rewrites the body of one install path on its way out (a tampered download). */
+  tamper(path: string | null, body?: string): void;
+  /** Answers 502 for these install paths. */
+  fail(paths: string[]): void;
+  /** Delays every manifest answer. */
+  delayMs: number;
+  requests: string[];
+}
+
+export async function startFront(): Promise<Front> {
+  let gw: GatewayProxy | undefined;
+  let srv: RunningServer | undefined;
+  let tamperPath: string | null = null;
+  let tamperBody = "";
+  let failing: string[] = [];
+  const state = { delayMs: 0 };
+  const requests: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      requests.push(`${req.method} ${url.pathname}`);
+      if (!gw) return new Response("down", { status: 502 });
+      const rel = url.pathname.replace(/^\/hooks\/install\//, "");
+      if (failing.includes(rel)) return new Response("fail", { status: 502 });
+      if (state.delayMs && rel === "manifest.json") await Bun.sleep(state.delayMs);
+      const headers = new Headers(req.headers);
+      headers.delete("host");
+      const upstream = await fetch(`${gw.base}${url.pathname}${url.search}`, {
+        method: req.method,
+        headers,
+        body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+        redirect: "manual",
+      }).catch(() => undefined);
+      if (!upstream) return new Response("down", { status: 502 });
+      const out = new Headers(upstream.headers);
+      out.delete("content-encoding");
+      out.delete("content-length");
+      if (tamperPath !== null && rel === tamperPath && upstream.status === 200) return new Response(tamperBody, { status: 200, headers: out });
+      return new Response(req.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: out });
+    },
+  });
+  const unplug = async () => {
+    await gw?.stop();
+    await srv?.stop();
+    gw = undefined;
+    srv = undefined;
+  };
+  cleanups.push(async () => {
+    await unplug();
+    await server.stop(true);
+  });
+  const base = `http://127.0.0.1:${server.port}`;
+  return {
+    base,
+    hooksUrl: `${base}/hooks`,
+    async plug(bundleDir) {
+      await unplug();
+      srv = await startServer({ [EnvVar.HookAdmission]: "trusted-proxy", [EnvVar.HookInstallDir]: bundleDir });
+      gw = startGatewayProxy({ target: srv.base });
+    },
+    unplug,
+    tamper(path, body = "") {
+      tamperPath = path;
+      tamperBody = body;
+    },
+    fail(paths) {
+      failing = paths;
+    },
+    get delayMs() {
+      return state.delayMs;
+    },
+    set delayMs(v: number) {
+      state.delayMs = v;
+    },
+    requests,
+  };
+}
+
+export interface Machine {
+  home: string;
+  /** Directory of the stub `claude`, `codex`, `opencode` and the fake helper. */
+  bin: string;
+  stateDir: string;
+  confDir: string;
+  env: Record<string, string>;
+  helper: string;
+  claudeLog: string;
+  signers(...keys: SigningKey[]): void;
+}
+
+/** A temp HOME with stub harnesses on PATH that record their arguments, and a fake header helper. */
+export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machine {
+  const home = temp("installer-home");
+  const bin = temp("installer-bin");
+  const claudeLog = join(bin, "calls.log");
+  for (const name of harnesses) {
+    writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> '${claudeLog}'\nprintf 'cfg=%s\\n' "\${CLAUDE_CONFIG_DIR:-}" >> '${claudeLog}'\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  const helper = join(bin, "fake-helper");
+  writeFileSync(helper, `#!/bin/sh\nprintf '{"authorization":"Bearer ${FAKE_JWT}","x-eng-uid":"fake-%s"}\\n' "\${1:-none}"\n`);
+  chmodSync(helper, 0o755);
+  const confDir = join(home, ".config", "harness-hooks");
+  mkdirSync(confDir, { recursive: true, mode: 0o700 });
+  chmodSync(confDir, 0o700);
+  return {
+    home,
+    bin,
+    helper,
+    claudeLog,
+    stateDir: join(home, ".local", "share", "harness-hooks"),
+    confDir,
+    env: {
+      HOME: home,
+      PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+      TMPDIR: temp("installer-tmp"),
+      LANG: "C",
+    },
+    signers(...keys) {
+      writeFileSync(join(confDir, "allowed_signers"), keys.map((k) => k.line()).join(""), { mode: 0o644 });
+    },
+  };
+}
+
+export interface Ran {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export async function sh(args: string[], env: Record<string, string>, stdin?: string): Promise<Ran> {
+  const proc = Bun.spawn(["sh", ...args], { env, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  return { code: await proc.exited, stdout, stderr };
+}
+
+export function installArgs(front: Front, m: Machine, extra: string[] = [], script = INSTALL_SH): string[] {
+  return [script, "--url", front.hooksUrl, "--helper", m.helper, "--identity", "qa", ...extra];
+}
+
+export const install = (front: Front, m: Machine, extra: string[] = ["--apply"], script = INSTALL_SH) => sh(installArgs(front, m, extra, script), m.env);
+
+/** Every file under a directory with its mtime and size: a second run that writes nothing leaves this unchanged. */
+export function snapshot(root: string): string {
+  const rows: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir).sort()) {
+      const p = join(dir, name);
+      const st = lstatSync(p);
+      rows.push(`${p} ${st.isSymbolicLink() ? "link" : st.isDirectory() ? "dir" : `file ${st.size}`} ${st.mtimeMs}`);
+      if (st.isDirectory()) walk(p);
+    }
+  };
+  if (existsSync(root)) walk(root);
+  return rows.join("\n");
+}
+
+export function filesUnder(root: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      const st = lstatSync(p);
+      if (st.isDirectory()) walk(p);
+      else if (st.isFile()) out.push(p);
+    }
+  };
+  if (existsSync(root)) walk(root);
+  return out;
+}
+
+export const serialOf = (m: Machine): string | undefined => {
+  try {
+    return Bun.spawnSync(["readlink", join(m.stateDir, "current")]).stdout.toString().trim().split("/").pop();
+  } catch {
+    return undefined;
+  }
+};
+
+export async function eventuallyTrue(check: () => boolean, ms = 15_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("condition not met in time");
+    await Bun.sleep(50);
+  }
+}
+
+export { existsSync, statSync, readFileSync, writeFileSync, join };
