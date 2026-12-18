@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { createConnection } from "node:net";
+import { startFakeAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
 import { startGatewayProxy, type GatewayProxy } from "./gateway-proxy.ts";
 import { startServer, type RunningServer } from "./harness.ts";
 
@@ -17,7 +19,6 @@ export const BOOTSTRAP_SH = join(SERVER_DIR, "..", "..", "docs", "install-bootst
 export const REAL_BUILD = existsSync(BUILD_SCRIPT);
 export const PRINCIPAL = "harness-hooks-release";
 export const NAMESPACE = "harness-hooks-install";
-const FAKE_JWT = "eyJhbGciOiJub25lIn0.eyJleHAiOjk5OTk5OTk5OTl9.c2lnbmF0dXJl";
 
 const cleanups: Array<() => unknown> = [];
 export async function cleanupAll(): Promise<void> {
@@ -222,17 +223,40 @@ export async function startFront(): Promise<Front> {
 
 export interface Machine {
   home: string;
-  /** Directory of the stub `claude`, `codex`, `opencode` and the fake helper. */
+  /** Directory of the stub `claude`, `codex`, `opencode`. */
   bin: string;
   stateDir: string;
   confDir: string;
   env: Record<string, string>;
-  helper: string;
+  /** The fake Authentik the machine logs in with, and its issuer (the value of `--issuer`). */
+  authentik: FakeAuthentik;
+  issuer: string;
+  /** `XDG_RUNTIME_DIR` of the machine: the login agent's socket directory is under it. */
+  runtime: string;
+  /** True once an install with `--apply` succeeded, so the login agent holds the login and later runs do not need a login file. */
+  logged: boolean;
+  /** A new 0600 login file ({access_token, refresh_token, expires_in}) from the fake Authentik, as the bootstrap writes it. */
+  loginFile(): string;
+  /** The access and refresh tokens the fake Authentik issued so far. */
+  issued(): { access: string[]; refresh: string[] };
   claudeLog: string;
   signers(...keys: SigningKey[]): void;
 }
 
-/** A temp HOME with stub harnesses on PATH that record their arguments, and a fake header helper. */
+/** Stops the login agent of a machine (the agent exits on `stop`) and waits until its socket is gone. */
+async function stopAgent(runtime: string): Promise<void> {
+  const socket = join(runtime, "harness-hooks", "agent.sock");
+  await new Promise<void>((done) => {
+    const timer = setTimeout(done, 2000);
+    const c = createConnection(socket, () => c.write('{"op":"stop"}\n'));
+    c.on("close", () => (clearTimeout(timer), done()));
+    c.on("error", () => (clearTimeout(timer), done()));
+  });
+  const end = Date.now() + 2000;
+  while (existsSync(socket) && Date.now() < end) await Bun.sleep(25);
+}
+
+/** A temp HOME with stub harnesses on PATH that record their arguments, a fake Authentik and the runtime dir of a login agent. */
 export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machine {
   const home = temp("installer-home");
   const bin = temp("installer-bin");
@@ -241,16 +265,27 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
     writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> '${claudeLog}'\nprintf 'cfg=%s\\n' "\${CLAUDE_CONFIG_DIR:-}" >> '${claudeLog}'\n`);
     chmodSync(join(bin, name), 0o755);
   }
-  const helper = join(bin, "fake-helper");
-  writeFileSync(helper, `#!/bin/sh\nprintf '{"authorization":"Bearer ${FAKE_JWT}","x-eng-uid":"fake-%s"}\\n' "\${1:-none}"\n`);
-  chmodSync(helper, 0o755);
+  const authentik = startFakeAuthentik({ deviceIntervalS: 1 });
+  cleanups.push(() => authentik.stop());
+  const runtime = temp("installer-run");
+  chmodSync(runtime, 0o700);
+  cleanups.push(() => stopAgent(runtime));
   const confDir = join(home, ".config", "harness-hooks");
   mkdirSync(confDir, { recursive: true, mode: 0o700 });
   chmodSync(confDir, 0o700);
-  return {
+  const machine: Machine = {
     home,
     bin,
-    helper,
+    authentik,
+    issuer: authentik.issuer,
+    runtime,
+    logged: false,
+    loginFile() {
+      const file = join(temp("installer-login"), "login.json");
+      writeFileSync(file, JSON.stringify(authentik.mint()), { mode: 0o600 });
+      return file;
+    },
+    issued: () => ({ access: [...authentik.issued.access], refresh: [...authentik.issued.refresh] }),
     claudeLog,
     stateDir: join(home, ".local", "share", "harness-hooks"),
     confDir,
@@ -259,11 +294,16 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
       PATH: `${bin}:${RUNTIME_DIR}:/usr/bin:/bin`,
       TMPDIR: temp("installer-tmp"),
       LANG: "C",
+      XDG_RUNTIME_DIR: runtime,
+      HOOK_TOKEN_STORE: "file",
+      HOOK_AGENT_IDLE_S: "300",
+      HOOK_AUTH_POLL_SCALE: "0.01",
     },
     signers(...keys) {
       writeFileSync(join(confDir, "allowed_signers"), keys.map((k) => k.line()).join(""), { mode: 0o644 });
     },
   };
+  return machine;
 }
 
 export interface Ran {
@@ -278,11 +318,18 @@ export async function sh(args: string[], env: Record<string, string>, stdin?: st
   return { code: await proc.exited, stdout, stderr };
 }
 
+/** Until a first install succeeded the run gets a login file (the bootstrap's way in); after it the login agent has the login. */
 export function installArgs(front: Front, m: Machine, extra: string[] = [], script = INSTALL_SH): string[] {
-  return [script, "--url", front.hooksUrl, "--helper", m.helper, "--identity", "qa", ...extra];
+  const login = !m.logged && !extra.includes("--login-file") ? ["--login-file", m.loginFile()] : [];
+  return [script, "--url", front.hooksUrl, "--issuer", m.issuer, ...login, ...extra];
 }
 
-export const install = (front: Front, m: Machine, extra: string[] = ["--apply"], script = INSTALL_SH) => sh(installArgs(front, m, extra, script), m.env);
+export async function install(front: Front, m: Machine, extra: string[] = ["--apply"], script = INSTALL_SH): Promise<Ran> {
+  const args = installArgs(front, m, extra, script);
+  const r = await sh(args, m.env);
+  if (r.code === 0 && extra.includes("--apply") && args.includes("--login-file")) m.logged = true;
+  return r;
+}
 
 /** Every file under a directory with its mtime and size: a second run that writes nothing leaves this unchanged. */
 export function snapshot(root: string): string {

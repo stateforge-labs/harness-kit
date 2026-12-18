@@ -512,7 +512,7 @@ import_login() {
   fi
   il_out=$TMP/import.out
   if HOOK_RUNTIME=$RT HOOK_CLIENT_ENV=$CLIENT_ENV sh "$il_cmd" login --import "$LOGIN_FILE" >"$il_out" 2>&1; then
-    say "login: $(cat "$il_out")"
+    while IFS= read -r il_line || [ -n "$il_line" ]; do say "login: $il_line"; done <"$il_out"
   else
     warn "login: could not store the login: $(cat "$il_out"). Run 'harness-hooks login'."
     IMPORT_FAILED=1

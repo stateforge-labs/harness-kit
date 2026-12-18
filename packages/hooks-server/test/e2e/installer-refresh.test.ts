@@ -45,6 +45,29 @@ describe("e2e: install.sh --refresh (G11.7, G11.8)", () => {
     expect(updates(m)).toEqual([UPDATE]);
   });
 
+  test("the refresh gets its token from the login agent: the gateway sees a bearer the fake Authentik issued, and no login file is read", async () => {
+    const { front, m } = await installed(1);
+    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    const r = await sh(refreshArgs(m, "--apply", "--quiet"), m.env);
+    expect({ code: r.code, err: r.stderr }).toEqual({ code: 0, err: "" });
+    expect(serialOf(m)).toBe("2");
+    expect(m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);
+  });
+
+  test("a refresh with no login (the agent has none) is skipped quietly, leaves no stamp, and changes nothing", async () => {
+    const { front, m } = await installed(1);
+    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    const out = await sh([join(m.stateDir, "current", "bin", "harness-hooks"), "logout"], m.env);
+    expect(out.code).toBe(0);
+    const before = snapshot(m.stateDir);
+    const r = await sh(refreshArgs(m, "--apply"), m.env);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("not logged in; skipped");
+    expect(serialOf(m)).toBe("1");
+    expect(snapshot(m.stateDir)).toBe(before);
+    expect(existsSync(join(m.stateDir, "refresh.stamp"))).toBe(false);
+  });
+
   test("the update runs with the Claude config directory that install.sh was given", async () => {
     const dir = "agent-claude";
     const front = await startFront();
@@ -152,7 +175,7 @@ describe("e2e: install.sh --refresh, --check and --rollback trust only what the 
     const envFile = join(m.confDir, "client.env");
     writeFileSync(envFile, readFileSync(envFile, "utf8").replace(/^HOOK_RUNTIME=.*$/m, `HOOK_RUNTIME=${evil}`), { mode: 0o600 });
     chmodSync(m.confDir, 0o777);
-    const env = { ...m.env, HOOK_URL: front.hooksUrl, HOOK_HEADERS_HELPER: m.helper };
+    const env = { ...m.env, HOOK_URL: front.hooksUrl };
     const refreshed = await sh(refreshArgs(m, "--apply", "--quiet"), env);
     expect(existsSync(ran)).toBe(false);
     expect(refreshed.code).toBe(0);

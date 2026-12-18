@@ -94,9 +94,8 @@ add("shim/hook-shim.mjs", shimBundle);
 add("opencode/harness-hooks.js", await bundle(sources.opencode));
 await copy("opencode/loader.js", sources.loader);
 await copy("bin/harness-hooks", sources.wrapper);
-// TODO(g12 merge): the agent entry comes with g12/agent; until it is merged the bundle is built without it.
-if (existsSync(sources.agent)) add("agent/harness-hooks.mjs", await bundle(sources.agent));
-else console.error(`build-install: warning: ${sources.agent} is missing; the bundle has no login agent`);
+if (!existsSync(sources.agent)) fail(`${sources.agent} is missing`);
+add("agent/harness-hooks.mjs", await bundle(sources.agent));
 
 const codexHooks: Record<string, unknown[]> = {};
 const claudeHooks: Record<string, unknown[]> = {};
