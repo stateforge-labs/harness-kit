@@ -32,6 +32,14 @@ export const EnvVar = {
   Runtime: "HOOK_RUNTIME",
   RefreshIntervalS: "HOOK_REFRESH_INTERVAL_S",
   RefreshRetryS: "HOOK_REFRESH_RETRY_S",
+  AuthIssuer: "HOOK_AUTH_ISSUER",
+  AuthClientId: "HOOK_AUTH_CLIENT_ID",
+  AuthScope: "HOOK_AUTH_SCOPE",
+  AgentIdleS: "HOOK_AGENT_IDLE_S",
+  TokenStore: "HOOK_TOKEN_STORE",
+  AuthPollScale: "HOOK_AUTH_POLL_SCALE",
+  XdgRuntimeDir: "XDG_RUNTIME_DIR",
+  Tmpdir: "TMPDIR",
   CodexHome: "CODEX_HOME",
   HeadersHelper: "HOOK_HEADERS_HELPER",
   HeadersHelperTimeoutMs: "HOOK_HEADERS_HELPER_TIMEOUT_MS",
@@ -124,6 +132,9 @@ const CLIENT_ENV_KEYS: ReadonlySet<string> = new Set([
   EnvVar.ShimTimeoutMs,
   EnvVar.PluginTimeoutMs,
   EnvVar.Runtime,
+  EnvVar.AuthIssuer,
+  EnvVar.AuthClientId,
+  EnvVar.AuthScope,
 ]);
 const CLIENT_ENV_DIR = "harness-hooks";
 const CLIENT_ENV_NAME = "client.env";

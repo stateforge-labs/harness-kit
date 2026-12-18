@@ -1,0 +1,20 @@
+#!/bin/sh
+# A stand-in for libsecret's secret-tool for the login tests: one file per issuer under $FAKE_KEYRING_DIR.
+# FAKE_KEYRING_BROKEN=lookup makes lookup fail (a keyring whose round trip does not work); =all makes every command fail.
+set -eu
+dir="${FAKE_KEYRING_DIR:?FAKE_KEYRING_DIR is not set}"
+command="$1"
+shift
+issuer=""
+for arg in "$@"; do issuer="$arg"; done
+key=$(printf '%s' "$issuer" | tr -c 'A-Za-z0-9' '_')
+case "${FAKE_KEYRING_BROKEN:-}" in
+all) exit 1 ;;
+lookup) [ "$command" = lookup ] && exit 1 ;;
+esac
+case "$command" in
+store) cat >"$dir/$key" ;;
+lookup) [ -f "$dir/$key" ] && cat "$dir/$key" ;;
+clear) rm -f "$dir/$key" ;;
+*) exit 2 ;;
+esac
