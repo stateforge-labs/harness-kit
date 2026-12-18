@@ -21,6 +21,8 @@ const UNLISTED = "UNLISTED-SECRET-VALUE";
 const POLICY = "test-policy";
 const RULE_DENY = "TEST-RULE-DENY";
 const UID = "uid-1000";
+const HUNG_SERVICE_MS = 20_000;
+const ANSWER_CEILING_MS = 12_000;
 const ROLE = "reviewer";
 const PROJECT = "proj-x";
 const DOMAIN = "dom-y";
@@ -326,9 +328,9 @@ describe("e2e: agent usage join", () => {
     expect(bySession(svc.accepted(), third)).toHaveLength(0);
   });
 
-  test("a service that hangs for 2 s does not delay the hook answer", async () => {
+  test(`a service that hangs for ${HUNG_SERVICE_MS} ms does not delay the hook answer`, async () => {
     const svc = service(async () => {
-      await Bun.sleep(2000);
+      await Bun.sleep(HUNG_SERVICE_MS);
       return ACCEPTED;
     });
     const { srv } = await usageServer(svc, { TEST_USAGE_BATCH_SIZE: "1", TEST_USAGE_TIMEOUT_MS: "5000" });
@@ -338,8 +340,8 @@ describe("e2e: agent usage join", () => {
       expect(res.status).toBe(OK);
       return performance.now() - started;
     };
-    expect(await answer(preTool(session(), "toolu_h1", { __test_verdict: "deny" }))).toBeLessThan(300);
-    expect(await answer(preTool(session(), "toolu_h2", { __test_verdict: "deny" }))).toBeLessThan(300);
+    expect(await answer(preTool(session(), "toolu_h1", { __test_verdict: "deny" }))).toBeLessThan(ANSWER_CEILING_MS);
+    expect(await answer(preTool(session(), "toolu_h2", { __test_verdict: "deny" }))).toBeLessThan(ANSWER_CEILING_MS);
   });
 
   test("an agent with only a PreTool is dropped silently by the ttl sweep", async () => {

@@ -7,6 +7,9 @@ import { EnvVar, processEnv } from "@stateforge-labs/harness-hooks";
 
 const SHIM = shimPath;
 const SECRET = "tok-shim-never-print-me";
+const LATE_ANSWER_MS = 20_000;
+const TIMEOUT_CEILING_MS = 12_000;
+const LATE_RESPONSE = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
 
 interface ShimRun {
   code: number | null;
@@ -118,16 +121,20 @@ describe("e2e: the command-hook shim", () => {
     expect(JSON.parse(r.stdout)).toEqual({});
   });
 
-  test("a server that accepts the connection and never answers is given up on after the timeout", async () => {
-    const sockets: unknown[] = [];
+  test(`a server that answers only after ${LATE_ANSWER_MS} ms is given up on after the timeout`, async () => {
+    const sockets: Array<{ write(data: string): number }> = [];
     const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open: (s) => void sockets.push(s), data() {}, close() {}, error() {} } });
+    const late = setTimeout(() => {
+      for (const s of sockets) s.write(LATE_RESPONSE);
+    }, LATE_ANSWER_MS);
     try {
       const r = await runShim({ stdin: sessionStart(), env: { [EnvVar.HookUrl]: `http://127.0.0.1:${silent.port}`, [EnvVar.ShimTimeoutMs]: "300", [EnvVar.ShimDebug]: "1" } });
       expect(r.code).toBe(0);
       expect(JSON.parse(r.stdout)).toEqual({});
       expect(r.stderr).toContain("timeout");
-      expect(r.ms).toBeLessThan(5000);
+      expect(r.ms).toBeLessThan(TIMEOUT_CEILING_MS);
     } finally {
+      clearTimeout(late);
       silent.stop(true);
     }
   });

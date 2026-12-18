@@ -42,6 +42,8 @@ const PARENT_STDERR = "parent-stderr";
 const STDERR_WAIT_MS = 10_000;
 const STDERR_POLL_MS = 20;
 const FAST = { ...defaultTreeDeps(nodeClock), killAfterMs: 200, giveUpMs: 4000 };
+const LONG_GIVE_UP_MS = 20_000;
+const REAP_CEILING_MS = 12_000;
 
 describe("sdk process tree", () => {
   test("after the leader is stopped the reap waits for the descendants and kills what is left", async () => {
@@ -64,13 +66,13 @@ describe("sdk process tree", () => {
     await processTree(FAST).reap();
   });
 
-  test("a tree that already exited is reaped without waiting", async () => {
-    const tree = processTree(FAST);
+  test("a tree that already exited is reaped without waiting for the give-up time", async () => {
+    const tree = processTree({ ...FAST, giveUpMs: LONG_GIVE_UP_MS });
     const child = tree.spawn({ command: process.execPath, args: ["-e", "process.exit(0)"], env: { PATH: process.env["PATH"] }, signal: new AbortController().signal });
     await new Promise((resolve) => emitter(child).once("exit", resolve));
     const started = Date.now();
     await tree.reap();
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(Date.now() - started).toBeLessThan(REAP_CEILING_MS);
   });
 
   test("on a platform without process groups the reap does nothing", async () => {

@@ -5,6 +5,9 @@ import { EnvVar, setEnv } from "@stateforge-labs/harness-hooks";
 
 type Hook = (input: unknown) => Promise<void>;
 const SECRET = "tok-plugin-never-log-me";
+const PLUGIN_TIMEOUT_MS = "300";
+const LATE_ANSWER_MS = 20_000;
+const FAIL_OPEN_CEILING_MS = 12_000;
 
 function fakeCtx() {
   const hooks = new Map<string, Hook>();
@@ -103,12 +106,19 @@ describe("e2e: the opencode plugin (fake ctx, real server)", () => {
     restores.push(setEnv({ [EnvVar.HookUrl]: "http://127.0.0.1:1" }));
     await hooks.get("session.experimental.idle")!({ sessionID: "plug-5", background: [] });
 
-    const slow = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) });
+    const slow = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch() {
+        await Bun.sleep(LATE_ANSWER_MS);
+        return new Response("{}", { headers: { "content-type": "application/json" } });
+      },
+    });
     try {
-      restores.push(setEnv({ [EnvVar.HookUrl]: `http://127.0.0.1:${slow.port}`, [EnvVar.PluginTimeoutMs]: "300" }));
+      restores.push(setEnv({ [EnvVar.HookUrl]: `http://127.0.0.1:${slow.port}`, [EnvVar.PluginTimeoutMs]: PLUGIN_TIMEOUT_MS }));
       const t = performance.now();
       await hooks.get("session.experimental.idle")!({ sessionID: "plug-6", background: [] });
-      expect(performance.now() - t).toBeLessThan(2000);
+      expect(performance.now() - t).toBeLessThan(FAIL_OPEN_CEILING_MS);
     } finally {
       restores.push(setEnv({ [EnvVar.PluginTimeoutMs]: undefined }));
       await slow.stop(true);

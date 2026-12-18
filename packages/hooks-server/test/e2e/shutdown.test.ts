@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { startServer } from "./harness.ts";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
 
+const STALL_GRACE_MS = 1000;
+const SHUTDOWN_CEILING_MS = 4000;
+
 const post = (base: string, id: string) =>
   fetch(`${base}/hook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hook_event_name: "Stop", session_id: id }) });
 
@@ -96,7 +99,7 @@ describe("e2e: shutdown on a signal", () => {
   });
 
   test("a request that never finishes is closed after the grace period: exit 1, log still flushed", async () => {
-    const srv = await startServer({ [EnvVar.HookShutdownGraceMs]: "400" });
+    const srv = await startServer({ [EnvVar.HookShutdownGraceMs]: String(STALL_GRACE_MS) });
     const sock = await Bun.connect({ hostname: "127.0.0.1", port: srv.port, socket: { data() {}, error() {}, close() {} } });
     try {
       expect((await post(srv.base, "stall-ok")).status).toBe(200);
@@ -107,7 +110,7 @@ describe("e2e: shutdown on a signal", () => {
       const took = performance.now() - started;
       expect(code).toBe(1);
       expect(took).toBeGreaterThan(300);
-      expect(took).toBeLessThan(4000);
+      expect(took).toBeLessThan(SHUTDOWN_CEILING_MS);
       expect(ids(await Bun.file(srv.logFile).text())).toContain("stall-ok");
     } finally {
       sock.end();

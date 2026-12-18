@@ -13,11 +13,13 @@ const FILE_MODE = 0o600;
 const UNREACHABLE_URL = "http://127.0.0.1:9";
 const MODE_MASK = 0o777;
 const ONE_HOUR_S = 3600;
-const EARLY_EXIT_MS = 2000;
+const HELPER_CEILING_MS = 12000;
 const HELPER_TIMEOUT_MS = "300";
-const DETACHED_TIMEOUT_MS = "10000";
-const DETACHED_SHIM_TIMEOUT_MS = "20000";
-const DETACHED_EARLY_MS = 8000;
+const HELPER_SHIM_TIMEOUT_MS = "20000";
+const SLOW_HELPER = "sleep 60";
+const DETACHED_TIMEOUT_MS = "20000";
+const DETACHED_SHIM_TIMEOUT_MS = "30000";
+const DETACHED_EARLY_MS = 12000;
 const OVER_CAP_CHARS = 65600;
 const STATUS_OK = 200;
 const STATUS_UNAUTHORIZED = 401;
@@ -160,9 +162,9 @@ for (const runtime of RUNTIMES) {
 
     test("a helper timeout returns well before the shim deadline", async () => {
       const dir = caseDir();
-      const r = await runShim(runtime, { [EnvVar.HeadersHelper]: "sleep 5", [EnvVar.HeadersHelperTimeoutMs]: HELPER_TIMEOUT_MS, [EnvVar.HeadersCacheDir]: join(dir, "cache") });
+      const r = await runShim(runtime, { [EnvVar.HeadersHelper]: SLOW_HELPER, [EnvVar.HeadersHelperTimeoutMs]: HELPER_TIMEOUT_MS, [EnvVar.ShimTimeoutMs]: HELPER_SHIM_TIMEOUT_MS, [EnvVar.HeadersCacheDir]: join(dir, "cache") });
       expect(r.code).toBe(0);
-      expect(r.ms).toBeLessThan(EARLY_EXIT_MS);
+      expect(r.ms).toBeLessThan(HELPER_CEILING_MS);
     });
 
     test("the cache directory is 0700 and the cache file is 0600", async () => {

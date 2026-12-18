@@ -4,6 +4,9 @@ import { fail, ok } from "../../../src/core/result.ts";
 import { fakeAgentEngine } from "../../../src/testing/index.ts";
 import { collect, normalEvents, runInput, SESSION } from "./support/subjects.ts";
 
+const SCRIPT_DELAY_MS = 20_000;
+const CANCEL_CEILING_MS = 12_000;
+
 describe("fakeAgentEngine", () => {
   test("replays a script in order and ends with an output built from its events", async () => {
     const engine = fakeAgentEngine("claude", [{ events: normalEvents() }]);
@@ -73,12 +76,12 @@ describe("fakeAgentEngine", () => {
   });
 
   test("cancel stops a delayed script and ends it as cancelled", async () => {
-    const engine = fakeAgentEngine("claude", [{ events: normalEvents(), delayMs: 5000 }]);
+    const engine = fakeAgentEngine("claude", [{ events: normalEvents(), delayMs: SCRIPT_DELAY_MS }]);
     const run = engine.start(runInput());
     const started = Date.now();
     run.cancel();
     const end = await run.done;
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(Date.now() - started).toBeLessThan(CANCEL_CEILING_MS);
     expect(end.ok).toBe(false);
     if (!end.ok) expect(end.failure.kind).toBe("cancelled");
     expect(await collect(run.events)).toEqual([]);

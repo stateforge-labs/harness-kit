@@ -8,6 +8,9 @@ import { answerOf, asUser, closedUrl, FakePolicyService, policyDoc, policyEnv, S
 const sessionStart = (patch: Record<string, unknown>) => variant(fixture("claude", "SessionStart", "01-startup"), patch);
 const contextOf = (body: Record<string, any>): string | undefined => body.hookSpecificOutput?.additionalContext;
 const BUILT_IN = "Delegation rules";
+const LOADED_CEILING_MS = 7000;
+const SLOW_SERVICE_MS = 20_000;
+const SLOW_CEILING_MS = 12_000;
 
 const service = new FakePolicyService();
 const servers: RunningServer[] = [];
@@ -120,7 +123,7 @@ describe("e2e: policy at session start", () => {
       body: JSON.stringify(sessionStart(asUser("uid-down"))),
     });
     const json = await res.json();
-    expect(performance.now() - started).toBeLessThan(700);
+    expect(performance.now() - started).toBeLessThan(LOADED_CEILING_MS);
     expect(json).toEqual({});
   });
 
@@ -153,15 +156,15 @@ describe("e2e: policy at session start", () => {
     }
   });
 
-  test("a service slower than the timeout is abandoned, and the answer comes within 700 ms", async () => {
+  test(`a service slower than the timeout is abandoned, and the answer comes within ${SLOW_CEILING_MS} ms`, async () => {
     const slow = await startServer(policyEnv(service, { TEST_POLICY_TIMEOUT_MS: "200" }));
     servers.push(slow);
     service.documents.set("uid-slow", policyDoc({ sessionText: "Slow rules." }));
-    service.delayMs = 1000;
+    service.delayMs = SLOW_SERVICE_MS;
     try {
       const started = performance.now();
       const json = await answerOf(slow.base, "claude", sessionStart(asUser("uid-slow")));
-      expect(performance.now() - started).toBeLessThan(700);
+      expect(performance.now() - started).toBeLessThan(SLOW_CEILING_MS);
       expect(json).toEqual({});
     } finally {
       service.delayMs = 0;

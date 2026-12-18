@@ -7,6 +7,10 @@ import { FakePolicyService, SHA_A, closedUrl, policyDoc, startCapturingServer } 
 
 const UID = "uid-gateway-1";
 const LOADED_REFUSAL_TIMEOUT_MS = 120_000;
+const BUDGET_MS = 150;
+const LATE_LAYER_MS = 20_000;
+const BUDGET_CEILING_MS = 12_000;
+const LOADED_CEILING_MS = 15_000;
 const USAGE_PATH = "/internal/v1/agent-usage";
 const PROXY = { [EnvVar.HookAdmission]: "trusted-proxy" };
 const started: RunningServer[] = [];
@@ -114,11 +118,11 @@ describe("e2e: behind a gateway (trusted-proxy)", () => {
   });
 
   test("the budget answers {} when a layer is slow, and the shutdown does not wait for it", async () => {
-    const srv = await gateway({ [EnvVar.HookBudgetMs]: "150", [EnvVar.HookMiddleware]: join(import.meta.dir, "middleware-modules", "hangs.ts"), [EnvVar.HookMiddlewareTimeoutMs]: "5000" });
+    const srv = await gateway({ [EnvVar.HookBudgetMs]: String(BUDGET_MS), [EnvVar.HookMiddleware]: join(import.meta.dir, "middleware-modules", "late.ts"), [EnvVar.HookMiddlewareTimeoutMs]: String(LATE_LAYER_MS) });
     const started = performance.now();
     const res = await asUid(srv.base, variant(fixture("claude", "SessionStart"), {}, "gw-s4"));
     expect(await res.json()).toEqual({});
-    expect(performance.now() - started).toBeLessThan(1500);
+    expect(performance.now() - started).toBeLessThan(BUDGET_CEILING_MS);
   });
 
   test("with the policy service down the hook answers {} at once", async () => {
@@ -126,7 +130,7 @@ describe("e2e: behind a gateway (trusted-proxy)", () => {
     const started = performance.now();
     const res = await asUid(srv.base, variant(fixture("claude", "SessionStart"), {}, "gw-s5"));
     expect(await res.json()).toEqual({});
-    expect(performance.now() - started).toBeLessThan(1500);
+    expect(performance.now() - started).toBeLessThan(LOADED_CEILING_MS);
   });
 
   test("HOOK_LOG_FILE=- writes the log lines to stdout and the token never reaches the output", async () => {

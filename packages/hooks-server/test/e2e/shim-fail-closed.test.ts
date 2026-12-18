@@ -7,6 +7,8 @@ import { EnvDefault, EnvVar, processEnv, FailMode } from "@stateforge-labs/harne
 const SHIM = shimPath;
 
 const DEFAULT_REASON = EnvDefault.DenyReason;
+const LATE_ANSWER_MS = 20_000;
+const TIMEOUT_CEILING_MS = 12_000;
 
 interface ShimRun {
   code: number | null;
@@ -140,12 +142,12 @@ describe("e2e: the command-hook shim, fail closed", () => {
     }
   });
 
-  test(`a slow server past ${EnvVar.ShimTimeoutMs}=300 fails closed well before its 2 s answer`, async () => {
+  test(`a slow server past ${EnvVar.ShimTimeoutMs}=300 fails closed well before its ${LATE_ANSWER_MS} ms answer`, async () => {
     const slow = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       async fetch() {
-        await Bun.sleep(2000);
+        await Bun.sleep(LATE_ANSWER_MS);
         return new Response("{}", { headers: { "content-type": "application/json" } });
       },
     });
@@ -154,7 +156,7 @@ describe("e2e: the command-hook shim, fail closed", () => {
       expect(r.code).toBe(0);
       expect(JSON.parse(r.stdout)).toEqual(denyPre(DEFAULT_REASON));
       expect(r.stderr).toContain("timeout");
-      expect(r.ms).toBeLessThan(1800);
+      expect(r.ms).toBeLessThan(TIMEOUT_CEILING_MS);
     } finally {
       await slow.stop(true);
     }

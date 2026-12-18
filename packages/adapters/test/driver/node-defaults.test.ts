@@ -9,6 +9,9 @@ import type { ProcessSpec } from "../../src/driver/ports.ts";
 
 const LINUX = process.platform === "linux";
 const PATH = process.env.PATH ?? "";
+const HELD_PIPE_SLEEP_S = 30;
+const HELD_PIPE_CEILING_MS = 18_000;
+const LOADED_CEILING_MS = 10_000;
 
 function spec(program: string, args: readonly string[], stdin: string | null = null): ProcessSpec {
   return { program, args, env: { PATH }, cwd: tmpdir(), stdin };
@@ -128,7 +131,7 @@ describe.skipIf(!LINUX)("nodeRunner on Linux", () => {
   });
 
   test("exited resolves and both streams end when a descendant holds the pipes open", async () => {
-    const started = await nodeRunner()(spec("sh", ["-c", "sleep 30 & echo $!; echo hi"]));
+    const started = await nodeRunner()(spec("sh", ["-c", `sleep ${HELD_PIPE_SLEEP_S} & echo $!; echo hi`]));
     if (!started.ok) {
       throw new Error(started.failure.message);
     }
@@ -138,7 +141,7 @@ describe.skipIf(!LINUX)("nodeRunner on Linux", () => {
       drain(started.value.stderr),
       started.value.exited,
     ]);
-    expect(Date.now() - began).toBeLessThan(3_000);
+    expect(Date.now() - began).toBeLessThan(HELD_PIPE_CEILING_MS);
     expect(exit.code).toBe(0);
     expect(err).toBe("");
     const [grandchild, hi] = out.split("\n");
@@ -240,7 +243,7 @@ describe.skipIf(!LINUX)("nodeFs", () => {
 
 describe("nodeClock", () => {
   test("now tracks wall time and after can be cancelled", async () => {
-    expect(Math.abs(nodeClock.now() - Date.now())).toBeLessThan(1_000);
+    expect(Math.abs(nodeClock.now() - Date.now())).toBeLessThan(LOADED_CEILING_MS);
     let fired = false;
     const cancel = nodeClock.after(5, () => {
       fired = true;

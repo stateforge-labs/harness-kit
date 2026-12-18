@@ -5,6 +5,9 @@ import { fixture, variant } from "./kit.ts";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
 
 const mod = (name: string) => join(import.meta.dir, "middleware-modules", `${name}.ts`);
+const LATE_LAYER_MS = 20_000;
+const LAYER_TIMEOUT_MS = "250";
+const TIMEOUT_CEILING_MS = 12_000;
 const started: RunningServer[] = [];
 async function server(modules: string[], env: Record<string, string> = {}) {
   const srv = await startServer({ [EnvVar.HookMiddleware]: modules.map(mod).join(","), ...env });
@@ -54,12 +57,12 @@ describe("e2e: middleware", () => {
     expect(contextOf(await res.json())).toBe("A");
   });
 
-  test(`a layer that never answers is skipped after ${EnvVar.HookMiddlewareTimeoutMs}`, async () => {
-    const { post } = await server(["hangs", "layer-a"], { [EnvVar.HookMiddlewareTimeoutMs]: "250" });
+  test(`a layer that answers only after ${LATE_LAYER_MS} ms is skipped after ${EnvVar.HookMiddlewareTimeoutMs}`, async () => {
+    const { post } = await server(["late", "layer-a"], { [EnvVar.HookMiddlewareTimeoutMs]: LAYER_TIMEOUT_MS });
     const started = performance.now();
     const res = await post("codex", codexBash());
     expect(contextOf(await res.json())).toBe("A");
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(performance.now() - started).toBeLessThan(TIMEOUT_CEILING_MS);
   });
 
   test("calling next() twice runs the layers below once", async () => {

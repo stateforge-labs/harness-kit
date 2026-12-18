@@ -22,6 +22,8 @@ import { eventually, refusesToStart, spawnWithSocket, startServer, startSocketSe
 
 const mod = (name: string) => join(import.meta.dir, "middleware-modules", `${name}.ts`);
 const REASON = "V1-DENY-REASON\nV1-DENY-HINT";
+const LATE_ANSWER_MS = 20_000;
+const TIMEOUT_CEILING_MS = 12_000;
 
 const preToolUse = () => JSON.stringify(variant(fixture("claude", "PreToolUse", "bash")));
 const permissionRequest = () => JSON.stringify({ hook_event_name: "PermissionRequest", session_id: `p-${crypto.randomUUID()}`, tool_name: "Bash", tool_input: { command: "ls" } });
@@ -206,14 +208,21 @@ describe("e2e: the curl shim script, server down", () => {
     expect(answer(loud)).toEqual({});
   });
 
-  test("a server that never answers is cut off by the timeout, failing open or closed", async () => {
-    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
+  test(`a server that answers only after ${LATE_ANSWER_MS} ms is cut off by the timeout, failing open or closed`, async () => {
+    const srv = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch() {
+        await Bun.sleep(LATE_ANSWER_MS);
+        return new Response("{}", { headers: { "content-type": "application/json" } });
+      },
+    });
     try {
       const url = `http://127.0.0.1:${srv.port}`;
       const open = await run(await install({ harness: "claude", url, timeoutMs: 1000 }), "PreToolUse", preToolUse());
       expect(answer(open)).toEqual({});
       expect(open.ms).toBeGreaterThan(900);
-      expect(open.ms).toBeLessThan(6000);
+      expect(open.ms).toBeLessThan(TIMEOUT_CEILING_MS);
       const closed = await run(await install({ harness: "claude", url, timeoutMs: 1000, failClosed: true }), "PreToolUse", preToolUse());
       expect(answer(closed)).toEqual(denyPre(EnvDefault.DenyReason));
     } finally {

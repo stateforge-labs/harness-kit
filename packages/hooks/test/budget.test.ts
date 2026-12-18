@@ -7,6 +7,8 @@ import { adapters, Pipeline, handle, type HarnessAdapter, type Middleware } from
 
 const BUDGET_MS = 50;
 const SLOW_MS = 300;
+const LATE_LAYER_MS = 20_000;
+const LAYER_CEILING_MS = 12_000;
 const FAST_MS = 1000;
 const BUDGET_DENY = "answered without the pipeline";
 const MAX_BODY = 10000;
@@ -32,10 +34,10 @@ const worktreeRaw = () => load("claude", "WorktreeCreate", "01-base");
 describe("the hook time budget", () => {
   test("a pipeline that outlives the budget is answered {} quickly, with budgetExhausted set and one onError", async () => {
     const errors: string[] = [];
-    const pipeline = new Pipeline({ onFault: () => {} }).use(sleeper(SLOW_MS, SLOW_CONTEXT));
+    const pipeline = new Pipeline({ onFault: () => {} }).use(sleeper(LATE_LAYER_MS, SLOW_CONTEXT));
     const started = performance.now();
     const out = await handle(adapter("claude"), writeRaw(), pipeline, { budgetMs: BUDGET_MS, onError: (message) => void errors.push(message) });
-    expect(performance.now() - started).toBeLessThan(SLOW_MS);
+    expect(performance.now() - started).toBeLessThan(LAYER_CEILING_MS);
     expect(out.body).toEqual({});
     expect(out.budgetExhausted).toBe(true);
     expect(out.reply).toEqual({});

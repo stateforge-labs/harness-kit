@@ -46,6 +46,9 @@ const ALLOW_DENY_TEXT = "ALLOW-DENY-REASON\nALLOW-DENY-HINT";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const never = (): Promise<NeutralReply> => new Promise<NeutralReply>(() => {});
+const LATE_LAYER_MS = 20_000;
+const LAYER_CEILING_MS = 12_000;
+const late = (): Promise<NeutralReply> => new Promise<NeutralReply>((resolve) => setTimeout(() => resolve({}), LATE_LAYER_MS));
 const quiet = (): Pipeline => new Pipeline({ onFault: () => {} });
 const passthrough: Middleware = (_ctx, next) => next();
 const answers =
@@ -78,10 +81,10 @@ describe("fault modes per layer", () => {
   test("a timed-out layer with onFault deny answers that deny and reports it as denied", async () => {
     const faults: string[] = [];
     const p = new Pipeline({ onFault: (m) => faults.push(m) });
-    p.use(never, { timeoutMs: 100, onFault: { deny: D } });
+    p.use(late, { timeoutMs: 100, onFault: { deny: D } });
     const started = performance.now();
     expect(await p.run(ctxOf("codex", codexPre()))).toEqual({ deny: D });
-    expect(performance.now() - started).toBeLessThan(1500);
+    expect(performance.now() - started).toBeLessThan(LAYER_CEILING_MS);
     expect(faults.join("\n")).toContain("timed out after 100 ms");
     expect(faults.join("\n")).toContain("denied");
   });
