@@ -2,11 +2,15 @@ import { encodeHookOutput, type HookOutputRules } from "../../src/adapters/hook-
 import { output as claudeOutput } from "../../src/adapters/claude/output.ts";
 import { output as codexOutput } from "../../src/adapters/codex/output.ts";
 import { Harness } from "../../src/core/event.ts";
-import { shimEnv } from "../../src/env.ts";
+import { shimEnv, type ShimEnv } from "../../src/env.ts";
+import { envClaimHeaders, forgetHelperHeaders, helperHeaders } from "./headers.ts";
+import { BEARER_PREFIX, HEADER_AUTHORIZATION, HEADER_CONTENT_TYPE, HELPER_FAILED, JSON_CONTENT_TYPE, TIMEOUT_ERROR_NAME } from "./headers-constants.ts";
 
 const HARNESS_FLAG = "--harness";
 const HARNESS_PATTERN = /^[a-z0-9-]+$/;
 const OK = 200;
+const UNAUTHORIZED = 401;
+const FORBIDDEN = 403;
 const EMPTY = "{}";
 const USAGE = `usage: hook-shim.ts ${HARNESS_FLAG} <${Object.values(Harness).join("|")}>`;
 const OUTPUT_RULES: Readonly<Record<string, HookOutputRules>> = { [Harness.Claude]: claudeOutput, [Harness.Codex]: codexOutput };
@@ -26,19 +30,32 @@ async function readStdin(): Promise<string> {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-async function ask(harness: string, body: string): Promise<string> {
-  const env = shimEnv();
+async function requestHeaders(env: ShimEnv, deadline: number): Promise<Headers> {
+  const headers = new Headers({ [HEADER_CONTENT_TYPE]: JSON_CONTENT_TYPE });
+  if (env.token) headers.set(HEADER_AUTHORIZATION, `${BEARER_PREFIX}${env.token}`);
+  if (env.headersHelper) {
+    const extra = await helperHeaders(env, deadline);
+    if (!extra) throw new ShimFailure(HELPER_FAILED);
+    for (const [name, value] of Object.entries(extra)) headers.set(name, value);
+  }
+  for (const [name, value] of Object.entries(envClaimHeaders(env))) headers.set(name, value);
+  return headers;
+}
+
+async function ask(harness: string, env: ShimEnv, body: string, deadline: number): Promise<string> {
+  const headers = await requestHeaders(env, deadline);
   let res: Response;
   try {
     res = await fetch(`${env.url}/hook/${harness}`, {
       method: "POST",
-      headers: { "content-type": "application/json", ...(env.token ? { authorization: `Bearer ${env.token}` } : {}) },
+      headers,
       body,
-      signal: AbortSignal.timeout(env.timeoutMs),
+      signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())),
     });
   } catch (err) {
-    throw new ShimFailure(err instanceof Error && err.name === "TimeoutError" ? "timeout" : "server unreachable");
+    throw new ShimFailure(err instanceof Error && err.name === TIMEOUT_ERROR_NAME ? "timeout" : "server unreachable");
   }
+  if (res.status === UNAUTHORIZED || res.status === FORBIDDEN) await forgetHelperHeaders(env);
   if (res.status !== OK) throw new ShimFailure(`server answered ${res.status}`);
   const text = (await res.text()).trim();
   let parsed: unknown;
@@ -51,10 +68,9 @@ async function ask(harness: string, body: string): Promise<string> {
   return text;
 }
 
-function fallback(harness: string, body: string): string {
-  const env = shimEnv();
+function fallback(harness: string, body: string, env: ShimEnv | undefined): string {
   const rules = OUTPUT_RULES[harness];
-  if (!env.failClosed || !rules) return EMPTY;
+  if (!env?.failClosed || !rules) return EMPTY;
   let payload: unknown;
   try {
     payload = JSON.parse(body);
@@ -73,13 +89,15 @@ if (!harness || !HARNESS_PATTERN.test(harness)) {
 
 let body = "";
 let out: string;
+let env: ShimEnv | undefined;
 try {
+  env = shimEnv();
+  const deadline = Date.now() + env.timeoutMs;
   body = await readStdin();
-  out = await ask(harness, body);
+  out = await ask(harness, env, body, deadline);
 } catch (err) {
-  out = fallback(harness, body);
-  const env = shimEnv();
-  if (env.debug) console.error(`hook-shim: failing ${env.failClosed ? "closed" : "open"} (${err instanceof ShimFailure ? err.message : "unexpected error"})`);
+  out = fallback(harness, body, env);
+  if (env?.debug) console.error(`hook-shim: failing ${env.failClosed ? "closed" : "open"} (${err instanceof ShimFailure ? err.message : "unexpected error"})`);
 }
 await new Promise<void>((done) => process.stdout.write(`${out}\n`, () => done()));
 process.exit(0);
