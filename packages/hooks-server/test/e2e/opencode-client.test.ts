@@ -14,6 +14,7 @@ const LOADER = join(import.meta.dir, "..", "..", "..", "hooks", "clients", "open
 const FAIL_OPEN_CEILING_MS = 5_000;
 const setEnv = (values: Record<string, string | undefined>): (() => void) => setKnownEnv(values as Partial<Record<EnvVarName, string | undefined>>);
 const DAY_S = 86_400;
+const RETRY_S = 900;
 const jwt = `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.s`;
 
 const root = mkdtempSync(join(tmpdir(), "oc-client-"));
@@ -199,38 +200,51 @@ describe("e2e: the refresh trigger in the plugin setup", () => {
     const current = join(data, "harness-hooks", "current");
     mkdirSync(current, { recursive: true });
     writeFileSync(join(current, "install.sh"), body, { mode: 0o600 });
-    return join(data, "harness-hooks", "refresh.stamp");
+    return join(data, "harness-hooks");
   }
 
   test("a missing stamp starts install.sh --refresh --apply --quiet detached, without waiting", async () => {
     const { data } = sandbox();
     const out = join(root, `refresh-${crypto.randomUUID()}`);
-    const stamp = installAt(data, `sleep 2\necho "$@" > ${out}\n`);
+    const state = installAt(data, `sleep 2\necho "$@" > ${out}\n`);
     const { ctx } = fakeCtx();
     await plugin.setup(ctx as never);
-    expect(existsSync(stamp)).toBe(true);
+    expect(existsSync(join(state, "refresh.attempt"))).toBe(true);
+    expect(existsSync(join(state, "refresh.stamp"))).toBe(false);
     expect(existsSync(out)).toBe(false);
     await eventually(async () => (existsSync(out) ? true : undefined));
     expect(readFileSync(out, "utf8").trim()).toBe("--refresh --apply --quiet");
   });
 
-  test("a fresh stamp does not start it again, an old stamp or a short interval does", async () => {
+  test("a refresh that reached the server (stamp) holds the interval; an attempt that did not holds only the short retry", async () => {
     const { data } = sandbox();
     const runs = join(root, `runs-${crypto.randomUUID()}`);
-    const stamp = installAt(data, `echo run >> ${runs}\n`);
+    const state = installAt(data, `echo run >> ${runs}\n`);
+    const attempt = join(state, "refresh.attempt");
+    const stamp = join(state, "refresh.stamp");
+    const ago = (seconds: number) => new Date(Date.now() - seconds * 1000);
     const { ctx } = fakeCtx();
     await plugin.setup(ctx as never);
     await eventually(async () => (lines(runs) === 1 ? true : undefined));
     await plugin.setup(ctx as never);
     await Bun.sleep(400);
     expect(lines(runs)).toBe(1);
-    const old = new Date(Date.now() - (DAY_S + 60) * 1000);
-    utimesSync(stamp, old, old);
+    // the refresh found no server: no stamp, so after the retry time it runs again, a day later or not
+    utimesSync(attempt, ago(RETRY_S + 60), ago(RETRY_S + 60));
     await plugin.setup(ctx as never);
     await eventually(async () => (lines(runs) === 2 ? true : undefined));
-    restores.push(setEnv({ [EnvVar.RefreshIntervalS]: "0" }));
+    // a refresh that reached the server wrote the stamp: the retry time alone no longer starts one
+    writeFileSync(stamp, "");
+    utimesSync(attempt, ago(RETRY_S + 60), ago(RETRY_S + 60));
+    await plugin.setup(ctx as never);
+    await Bun.sleep(400);
+    expect(lines(runs)).toBe(2);
+    utimesSync(stamp, ago(DAY_S + 60), ago(DAY_S + 60));
     await plugin.setup(ctx as never);
     await eventually(async () => (lines(runs) === 3 ? true : undefined));
+    restores.push(setEnv({ [EnvVar.RefreshIntervalS]: "0" }));
+    await plugin.setup(ctx as never);
+    await eventually(async () => (lines(runs) === 4 ? true : undefined));
   });
 
   test("with no install.sh in current it starts nothing and leaves no stamp", async () => {
@@ -239,5 +253,6 @@ describe("e2e: the refresh trigger in the plugin setup", () => {
     const { ctx } = fakeCtx();
     await plugin.setup(ctx as never);
     expect(existsSync(join(data, "harness-hooks", "refresh.stamp"))).toBe(false);
+    expect(existsSync(join(data, "harness-hooks", "refresh.attempt"))).toBe(false);
   });
 });

@@ -24,16 +24,26 @@ usable() {
   case $1 in /*) [ -f "$1" ] && [ -x "$1" ] ;; *) return 1 ;; esac
 }
 
+# True when the file is missing or older than the given number of seconds (rounded up to whole minutes).
+older_than() { # <file> <seconds>
+  [ -f "$1" ] || return 0
+  [ -n "$(find "$1" -prune -mmin "+$((($2 + 59) / 60))" -print 2>/dev/null)" ]
+}
+
+# Two stamps. refresh.stamp is touched by install.sh --refresh once it got an answer from the server: it holds the 24 h
+# interval. refresh.attempt is touched here when a refresh starts: it holds a short retry, so a server that is down does
+# not start a refresh at every session, and one that is back is tried again within minutes, not after a day.
 maybe_refresh() {
   [ "$event" = SessionStart ] && [ -f "$state/current/install.sh" ] || return 0
   interval=${HOOK_REFRESH_INTERVAL_S:-86400}
   case $interval in '' | *[!0-9]*) interval=86400 ;; esac
-  stamp=$state/refresh.stamp
-  if [ "$interval" -gt 0 ] && [ -f "$stamp" ]; then
-    minutes=$(((interval + 59) / 60))
-    [ -n "$(find "$stamp" -prune -mmin "+$minutes" -print 2>/dev/null)" ] || return 0
+  retry=${HOOK_REFRESH_RETRY_S:-900}
+  case $retry in '' | *[!0-9]*) retry=900 ;; esac
+  if [ "$interval" -gt 0 ]; then
+    older_than "$state/refresh.stamp" "$interval" || return 0
+    older_than "$state/refresh.attempt" "$retry" || return 0
   fi
-  : >"$stamp" 2>/dev/null || return 0
+  : >"$state/refresh.attempt" 2>/dev/null || return 0
   if command -v setsid >/dev/null 2>&1; then
     (setsid sh "$state/current/install.sh" --refresh --apply --quiet) </dev/null >/dev/null 2>&1 &
   else

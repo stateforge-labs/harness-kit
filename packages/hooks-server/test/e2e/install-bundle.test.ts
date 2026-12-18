@@ -305,7 +305,7 @@ describe("e2e: run-shim.sh", () => {
     expect(first.ms).toBeLessThan(DETACH_DEADLINE_MS);
     expect(JSON.stringify(JSON.parse(first.stdout))).toContain("additionalContext");
     expect(first.stderr).toBe("");
-    expect((await stat(join(m.state, "refresh.stamp"))).isFile()).toBe(true);
+    expect((await stat(join(m.state, "refresh.attempt"))).isFile()).toBe(true);
     expect(await Bun.file(log).exists()).toBe(false);
 
     const second = await run(["sh", join(dir, "run-shim.sh"), "claude", "SessionStart"], payload, env);

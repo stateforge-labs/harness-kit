@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REAL_BUILD, buildBundle, cleanupAll, eventuallyTrue, install, makeKey, makeMachine, serialOf, sh, snapshot, startFront, type Front, type Machine } from "./installer-kit.ts";
 
@@ -95,6 +95,10 @@ describe("e2e: install.sh --refresh (G11.7, G11.8)", () => {
       expect({ name, code: r.code }).toEqual({ name, code: 1 });
       if (error) expect({ name, err: r.stderr }).toEqual({ name, err: expect.stringMatching(error) });
       expect({ name, serial: serialOf(m) }).toEqual({ name, serial: "2" });
+      // a refresh that got an answer from the server counts for the day, even when it refused the bundle; a dead server does not
+      const stamp = join(m.stateDir, "refresh.stamp");
+      expect({ name, stamp: existsSync(stamp) }).toEqual({ name, stamp: name !== "server down" });
+      rmSync(stamp, { force: true });
       expect(snapshot(m.stateDir)).toBe(before);
       expect(updates(m)).toEqual([]);
     }
@@ -135,6 +139,65 @@ describe("e2e: install.sh --refresh (G11.7, G11.8)", () => {
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("no safe client.env");
     expect(serialOf(m)).toBe("1");
+  });
+});
+
+describe("e2e: install.sh --refresh, --check and --rollback trust only what the clients trust", () => {
+  test("a client.env in a directory others can write is not read for HOOK_RUNTIME: the named runtime never runs", async () => {
+    const { front, m } = await installed(1);
+    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    const ran = join(m.home, "evil-ran");
+    const evil = join(m.bin, "evil-runtime");
+    writeFileSync(evil, `#!/bin/sh\ntouch '${ran}'\nexit 1\n`, { mode: 0o755 });
+    const envFile = join(m.confDir, "client.env");
+    writeFileSync(envFile, readFileSync(envFile, "utf8").replace(/^HOOK_RUNTIME=.*$/m, `HOOK_RUNTIME=${evil}`), { mode: 0o600 });
+    chmodSync(m.confDir, 0o777);
+    const env = { ...m.env, HOOK_URL: front.hooksUrl, HOOK_HEADERS_HELPER: m.helper };
+    const refreshed = await sh(refreshArgs(m, "--apply", "--quiet"), env);
+    expect(existsSync(ran)).toBe(false);
+    expect(refreshed.code).toBe(0);
+    expect(serialOf(m)).toBe("2");
+    const checked = await sh([join(m.stateDir, "current", "install.sh"), "--check"], env);
+    expect(existsSync(ran)).toBe(false);
+    expect(checked.code).toBe(1);
+    expect(checked.stdout).toContain("client.env");
+  });
+
+  test("an allowed_signers outside the default path is recorded, and refresh, --check and --rollback use it", async () => {
+    const front = await startFront();
+    const m = makeMachine();
+    const custom = join(m.home, "dotfiles", "signers");
+    Bun.spawnSync(["mkdir", "-p", join(m.home, "dotfiles")]);
+    writeFileSync(custom, KEY.line(), { mode: 0o644 });
+    await front.plug(buildBundle({ serial: 1, key: KEY }));
+    expect((await install(front, m, ["--apply", "--allowed-signers", custom])).code).toBe(0);
+    expect(existsSync(join(m.confDir, "allowed_signers"))).toBe(false);
+    expect(readFileSync(join(m.stateDir, "allowed-signers"), "utf8").trim()).toBe(custom);
+    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    const script = join(m.stateDir, "current", "install.sh");
+    const refreshed = await sh([script, "--refresh", "--apply", "--quiet"], m.env);
+    expect({ code: refreshed.code, err: refreshed.stderr }).toEqual({ code: 0, err: "" });
+    expect(serialOf(m)).toBe("2");
+    const checked = await sh([script, "--check"], m.env);
+    expect(checked.stdout).toContain(`ok: manifest signature (serial 2)`);
+    expect(checked.stdout).not.toContain("allowed_signers not found");
+    const back = await sh([script, "--rollback", "--apply"], m.env);
+    expect({ code: back.code, err: back.stderr }).toEqual({ code: 0, err: "" });
+    expect(serialOf(m)).toBe("1");
+  });
+
+  test("a lock left by a process that is gone is taken over by an atomic rename, and nothing is left behind", async () => {
+    const { front, m } = await installed(1);
+    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    const gone = Bun.spawn(["true"]);
+    await gone.exited;
+    Bun.spawnSync(["mkdir", join(m.stateDir, "lock")]);
+    writeFileSync(join(m.stateDir, "lock", "pid"), `${gone.pid}\n`);
+    const r = await sh(refreshArgs(m, "--apply", "--quiet"), m.env);
+    expect({ code: r.code, err: r.stderr }).toEqual({ code: 0, err: "" });
+    expect(serialOf(m)).toBe("2");
+    expect(existsSync(join(m.stateDir, "lock"))).toBe(false);
+    expect(Bun.spawnSync(["sh", "-c", `ls -d '${m.stateDir}'/lock.stale.* 2>/dev/null`]).stdout.toString()).toBe("");
   });
 });
 

@@ -28,6 +28,7 @@ IDENTITY=
 HELPER=
 HARNESSES=
 ALLOWED=
+ALLOWED_GIVEN=0
 APPLY=0
 CHECK=0
 ROLLBACK=0
@@ -39,6 +40,7 @@ TMP=
 LOCKED=0
 STAGE_DIR=
 RT=
+REACHED=0
 
 say() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
 warn() { printf '%s: %s\n' "$PROG" "$*" >&2; }
@@ -47,6 +49,9 @@ die() { warn "$*"; exit 1; }
 cleanup() {
   if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then rm -rf "$STAGE_DIR"; fi
   if [ "$LOCKED" = 1 ]; then rm -rf "$STATE/lock"; LOCKED=0; fi
+  # A refresh that got an answer from the server counts for the day; one that did not leaves the stamp alone, and the
+  # session trigger retries after HOOK_REFRESH_RETRY_S.
+  if [ "$REFRESH" = 1 ] && [ "$APPLY" = 1 ] && [ "$REACHED" = 1 ] && [ -d "$STATE" ]; then : >"$STATE/refresh.stamp" 2>/dev/null || true; fi
   if [ -n "$TMP" ] && [ -d "$TMP" ]; then rm -rf "$TMP"; fi
 }
 trap cleanup EXIT
@@ -75,7 +80,7 @@ while [ "$#" -gt 0 ]; do
     --identity) need_value "$@"; IDENTITY=$2; shift 2 ;;
     --helper) need_value "$@"; HELPER=$2; shift 2 ;;
     --harness) need_value "$@"; HARNESSES=$2; shift 2 ;;
-    --allowed-signers) need_value "$@"; ALLOWED=$2; shift 2 ;;
+    --allowed-signers) need_value "$@"; ALLOWED=$2; ALLOWED_GIVEN=1; shift 2 ;;
     --claude-config-dir) need_value "$@"; CLAUDE_DIR=$2; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --check) CHECK=1; shift ;;
@@ -94,7 +99,12 @@ case ${HOME:-} in /*) ;; *) die "HOME must be an absolute path" ;; esac
 STATE=${XDG_DATA_HOME:-$HOME/.local/share}/harness-hooks
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks
 CLIENT_ENV=${HOOK_CLIENT_ENV:-$CONF/client.env}
+# The trust anchor the install was made with is recorded under $STATE, so --refresh, --check and --rollback use it too.
+if [ "$ALLOWED_GIVEN" = 0 ] && [ $((CHECK + ROLLBACK + REFRESH)) -gt 0 ] && [ -f "$STATE/allowed-signers" ]; then
+  read -r ALLOWED <"$STATE/allowed-signers" || true
+fi
 [ -n "$ALLOWED" ] || ALLOWED=$CONF/allowed_signers
+case $ALLOWED in /*) ;; *) ALLOWED=$(pwd)/$ALLOWED ;; esac
 case $STATE in *[!A-Za-z0-9._/+@-]*) die "the state directory path has characters this script does not accept: $STATE" ;; esac
 
 # ---------------------------------------------------------------- small helpers
@@ -149,8 +159,11 @@ is_loopback_url() {
 
 find_runtime() {
   RT=
-  fr_recorded=$(env_file_get HOOK_RUNTIME "$CLIENT_ENV")
-  if [ "$REFRESH" = 1 ] && [ -n "$fr_recorded" ] && [ -x "$fr_recorded" ] && runtime_ok "$fr_recorded"; then RT=$fr_recorded; return 0; fi
+  # The recorded runtime is run only when client.env is one the clients would read too (not a symlink, ours, not
+  # writable by others, in a directory not writable by others). Otherwise it is ignored, and PATH decides.
+  fr_recorded=
+  if [ "$REFRESH" = 1 ] && safe_env_file "$CLIENT_ENV"; then fr_recorded=$(env_file_get HOOK_RUNTIME "$CLIENT_ENV"); fi
+  if [ -n "$fr_recorded" ] && [ -x "$fr_recorded" ] && runtime_ok "$fr_recorded"; then RT=$fr_recorded; return 0; fi
   for fr_name in node bun; do
     fr_path=$(command -v "$fr_name" 2>/dev/null) || continue
     case $fr_path in /*) ;; *) continue ;; esac
@@ -353,12 +366,23 @@ lock_acquire() { # <wait steps of 0.2 s>
   la_i=0
   while ! mkdir "$STATE/lock" 2>/dev/null; do
     la_pid=$(cat "$STATE/lock/pid" 2>/dev/null) || la_pid=
-    if [ -n "$la_pid" ] && ! kill -0 "$la_pid" 2>/dev/null; then
-      rm -rf "$STATE/lock"
-      continue
-    fi
-    if [ -z "$la_pid" ] && [ -n "$(find "$STATE/lock" -prune -mmin "+$STALE_LOCK_MINUTES" -print 2>/dev/null)" ]; then
-      rm -rf "$STATE/lock"
+    la_stale=0
+    if [ -n "$la_pid" ] && ! kill -0 "$la_pid" 2>/dev/null; then la_stale=1; fi
+    if [ -z "$la_pid" ] && [ -n "$(find "$STATE/lock" -prune -mmin "+$STALE_LOCK_MINUTES" -print 2>/dev/null)" ]; then la_stale=1; fi
+    if [ "$la_stale" = 1 ]; then
+      # Take over with one atomic rename: of two waiters that see the same dead lock only one rename succeeds. The lock
+      # that was moved must still be the dead one; if a new holder took the name in between, put it back.
+      la_moved=$STATE/lock.stale.$$
+      if mv "$STATE/lock" "$la_moved" 2>/dev/null; then
+        la_moved_pid=$(cat "$la_moved/pid" 2>/dev/null) || la_moved_pid=
+        la_dead=0
+        if [ -n "$la_pid" ]; then
+          if [ "$la_moved_pid" = "$la_pid" ]; then la_dead=1; fi
+        elif [ -z "$la_moved_pid" ] && [ -n "$(find "$la_moved" -prune -mmin "+$STALE_LOCK_MINUTES" -print 2>/dev/null)" ]; then
+          la_dead=1
+        fi
+        if [ "$la_dead" = 0 ] && [ ! -e "$STATE/lock" ]; then mv "$la_moved" "$STATE/lock" 2>/dev/null || rm -rf "$la_moved"; else rm -rf "$la_moved"; fi
+      fi
       continue
     fi
     la_i=$((la_i + 1))
@@ -580,6 +604,7 @@ do_install() {
 
   js headers "$HELPER_CMD" "$TMP/headers" || die "cannot get headers from the helper. Nothing was written."
   fetch manifest.json "$TMP/manifest.json" || die "cannot fetch $URL/install/manifest.json. Nothing was written."
+  REACHED=1
   fetch manifest.json.sig "$TMP/manifest.json.sig" || die "cannot fetch $URL/install/manifest.json.sig (is the bundle signed?). Nothing was written."
   verify_sig "$TMP/manifest.json" "$TMP/manifest.json.sig" || die "the manifest signature is not valid for $ALLOWED (namespace $NAMESPACE). Nothing was written."
   load_manifest "$TMP/manifest.json" || die "the manifest is not valid. Nothing was written."
@@ -612,7 +637,7 @@ do_install() {
   : >"$TMP/stage.list"
   while read -r d_sha d_size d_path; do
     mkdir -p "$TMP/stage/$(dirname "$d_path")"
-    fetch "$d_path" "$TMP/stage/$d_path" || die "cannot fetch $d_path. Nothing was written."
+    fetch "$d_path" "$TMP/stage/$d_path" || { REACHED=0; die "cannot fetch $d_path. Nothing was written."; }
     [ "$(sha256_of "$TMP/stage/$d_path")" = "$d_sha" ] || die "$d_path does not match the manifest sha256. Nothing was written."
     [ "$(wc -c <"$TMP/stage/$d_path" | tr -d ' ')" = "$d_size" ] || die "$d_path does not match the manifest size. Nothing was written."
   done <"$TMP/files.txt"
@@ -668,6 +693,7 @@ do_install() {
   fi
   if [ "$REFRESH" != 1 ]; then write_client_env; fi
   record_file harnesses "$SEL"
+  if [ "$REFRESH" != 1 ]; then record_file allowed-signers "$ALLOWED"; fi
   if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
   rm -f "$STATE/no-runtime"
 
@@ -751,10 +777,14 @@ do_check() {
   else
     bad "the installed manifest is not valid"
   fi
-  client_url=$(env_file_get HOOK_URL "$CLIENT_ENV")
-  if safe_env_file "$CLIENT_ENV" && [ -n "$client_url" ]; then ok "client.env ($CLIENT_ENV)"; else bad "client.env missing, unsafe or without HOOK_URL: $CLIENT_ENV"; fi
-  rt_recorded=$(env_file_get HOOK_RUNTIME "$CLIENT_ENV")
-  if [ -n "$rt_recorded" ] && [ -x "$rt_recorded" ]; then ok "runtime $rt_recorded"; else bad "HOOK_RUNTIME is not set or not executable: ${rt_recorded:-<unset>}"; fi
+  client_url=
+  rt_recorded=
+  if safe_env_file "$CLIENT_ENV"; then
+    client_url=$(env_file_get HOOK_URL "$CLIENT_ENV")
+    rt_recorded=$(env_file_get HOOK_RUNTIME "$CLIENT_ENV")
+  fi
+  if [ -n "$client_url" ]; then ok "client.env ($CLIENT_ENV)"; else bad "client.env missing, unsafe or without HOOK_URL: $CLIENT_ENV"; fi
+  if [ -n "$rt_recorded" ] && [ -x "$rt_recorded" ]; then ok "runtime $rt_recorded"; else bad "HOOK_RUNTIME is not set, not executable or in a client.env the clients ignore: ${rt_recorded:-<unset>}"; fi
   if wants codex; then
     if render_codex && [ -f "$(codex_target)" ] && cmp -s "$TMP/codex-hooks.json" "$(codex_target)"; then ok "codex hooks.json"; else bad "codex: $(codex_target) is missing or differs from the bundle's template"; fi
   fi
