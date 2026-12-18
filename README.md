@@ -72,7 +72,7 @@ A machine with no checkout gets the eng hook set for Claude Code, Codex and Open
 the same image that answers the hooks. You log in with Authentik once, on the machine; after that the hooks use a local agent that holds
 your token, and nothing (no helper, no identity, no token) is written to the installed files. The design is in
 [ADR 0007](docs/decisions/0007-one-authentik-login-per-person-a-local-agent-holds-the-token.md), and the bundle in
-[ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-signed-and-authentik-authenticates-every-caller.md).
+[ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-and-authentik-authenticates-every-caller.md).
 
 **Log in once.** The bootstrap does the first login itself: it prints a verification URL and a code, you approve in a browser on any
 device, and it continues. You do not run a helper and you do not copy a token. Later, when the login has expired (the refresh token lasts
@@ -88,25 +88,25 @@ harness-hooks logout           # deletes the stored refresh token and stops the 
 Until you log in the hooks do nothing and never block a session. The access token is held in memory by the agent; the refresh token is in
 the OS keyring when one works, and otherwise in a file that only you can read (`$XDG_CONFIG_HOME/harness-hooks/refresh-token`, mode 0600).
 
-The bootstrap does these steps in order, and nothing from the server is run before steps 3 and 4 pass:
+The bundle is not signed. The gateway checks the Authentik JWT on every download, and the manifest's sha256 values guard against a
+corrupt download. The bootstrap does these steps in order, and `install.sh` is not run before step 4 passes:
 
 1. Log in with the device flow (`harness-hooks login`), if there is no login yet.
-2. Fetch `manifest.json` and `manifest.json.sig` from the server's install path, with the access token.
-3. Verify the signature against the pinned `allowed_signers`.
-4. Fetch `install.sh` and check its sha256 against the manifest.
-5. Run `install.sh --login-file <file>`, which installs and wires each harness it finds, and stores the first login with the agent.
+2. Fetch `manifest.json` and `install.sh` from the server's install path, with the access token.
+3. Check the sha256 of `install.sh` against the manifest.
+4. Run `install.sh --login-file <file>`, which installs and wires each harness it finds, and stores the first login with the agent.
 
 The snippet is [`docs/install-bootstrap.sh`](docs/install-bootstrap.sh). Copy it into your dotfiles and run it with the gateway's hooks
 URL and the Authentik issuer. Everything after those two arguments goes to `install.sh`:
 
 ```sh
-sh install-bootstrap.sh https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/           # log in; verify and print the plan; writes nothing
+sh install-bootstrap.sh https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/           # log in; check and print the plan; writes nothing
 sh install-bootstrap.sh https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/ --apply   # install and wire each harness it finds
 ```
 
-It reads one optional environment variable: `ALLOWED` (the `allowed_signers` file, default `~/.config/harness-hooks/allowed_signers`). The
-URL must be `https`, except `http` for `127.0.0.1` and `localhost`. The login response is held in a private temporary directory only until
-`install.sh` has stored it, and nothing is left behind.
+It reads one optional environment variable: `HOOK_AUTH_SCOPE` (the scopes asked, default `openid profile email offline_access`); `--client-id <id>`
+sets the OAuth client id (default `mcp-gateway`). The URL must be `https`, except `http` for `127.0.0.1` and `localhost`. The login response is held in
+a private temporary directory only until `install.sh` has stored it, and nothing is left behind.
 
 After the first install, `install.sh` is also at `~/.local/share/harness-hooks/current/install.sh`. Its flags:
 
@@ -117,30 +117,16 @@ After the first install, `install.sh` is also at `~/.local/share/harness-hooks/c
 | `--client-id <id>` | The OAuth client id. Default `mcp-gateway`. Written to `client.env`. |
 | `--login-file <file>` | Store a login from a 0600 file with `{"access_token","refresh_token","expires_in"}`, then delete the file (the bootstrap uses this). |
 | `--harness claude,codex,opencode` | Wire only these harnesses. Default: the ones found on `PATH`. |
-| `--allowed-signers <file>` | The pinned public key file. Default `~/.config/harness-hooks/allowed_signers`. The path used is recorded, and `--refresh`, `--check` and `--rollback` use it. |
-| `--apply` | Do it. Without it the script verifies the manifest and prints what it would do. |
-| `--check` | Compare the installed files with the signed manifest, report a missing runtime and Claude's plugin version. Exits non-zero on a difference. |
-| `--refresh` | Fetch, verify and install a newer signed bundle (`--apply --quiet` is what the daily refresh runs). Reads `HOOK_URL` and `HOOK_AUTH_ISSUER` from `client.env`, and gets its token from the agent. |
-| `--rollback` | Point `current` back at the previous version (verified first). Add `--apply` to do it. |
+| `--apply` | Do it. Without it the script checks the manifest and prints what it would do. |
+| `--check` | Compare the installed files with the manifest, report a missing runtime and Claude's plugin version. Exits non-zero on a difference. |
+| `--refresh` | Fetch, check and install a newer bundle (`--apply --quiet` is what the daily refresh runs). Reads `HOOK_URL` and `HOOK_AUTH_ISSUER` from `client.env`, and gets its token from the agent. |
+| `--rollback` | Point `current` back at the previous version (checked against its manifest first). Add `--apply` to do it. |
 | `--allow-downgrade` | Accept a manifest with a lower serial than the installed one. Command line only; a refresh never does. |
 | `--claude-config-dir <dir>` | Merge the Claude marketplace keys into `<dir>/settings.json`. Without it the block is printed, not written. |
 | `--quiet` | Print nothing but errors. |
 
-**Requirements on the machine:** `curl`, `ssh-keygen`, and Node 22 or later or Bun. The installer stops before it writes anything and says
+**Requirements on the machine:** `curl`, one of `sha256sum`, `shasum` or `openssl`, and Node 22 or later or Bun. The installer stops before it writes anything and says
 which one is missing. Codex needs one approval in `/hooks` per machine, after the first install.
-
-**`allowed_signers`.** The installer checks signatures against `~/.config/harness-hooks/allowed_signers` (override with `--allowed-signers`).
-It holds one public-key line for the release principal:
-
-```text
-harness-hooks-release namespaces="harness-hooks-install" ssh-ed25519 <public key>
-```
-
-The file is a public key, not a credential. Keep it in dotfiles next to the bootstrap snippet.
-
-**Key rotation.** A refresh cannot change `allowed_signers`, so a rotation is done by hand. Put the old and the new key in dotfiles, both
-for the same principal, each with `valid-after` and `valid-before` options. Once every machine has the new line, release a bundle signed
-with the new key, and then remove the old line from dotfiles.
 
 **Rollback.** Either release the old code as a new tag, which gets a higher serial, so every machine moves forward to it; or run
 `install.sh --rollback` on one machine to restore the previous version. Serials only go up on the server, so a rollback on the server
@@ -150,12 +136,13 @@ is a new release.
 `enabledPlugins` JSON for you to put in your dotfiles. It writes Claude settings only with `--claude-config-dir <dir>`, and then only into
 `<dir>/settings.json` when that file is absent or a regular file without those keys. A symlinked settings file is never touched.
 
-**Trust boundary.** The signature proves that a bundle came from the release pipeline unchanged. It guards against a compromised server,
-cluster or registry, because the route is read-only and the key is held outside the server. It does **not** guard against a compromised
-repository or CI pipeline, which can sign any client. The gateway's JWT check is the only authentication. The signature never grants
-access, and a valid signature without a JWT gets `401` at the gateway. The hooks-server to OHS leg has no login: hooks-server forwards the
+**Trust boundary.** The bundle is not signed. The gateway's JWT check is the only authentication, and it covers every download. The
+manifest's sha256 and size values catch a corrupt or truncated download, and a serial lower than the installed one is refused (unless
+`--allow-downgrade`). They are not a defence against a compromised server, cluster, registry, repository or CI pipeline: the manifest and the
+files come from the same place, so any of them can serve any client to a machine that installs or refreshes next. This is accepted for a
+one-operator lab. The hooks-server to OHS leg has no login: hooks-server forwards the
 person's identity (the headers the gateway wrote) with the plain caller name `x-eng-internal-caller: hooks-server`, and sends no token, no
-`authorization` header and no static secret; `HOOK_POLICY_TOKEN` is refused at start. Details: [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-signed-and-authentik-authenticates-every-caller.md).
+`authorization` header and no static secret; `HOOK_POLICY_TOKEN` is refused at start. Details: [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-and-authentik-authenticates-every-caller.md).
 
 **Developer install.** From a checkout, `packages/hooks-server/scripts/install.ts claude|codex|opencode` still wires the three harnesses
 to a loopback or socket server. It is the developer install, not the route to a machine without a checkout. The

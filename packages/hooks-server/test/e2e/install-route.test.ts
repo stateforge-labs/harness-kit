@@ -25,7 +25,7 @@ const FILES: Record<string, string> = {
   "claude-marketplace/.claude-plugin/marketplace.json": '{"name":"harness-hooks"}\n',
 };
 
-/** A fixture bundle written to a temp dir: manifest per the G11 contract, plus a signature file with fixed bytes. */
+/** A fixture bundle written to a temp dir: manifest per the G11 contract. */
 function makeBundle(files: Record<string, string> = FILES): string {
   const dir = mkdtempSync(join(tmpdir(), "install-bundle-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -40,13 +40,11 @@ function makeBundle(files: Record<string, string> = FILES): string {
     serial: 12,
     commit: "0".repeat(40),
     built_at: "2026-12-18T00:00:00Z",
-    not_after: "2027-03-18T00:00:00Z",
     files: Object.entries(files)
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([path, body]) => ({ path, sha256: sha(body), size: Buffer.byteLength(body) })),
   };
   writeFileSync(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(dir, "manifest.json.sig"), "-----BEGIN SSH SIGNATURE-----\nfixture\n-----END SSH SIGNATURE-----\n");
   return dir;
 }
 
@@ -81,11 +79,11 @@ function raw(base: string, path: string, headers: Record<string, string> = {}, m
 }
 
 describe("e2e: /install through the gateway proxy", () => {
-  test("each listed file, the manifest and the signature are served byte-equal, and HEAD gives the same headers without a body", async () => {
+  test("each listed file and the manifest are served byte-equal, and HEAD gives the same headers without a body", async () => {
     const { url, dir } = await serve();
     const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
-    const paths = ["manifest.json", "manifest.json.sig", ...manifest.files.map((f: { path: string }) => f.path)];
-    expect(paths).toHaveLength(Object.keys(FILES).length + 2);
+    const paths = ["manifest.json", ...manifest.files.map((f: { path: string }) => f.path)];
+    expect(paths).toHaveLength(Object.keys(FILES).length + 1);
     for (const path of paths) {
       const want = readFileSync(join(dir, path));
       const get = await fetch(url(path));
@@ -102,7 +100,7 @@ describe("e2e: /install through the gateway proxy", () => {
 
   test("cache-control is private, no-cache on every file: authenticated, un-versioned paths are never stored by a shared cache", async () => {
     const { url } = await serve();
-    for (const path of ["manifest.json", "manifest.json.sig", ...Object.keys(FILES)]) {
+    for (const path of ["manifest.json", ...Object.keys(FILES)]) {
       const cache = (await fetch(url(path))).headers.get("cache-control");
       expect({ path, cache }).toEqual({ path, cache: "private, no-cache" });
     }

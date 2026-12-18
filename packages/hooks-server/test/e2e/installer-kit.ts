@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { createConnection } from "node:net";
+import { startFakeAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
 import { startGatewayProxy, type GatewayProxy } from "./gateway-proxy.ts";
 import { startServer, type RunningServer } from "./harness.ts";
 
-/** Helpers for the install.sh e2e tests: a signed bundle, a switchable front door, a temp HOME and stub harnesses. */
+/** Helpers for the install.sh e2e tests: a bundle, a switchable front door, a temp HOME and stub harnesses. */
 
 const SERVER_DIR = join(import.meta.dir, "..", "..");
 const BUILD_SCRIPT = join(SERVER_DIR, "scripts", "build-install.ts");
@@ -15,12 +17,12 @@ export const INSTALL_SH = join(SERVER_DIR, "install", "install.sh");
 const RUNTIME_DIR = dirname(Bun.which("bun") ?? process.execPath);
 export const BOOTSTRAP_SH = join(SERVER_DIR, "..", "..", "docs", "install-bootstrap.sh");
 export const REAL_BUILD = existsSync(BUILD_SCRIPT);
-export const PRINCIPAL = "harness-hooks-release";
-export const NAMESPACE = "harness-hooks-install";
-const FAKE_JWT = "eyJhbGciOiJub25lIn0.eyJleHAiOjk5OTk5OTk5OTl9.c2lnbmF0dXJl";
 
 const cleanups: Array<() => unknown> = [];
+/** Agents and fake servers: stopped all at once, before any directory is removed (a machine's agent lives in its runtime dir). */
+const stoppers: Array<() => Promise<unknown>> = [];
 export async function cleanupAll(): Promise<void> {
+  await Promise.all(stoppers.splice(0).map((stop) => stop().catch(() => undefined)));
   for (const fn of cleanups.splice(0).reverse()) await fn();
 }
 export function temp(prefix: string): string {
@@ -49,29 +51,10 @@ const run = (cmd: string[], opts: { cwd?: string } = {}) => {
   return r.stdout.toString();
 };
 
-export interface SigningKey {
-  priv: string;
-  /** An allowed_signers line for this key. */
-  line(principal?: string, namespaces?: string): string;
-}
-export function makeKey(): SigningKey {
-  const dir = temp("installer-key");
-  const priv = join(dir, "key");
-  run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", priv, "-C", "test"]);
-  const [type, blob] = readFileSync(`${priv}.pub`, "utf8").trim().split(" ");
-  return { priv, line: (principal = PRINCIPAL, namespaces = NAMESPACE) => `${principal} namespaces="${namespaces}" ${type} ${blob}\n` };
-}
-
 export interface BundleOptions {
   serial: number;
-  /** Days until `not_after`; negative gives an expired manifest. */
-  days?: number;
-  key?: SigningKey | null;
-  namespace?: string;
-  /** Runs after the build and before the signature. */
+  /** Runs after the build; a change here is a change the manifest does not know about. */
   edit?: (dir: string) => void;
-  /** Runs after the signature. */
-  afterSign?: (dir: string) => void;
 }
 
 const STUB_FILES: Record<string, string> = {
@@ -84,7 +67,7 @@ const STUB_FILES: Record<string, string> = {
   "claude-marketplace/harness-hooks/.claude-plugin/plugin.json": '{ "name": "harness-hooks", "version": "0.4.0+@SERIAL@" }\n',
 };
 
-/** Builds a signed bundle: the real build-install.ts when it exists, otherwise a small stand-in with the same layout. */
+/** Builds a bundle: the real build-install.ts when it exists, otherwise a small stand-in with the same layout. */
 export function buildBundle(o: BundleOptions): string {
   const dir = temp("installer-bundle");
   rmSync(dir, { recursive: true });
@@ -101,18 +84,7 @@ export function buildBundle(o: BundleOptions): string {
     }
     writeManifest(dir, o, files);
   }
-  const manifestPath = join(dir, "manifest.json");
-  const m = JSON.parse(readFileSync(manifestPath, "utf8"));
-  if (o.days !== undefined) {
-    m.not_after = new Date(Date.now() + o.days * 86_400_000).toISOString();
-    writeFileSync(manifestPath, `${JSON.stringify(m, null, 2)}\n`);
-  }
   o.edit?.(dir);
-  if (o.key !== null && o.key !== undefined) {
-    rmSync(join(dir, "manifest.json.sig"), { force: true });
-    run(["ssh-keygen", "-q", "-Y", "sign", "-n", o.namespace ?? NAMESPACE, "-f", o.key.priv, manifestPath]);
-  }
-  o.afterSign?.(dir);
   return dir;
 }
 
@@ -124,7 +96,6 @@ function writeManifest(dir: string, o: BundleOptions, files: Record<string, stri
     serial: o.serial,
     commit: "a".repeat(40),
     built_at: new Date().toISOString(),
-    not_after: new Date(Date.now() + 90 * 86_400_000).toISOString(),
     files: Object.entries(files)
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([path, body]) => ({ path, sha256: sha(body), size: Buffer.byteLength(body) })),
@@ -222,17 +193,39 @@ export async function startFront(): Promise<Front> {
 
 export interface Machine {
   home: string;
-  /** Directory of the stub `claude`, `codex`, `opencode` and the fake helper. */
+  /** Directory of the stub `claude`, `codex`, `opencode`. */
   bin: string;
   stateDir: string;
   confDir: string;
   env: Record<string, string>;
-  helper: string;
+  /** The fake Authentik the machine logs in with, and its issuer (the value of `--issuer`). */
+  authentik: FakeAuthentik;
+  issuer: string;
+  /** `XDG_RUNTIME_DIR` of the machine: the login agent's socket directory is under it. */
+  runtime: string;
+  /** True once an install with `--apply` succeeded, so the login agent holds the login and later runs do not need a login file. */
+  logged: boolean;
+  /** A new 0600 login file ({access_token, refresh_token, expires_in}) from the fake Authentik, as the bootstrap writes it. */
+  loginFile(): string;
+  /** The access and refresh tokens the fake Authentik issued so far. */
+  issued(): { access: string[]; refresh: string[] };
   claudeLog: string;
-  signers(...keys: SigningKey[]): void;
 }
 
-/** A temp HOME with stub harnesses on PATH that record their arguments, and a fake header helper. */
+/** Stops the login agent of a machine (the agent exits on `stop`) and waits until its socket is gone. */
+export async function stopAgent(runtime: string): Promise<void> {
+  const socket = join(runtime, "harness-hooks", "agent.sock");
+  await new Promise<void>((done) => {
+    const timer = setTimeout(done, 2000);
+    const c = createConnection(socket, () => c.write('{"op":"stop"}\n'));
+    c.on("close", () => (clearTimeout(timer), done()));
+    c.on("error", () => (clearTimeout(timer), done()));
+  });
+  const end = Date.now() + 2000;
+  while (existsSync(socket) && Date.now() < end) await Bun.sleep(25);
+}
+
+/** A temp HOME with stub harnesses on PATH that record their arguments, a fake Authentik and the runtime dir of a login agent. */
 export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machine {
   const home = temp("installer-home");
   const bin = temp("installer-bin");
@@ -241,16 +234,27 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
     writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> '${claudeLog}'\nprintf 'cfg=%s\\n' "\${CLAUDE_CONFIG_DIR:-}" >> '${claudeLog}'\n`);
     chmodSync(join(bin, name), 0o755);
   }
-  const helper = join(bin, "fake-helper");
-  writeFileSync(helper, `#!/bin/sh\nprintf '{"authorization":"Bearer ${FAKE_JWT}","x-eng-uid":"fake-%s"}\\n' "\${1:-none}"\n`);
-  chmodSync(helper, 0o755);
+  const authentik = startFakeAuthentik({ deviceIntervalS: 1 });
+  stoppers.push(() => authentik.stop());
+  const runtime = temp("installer-run");
+  chmodSync(runtime, 0o700);
+  stoppers.push(() => stopAgent(runtime));
   const confDir = join(home, ".config", "harness-hooks");
   mkdirSync(confDir, { recursive: true, mode: 0o700 });
   chmodSync(confDir, 0o700);
-  return {
+  const machine: Machine = {
     home,
     bin,
-    helper,
+    authentik,
+    issuer: authentik.issuer,
+    runtime,
+    logged: false,
+    loginFile() {
+      const file = join(temp("installer-login"), "login.json");
+      writeFileSync(file, JSON.stringify(authentik.mint()), { mode: 0o600 });
+      return file;
+    },
+    issued: () => ({ access: [...authentik.issued.access], refresh: [...authentik.issued.refresh] }),
     claudeLog,
     stateDir: join(home, ".local", "share", "harness-hooks"),
     confDir,
@@ -259,11 +263,13 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
       PATH: `${bin}:${RUNTIME_DIR}:/usr/bin:/bin`,
       TMPDIR: temp("installer-tmp"),
       LANG: "C",
-    },
-    signers(...keys) {
-      writeFileSync(join(confDir, "allowed_signers"), keys.map((k) => k.line()).join(""), { mode: 0o644 });
+      XDG_RUNTIME_DIR: runtime,
+      HOOK_TOKEN_STORE: "file",
+      HOOK_AGENT_IDLE_S: "300",
+      HOOK_AUTH_POLL_SCALE: "0.01",
     },
   };
+  return machine;
 }
 
 export interface Ran {
@@ -278,11 +284,18 @@ export async function sh(args: string[], env: Record<string, string>, stdin?: st
   return { code: await proc.exited, stdout, stderr };
 }
 
+/** Until a first install succeeded the run gets a login file (the bootstrap's way in); after it the login agent has the login. */
 export function installArgs(front: Front, m: Machine, extra: string[] = [], script = INSTALL_SH): string[] {
-  return [script, "--url", front.hooksUrl, "--helper", m.helper, "--identity", "qa", ...extra];
+  const login = !m.logged && !extra.includes("--login-file") ? ["--login-file", m.loginFile()] : [];
+  return [script, "--url", front.hooksUrl, "--issuer", m.issuer, ...login, ...extra];
 }
 
-export const install = (front: Front, m: Machine, extra: string[] = ["--apply"], script = INSTALL_SH) => sh(installArgs(front, m, extra, script), m.env);
+export async function install(front: Front, m: Machine, extra: string[] = ["--apply"], script = INSTALL_SH): Promise<Ran> {
+  const args = installArgs(front, m, extra, script);
+  const r = await sh(args, m.env);
+  if (r.code === 0 && extra.includes("--apply") && args.includes("--login-file")) m.logged = true;
+  return r;
+}
 
 /** Every file under a directory with its mtime and size: a second run that writes nothing leaves this unchanged. */
 export function snapshot(root: string): string {

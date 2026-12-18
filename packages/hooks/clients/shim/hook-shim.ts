@@ -3,6 +3,8 @@ import { output as claudeOutput } from "../../src/adapters/claude/output.ts";
 import { output as codexOutput } from "../../src/adapters/codex/output.ts";
 import { Harness } from "../../src/core/event.ts";
 import { clientVersion, shimEnv, type ShimEnv } from "../../src/env.ts";
+import { agentForget, agentSettings, agentToken, noticeOnce, type AgentSettings } from "./agent-client.ts";
+import { NOT_LOGGED_IN_NOTICE } from "./agent-constants.ts";
 import { envClaimHeaders, forgetHelperHeaders, helperHeaders } from "./headers.ts";
 import { BEARER_PREFIX, CLIENT_PRODUCT, HEADER_AUTHORIZATION, HEADER_CLIENT, HEADER_CONTENT_TYPE, HELPER_FAILED, JSON_CONTENT_TYPE, TIMEOUT_ERROR_NAME } from "./headers-constants.ts";
 
@@ -16,6 +18,13 @@ const USAGE = `usage: hook-shim.ts ${HARNESS_FLAG} <${Object.values(Harness).joi
 const OUTPUT_RULES: Readonly<Record<string, HookOutputRules>> = { [Harness.Claude]: claudeOutput, [Harness.Codex]: codexOutput };
 
 class ShimFailure extends Error {}
+/** There is no token to send: the agent is not running, not logged in, or did not answer in time. */
+class NotLoggedIn extends ShimFailure {}
+
+interface Request {
+  headers: Headers;
+  viaAgent: boolean;
+}
 
 function flag(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -30,21 +39,30 @@ async function readStdin(): Promise<string> {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-async function requestHeaders(env: ShimEnv, deadline: number): Promise<Headers> {
+async function requestHeaders(env: ShimEnv, agent: AgentSettings, deadline: number): Promise<Request> {
   const headers = new Headers({ [HEADER_CONTENT_TYPE]: JSON_CONTENT_TYPE });
+  let viaAgent = false;
   if (env.token) headers.set(HEADER_AUTHORIZATION, `${BEARER_PREFIX}${env.token}`);
   if (env.headersHelper) {
     const extra = await helperHeaders(env, deadline);
     if (!extra) throw new ShimFailure(HELPER_FAILED);
     for (const [name, value] of Object.entries(extra)) headers.set(name, value);
+  } else if (agent.enabled) {
+    const got = await agentToken(agent, deadline);
+    if (got.ok) {
+      headers.set(HEADER_AUTHORIZATION, got.authorization);
+      viaAgent = true;
+    } else if (!env.token) {
+      throw new NotLoggedIn(`not logged in (${got.reason})`);
+    }
   }
   for (const [name, value] of Object.entries(envClaimHeaders(env))) headers.set(name, value);
   headers.set(HEADER_CLIENT, `${CLIENT_PRODUCT}/${clientVersion()}`);
-  return headers;
+  return { headers, viaAgent };
 }
 
-async function ask(harness: string, env: ShimEnv, body: string, deadline: number): Promise<string> {
-  const headers = await requestHeaders(env, deadline);
+async function ask(harness: string, env: ShimEnv, agent: AgentSettings, body: string, deadline: number): Promise<string> {
+  const { headers, viaAgent } = await requestHeaders(env, agent, deadline);
   let res: Response;
   try {
     res = await fetch(`${env.url}/hook/${harness}`, {
@@ -56,7 +74,10 @@ async function ask(harness: string, env: ShimEnv, body: string, deadline: number
   } catch (err) {
     throw new ShimFailure(err instanceof Error && err.name === TIMEOUT_ERROR_NAME ? "timeout" : "server unreachable");
   }
-  if (res.status === UNAUTHORIZED || res.status === FORBIDDEN) await forgetHelperHeaders(env);
+  if (res.status === UNAUTHORIZED || res.status === FORBIDDEN) {
+    if (viaAgent) await agentForget(agent);
+    else await forgetHelperHeaders(env);
+  }
   if (res.status !== OK) throw new ShimFailure(`server answered ${res.status}`);
   const text = (await res.text()).trim();
   let parsed: unknown;
@@ -82,6 +103,30 @@ function fallback(harness: string, body: string, env: ShimEnv | undefined): stri
   return JSON.stringify(encodeHookOutput({ deny: { reason: env.denyReason } }, name, rules));
 }
 
+/** Adds the "not logged in" notice to the fallback answer, once per harness session. Claude shows `systemMessage`; Codex gets a stderr line on SessionStart. */
+function announce(harness: string, body: string, out: string, agent: AgentSettings): string {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    payload = undefined;
+  }
+  const session = isObject(payload) && typeof payload.session_id === "string" ? payload.session_id : undefined;
+  const event = isObject(payload) ? payload.hook_event_name : undefined;
+  if (!noticeOnce(agent, harness, session)) return out;
+  if (harness === Harness.Codex) {
+    if (event === "SessionStart") process.stderr.write(`${NOT_LOGGED_IN_NOTICE}\n`);
+    return out;
+  }
+  if (harness !== Harness.Claude) return out;
+  try {
+    const answer: unknown = JSON.parse(out);
+    return isObject(answer) ? JSON.stringify({ ...answer, systemMessage: NOT_LOGGED_IN_NOTICE }) : out;
+  } catch {
+    return out;
+  }
+}
+
 const harness = flag(HARNESS_FLAG);
 if (!harness || !HARNESS_PATTERN.test(harness)) {
   console.error(USAGE);
@@ -91,13 +136,16 @@ if (!harness || !HARNESS_PATTERN.test(harness)) {
 let body = "";
 let out: string;
 let env: ShimEnv | undefined;
+let agent: AgentSettings | undefined;
 try {
   env = shimEnv();
+  agent = agentSettings();
   const deadline = Date.now() + env.timeoutMs;
   body = await readStdin();
-  out = await ask(harness, env, body, deadline);
+  out = await ask(harness, env, agent, body, deadline);
 } catch (err) {
   out = fallback(harness, body, env);
+  if (err instanceof NotLoggedIn && agent) out = announce(harness, body, out, agent);
   if (env?.debug) console.error(`hook-shim: failing ${env.failClosed ? "closed" : "open"} (${err instanceof ShimFailure ? err.message : "unexpected error"})`);
 }
 await new Promise<void>((done) => process.stdout.write(`${out}\n`, () => done()));

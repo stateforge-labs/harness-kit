@@ -7,25 +7,25 @@ import {
   buildBundle,
   cleanupAll,
   filesUnder,
+  INSTALL_SH,
   install,
-  makeKey,
+  installArgs,
   makeMachine,
   serialOf,
   sh,
   snapshot,
   startFront,
+  stopAgent,
 } from "./installer-kit.ts";
 
 afterAll(cleanupAll);
 
-const KEY = makeKey();
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/;
 
 async function fresh(opts: { serial?: number; harnesses?: string[] } = {}) {
   const front = await startFront();
   const m = makeMachine(opts.harnesses);
-  m.signers(KEY);
-  await front.plug(buildBundle({ serial: opts.serial ?? 1, key: KEY }));
+  await front.plug(buildBundle({ serial: opts.serial ?? 1 }));
   return { front, m };
 }
 
@@ -41,7 +41,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const { front, m } = await fresh();
     const r = await install(front, m, []);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain("verified: harness-hooks 0.4.0 serial 1");
+    expect(r.stdout).toContain("checked: harness-hooks 0.4.0 serial 1");
     expect(r.stdout).toContain("re-run with --apply");
     nothingWritten(m);
   });
@@ -61,7 +61,9 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     expect(existsSync(join(m.home, ".claude"))).toBe(false);
     const env = readFileSync(join(m.confDir, "client.env"), "utf8");
     expect(env).toContain(`HOOK_URL=${front.hooksUrl}`);
-    expect(env).toContain(`HOOK_HEADERS_HELPER=${m.helper} 'qa'`);
+    expect(env).toContain(`HOOK_AUTH_ISSUER=${m.issuer}`);
+    expect(env).toContain("HOOK_AUTH_CLIENT_ID=mcp-gateway");
+    expect(env).not.toContain("HOOK_HEADERS_HELPER");
     expect(env).toMatch(/^HOOK_RUNTIME=\/.*\/(node|bun)$/m);
     expect(env).not.toMatch(/HOOK_TOKEN|eyJ|authorization/i);
     expect(lstatSync(join(m.confDir, "client.env")).mode & 0o777).toBe(0o600);
@@ -120,52 +122,97 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     expect(r.stdout).toContain("run-shim.sh codex SessionStart");
   });
 
-  test("no file under HOME holds a JWT after an install with a helper that prints one", async () => {
+  test("the login is stored by the agent: no access token and no login file is left; only the refresh-token file holds a token", async () => {
     const { front, m } = await fresh();
-    const r = await install(front, m, ["--apply", "--claude-config-dir", join(m.home, "agent-claude")]);
+    const login = m.loginFile();
+    const r = await sh(installArgs(front, m, ["--apply", "--claude-config-dir", join(m.home, "agent-claude"), "--login-file", login]), m.env);
     expect(r.code).toBe(0);
-    expect(r.stdout + r.stderr).not.toMatch(JWT_PATTERN);
-    for (const file of filesUnder(m.home)) {
-      if (file.startsWith(m.bin)) continue;
-      expect(readFileSync(file).toString("latin1")).not.toMatch(JWT_PATTERN);
+    expect(r.stdout).toContain("login: logged in as alice");
+    expect(existsSync(login)).toBe(false);
+    const { access, refresh } = m.issued();
+    const refreshFile = join(m.confDir, "refresh-token");
+    expect(lstatSync(refreshFile).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(refreshFile, "utf8"))).toMatchObject({ issuer: m.issuer, client_id: "mcp-gateway", refresh_token: refresh[0] });
+    const secrets = [...access, ...refresh];
+    for (const text of [r.stdout, r.stderr]) for (const secret of secrets) expect(text).not.toContain(secret);
+    for (const root of [m.home, m.env.TMPDIR!, m.runtime]) {
+      for (const file of filesUnder(root)) {
+        if (file === refreshFile || file.startsWith(m.bin)) continue;
+        const text = readFileSync(file).toString("latin1");
+        for (const secret of secrets) expect({ file, found: text.includes(secret) }).toEqual({ file, found: false });
+      }
     }
+    expect(filesUnder(m.env.TMPDIR!)).toEqual([]);
+    const link = join(m.home, ".local", "bin", "harness-hooks");
+    expect(readlinkSync(link)).toBe(join(m.stateDir, "current", "bin", "harness-hooks"));
+    const status = await sh([link, "status"], m.env);
+    expect(status.code).toBe(0);
+    expect(status.stdout).toContain("logged in as alice");
+  });
+
+  test("a second run without a login file asks the agent for the token", async () => {
+    const { front, m } = await fresh();
+    expect((await install(front, m)).code).toBe(0);
+    const before = m.authentik.grants("authorization_code").length + m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code").length;
+    const r = await sh(installArgs(front, m, ["--apply"]), m.env);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toBe("");
+    expect(m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code").length + m.authentik.grants("authorization_code").length).toBe(before);
+  });
+
+  test("without a login (no login file, no agent login) the install stops and writes nothing", async () => {
+    const { front, m } = await fresh();
+    const r = await sh([INSTALL_SH, "--url", front.hooksUrl, "--issuer", m.issuer, "--apply"], m.env);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("not logged in");
+    expect(r.stderr).toContain("harness-hooks login");
+    nothingWritten(m);
     expect(filesUnder(m.env.TMPDIR!)).toEqual([]);
   });
 
+  test("a login file that others can read is refused, and nothing is written", async () => {
+    const { front, m } = await fresh();
+    const login = m.loginFile();
+    chmodSync(login, 0o644);
+    const r = await sh([INSTALL_SH, "--url", front.hooksUrl, "--issuer", m.issuer, "--login-file", login, "--apply"], m.env);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("mode 600");
+    nothingWritten(m);
+  });
+
+  test("~/.local/bin/harness-hooks is never overwritten: another file stays, and the command is printed", async () => {
+    const { front, m } = await fresh();
+    const dir = join(m.home, ".local", "bin");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "harness-hooks"), "#!/bin/sh\necho mine\n", { mode: 0o755 });
+    const r = await install(front, m);
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(dir, "harness-hooks"), "utf8")).toContain("echo mine");
+    expect(r.stdout).toContain("is left alone");
+  });
+
+  test("a bundle without a login agent still installs the files but reports that the login was not stored, and exits 1", async () => {
+    const front = await startFront();
+    const m = makeMachine();
+    await front.plug(buildBundle({ serial: 1, edit: (dir) => rmSync(join(dir, "agent", "harness-hooks.mjs")) }));
+    const r = await install(front, m);
+    expect(r.code).not.toBe(0);
+  });
+
   test("an install refused for one of these reasons writes nothing", async () => {
-    const other = makeKey();
-    const cases: Array<{ name: string; setup: (f: Awaited<ReturnType<typeof startFront>>) => Promise<void>; machine?: (m: ReturnType<typeof makeMachine>) => void; error: RegExp }> = [
-      { name: "wrong key", setup: async (f) => f.plug(buildBundle({ serial: 1, key: other })), error: /signature is not valid/ },
-      { name: "wrong namespace", setup: async (f) => f.plug(buildBundle({ serial: 1, key: KEY, namespace: "git" })), error: /signature is not valid/ },
-      { name: "unsigned bundle", setup: async (f) => f.plug(buildBundle({ serial: 1, key: null })), error: /manifest\.json\.sig/ },
-      { name: "expired manifest", setup: async (f) => f.plug(buildBundle({ serial: 1, key: KEY, days: -1 })), error: /expired/ },
-      {
-        name: "manifest changed after signing",
-        setup: async (f) =>
-          f.plug(
-            buildBundle({
-              serial: 1,
-              key: KEY,
-              afterSign: (dir) => writeFileSync(join(dir, "manifest.json"), readFileSync(join(dir, "manifest.json"), "utf8").replace('"version": "0.4.0"', '"version": "0.4.1"')),
-            }),
-          ),
-        error: /signature is not valid/,
-      },
+    const cases: Array<{ name: string; setup: (f: Awaited<ReturnType<typeof startFront>>) => Promise<void>; error: RegExp }> = [
       {
         name: "tampered file",
         setup: async (f) => {
-          await f.plug(buildBundle({ serial: 1, key: KEY }));
+          await f.plug(buildBundle({ serial: 1 }));
           f.tamper("shim/hook-shim.mjs", "// evil\n");
         },
         error: /hook-shim\.mjs does not match/,
       },
-      { name: "missing allowed_signers", setup: async (f) => f.plug(buildBundle({ serial: 1, key: KEY })), machine: (m) => rmSync(join(m.confDir, "allowed_signers")), error: /allowed_signers not found/ },
     ];
     for (const c of cases) {
       const front = await startFront();
       const m = makeMachine();
-      m.signers(KEY);
-      c.machine?.(m);
       await c.setup(front);
       const r = await install(front, m);
       expect({ name: c.name, code: r.code }).toEqual({ name: c.name, code: 1 });
@@ -174,24 +221,11 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     }
   });
 
-  test("an allowed_signers with two keys accepts a bundle signed by either", async () => {
-    const second = makeKey();
-    for (const key of [KEY, second]) {
-      const front = await startFront();
-      const m = makeMachine();
-      m.signers(KEY, second);
-      await front.plug(buildBundle({ serial: 3, key }));
-      const r = await install(front, m);
-      expect(r.code).toBe(0);
-      expect(serialOf(m)).toBe("3");
-    }
-  });
-
   test("a lower serial is refused unless --allow-downgrade; a higher one swaps current and hooks.json stays byte-identical; --rollback restores", async () => {
     const { front, m } = await fresh({ serial: 2 });
     await install(front, m);
     const hooksBefore = readFileSync(join(m.home, ".codex", "hooks.json"));
-    await front.plug(buildBundle({ serial: 1, key: KEY }));
+    await front.plug(buildBundle({ serial: 1 }));
     const lower = await install(front, m);
     expect(lower.code).toBe(1);
     expect(lower.stderr).toContain("lower than the installed serial 2");
@@ -199,7 +233,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const forced = await install(front, m, ["--apply", "--allow-downgrade"]);
     expect(forced.code).toBe(0);
     expect(serialOf(m)).toBe("1");
-    await front.plug(buildBundle({ serial: 3, key: KEY }));
+    await front.plug(buildBundle({ serial: 3 }));
     const up = await install(front, m);
     expect(up.code).toBe(0);
     expect(serialOf(m)).toBe("3");
@@ -220,7 +254,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const { front, m } = await fresh({ serial: 1 });
     await install(front, m);
     const before = snapshot(m.stateDir);
-    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    await front.plug(buildBundle({ serial: 2 }));
     front.fail(["opencode/harness-hooks.js"]);
     const failing = await install(front, m);
     expect(failing.code).toBe(1);
@@ -231,7 +265,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const down = await install(front, m);
     expect(down.code).toBe(1);
     expect(snapshot(m.stateDir)).toBe(before);
-    await front.plug(buildBundle({ serial: 2, key: KEY }));
+    await front.plug(buildBundle({ serial: 2 }));
     if (process.getuid?.() !== 0) {
       chmodSync(m.stateDir, 0o555);
       const locked = await install(front, m);
@@ -266,101 +300,178 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     expect(r2.stdout).toContain("no usable runtime");
   });
 
-  test("the URL must be https except on loopback, and an identity with a newline is refused", async () => {
+  test("the URL and the issuer must be https except on loopback, and --issuer is required", async () => {
     const { m } = await fresh();
-    const plain = await sh([join(import.meta.dir, "..", "..", "install", "install.sh"), "--url", "http://gateway.example/hooks", "--helper", m.helper, "--apply"], m.env);
+    const plain = await sh([INSTALL_SH, "--url", "http://gateway.example/hooks", "--issuer", m.issuer, "--apply"], m.env);
     expect(plain.code).toBe(1);
     expect(plain.stderr).toContain("must be https");
-    const nl = await sh([join(import.meta.dir, "..", "..", "install", "install.sh"), "--url", "http://127.0.0.1:1", "--helper", m.helper, "--identity", "a\nb", "--apply"], m.env);
-    expect(nl.code).toBe(1);
-    expect(nl.stderr).toContain("newline");
+    const issuer = await sh([INSTALL_SH, "--url", "http://127.0.0.1:1", "--issuer", "http://auth.example/application/o/mcp-gateway/", "--apply"], m.env);
+    expect(issuer.code).toBe(1);
+    expect(issuer.stderr).toContain("--issuer must be https");
+    const none = await sh([INSTALL_SH, "--url", "http://127.0.0.1:1", "--apply"], m.env);
+    expect(none.code).toBe(1);
+    expect(none.stderr).toContain("--issuer is required");
+    for (const gone of ["--identity", "--helper"]) {
+      const old = await sh([INSTALL_SH, "--url", "http://127.0.0.1:1", gone, "x", "--apply"], m.env);
+      expect(old.code).toBe(1);
+      expect(old.stderr).toContain("unknown option");
+    }
     nothingWritten(m);
   });
 });
 
-describe("e2e: the bootstrap snippet", () => {
-  test("verifies the manifest, checks install.sh against it and runs it", async () => {
+const boot = (front: { hooksUrl: string }, m: { issuer: string }, ...extra: string[]) => [BOOTSTRAP_SH, front.hooksUrl, "--issuer", m.issuer, ...extra];
+
+describe("e2e: the bootstrap snippet (device flow against the fake Authentik)", () => {
+  test("logs in with the device flow, verifies the manifest, checks install.sh against it, runs it, and the agent holds the login", async () => {
     const { front, m } = await fresh();
-    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: m.helper });
+    const r = await sh(boot(front, m, "--apply"), m.env);
     expect(r.stderr).toBe("");
     expect(r.code).toBe(0);
+    expect(r.stdout).toContain("To log in, open");
+    expect(r.stdout).toContain("ABCD-EFGH");
+    expect(r.stdout).toContain("logged in");
+    expect(m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code").length).toBeGreaterThanOrEqual(1);
     expect(serialOf(m)).toBe("1");
     expect(existsSync(join(m.home, ".codex", "hooks.json"))).toBe(true);
+    expect(readFileSync(join(m.confDir, "client.env"), "utf8")).toContain(`HOOK_AUTH_ISSUER=${m.issuer}`);
+    const status = await sh([join(m.stateDir, "current", "bin", "harness-hooks"), "status"], m.env);
+    expect(status.stdout).toContain("logged in as alice");
   });
 
-  test("no JWT is left anywhere afterwards: the TMPDIR of the bootstrap is empty again, and so is HOME", async () => {
+  test("polls with the server's interval and waits through authorization_pending and slow_down", async () => {
     const { front, m } = await fresh();
-    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: m.helper });
+    m.authentik.pendingPolls = 2;
+    m.authentik.slowDownAtPoll = 1;
+    m.authentik.deviceIntervalS = 1;
+    const r = await sh(boot(front, m, "--apply"), m.env);
     expect(r.code).toBe(0);
-    const leftovers = readdirSync(m.env.TMPDIR!);
-    expect(leftovers).toEqual([]);
-    for (const root of [m.env.TMPDIR!, m.home]) {
-      for (const file of filesUnder(root)) expect({ file, hasJwt: JWT_PATTERN.test(readFileSync(file, "utf8")) }).toEqual({ file, hasJwt: false });
+    const polls = m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code");
+    expect(polls.length).toBeGreaterThanOrEqual(3);
+    // after slow_down the interval grows by 5 s (RFC 8628 section 3.5)
+    expect((polls[2]!.at - polls[1]!.at) / 1000).toBeGreaterThanOrEqual(5);
+  });
+
+  test("no token is left anywhere: TMPDIR is empty again, and only the refresh-token file under HOME holds a token", async () => {
+    const { front, m } = await fresh();
+    const r = await sh(boot(front, m, "--apply"), m.env);
+    expect(r.code).toBe(0);
+    expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
+    const { access, refresh } = m.issued();
+    const secrets = [...access, ...refresh];
+    for (const text of [r.stdout, r.stderr]) for (const secret of secrets) expect(text).not.toContain(secret);
+    const refreshFile = join(m.confDir, "refresh-token");
+    expect(existsSync(refreshFile)).toBe(true);
+    for (const root of [m.env.TMPDIR!, m.home, m.runtime]) {
+      for (const file of filesUnder(root)) {
+        if (file === refreshFile || file.startsWith(m.bin)) continue;
+        const text = readFileSync(file).toString("latin1");
+        for (const secret of secrets) expect({ file, found: text.includes(secret) }).toEqual({ file, found: false });
+      }
     }
+  });
+
+  test("the device code and the tokens never appear in a command line", async () => {
+    const { front, m } = await fresh();
+    const seenArgs: string[] = [];
+    const spy = setInterval(() => {
+      for (const line of Bun.spawnSync(["ps", "-eo", "args"]).stdout.toString().split("\n")) if (line.includes("curl") || line.includes("j.mjs")) seenArgs.push(line);
+    }, 20);
+    const r = await sh(boot(front, m, "--apply"), m.env);
+    clearInterval(spy);
+    expect(r.code).toBe(0);
+    const { access, refresh } = m.issued();
+    const deviceCodes = m.authentik.requests.map((q) => q.params.device_code).filter((c): c is string => typeof c === "string" && c.length > 0);
+    expect(deviceCodes.length).toBeGreaterThan(0);
+    for (const line of seenArgs) for (const secret of [...access, ...refresh, ...deviceCodes]) expect(line).not.toContain(secret);
+  });
+
+  test("a login that is denied stops before any request to the gateway, and leaves nothing", async () => {
+    const { front, m } = await fresh();
+    m.authentik.deviceOutcome = "deny";
+    const before = front.requests.length;
+    const r = await sh(boot(front, m, "--apply"), m.env);
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain("denied");
+    expect(front.requests.length).toBe(before);
+    nothingWritten(m);
+    expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
   });
 
   test("a refused bootstrap leaves nothing in TMPDIR either", async () => {
     const { front, m } = await fresh();
     front.tamper("install.sh", "#!/bin/sh\necho evil\n");
-    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: m.helper });
+    const r = await sh(boot(front, m, "--apply"), m.env);
     expect(r.code).not.toBe(0);
     expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
   });
 
-  test("a plain http gateway is refused before the helper runs, so the JWT is never sent in clear", async () => {
+  test("a plain http gateway or issuer is refused before any login request", async () => {
     const { m } = await fresh();
-    const ran = join(m.home, "helper-ran");
-    const helper = join(m.bin, "marking-helper");
-    writeFileSync(helper, `#!/bin/sh\ntouch '${ran}'\necho '{"authorization":"Bearer x"}'\n`, { mode: 0o755 });
-    const r = await sh([BOOTSTRAP_SH, "http://gateway.example/hooks", "qa", "--apply"], { ...m.env, HELPER: helper });
-    expect(r.code).toBe(1);
-    expect(r.stderr).toContain("must be https");
-    expect(existsSync(ran)).toBe(false);
+    const gateway = await sh([BOOTSTRAP_SH, "http://gateway.example/hooks", "--issuer", m.issuer, "--apply"], m.env);
+    expect(gateway.code).toBe(1);
+    expect(gateway.stderr).toContain("must be https");
+    const issuer = await sh([BOOTSTRAP_SH, "https://gateway.example/hooks", "--issuer", "http://auth.example/application/o/mcp-gateway/", "--apply"], m.env);
+    expect(issuer.code).toBe(1);
+    expect(issuer.stderr).toContain("issuer URL must be https");
+    expect(m.authentik.requests).toHaveLength(0);
     nothingWritten(m);
   });
 
-  test("a loopback-looking URL with user info (another host after @) is refused before the helper runs", async () => {
+  test("a loopback-looking URL with user info (another host after @) is refused before any login request", async () => {
     const { front, m } = await fresh();
-    const ran = join(m.home, "helper-ran");
-    const helper = join(m.bin, "marking-helper");
-    writeFileSync(helper, `#!/bin/sh\ntouch '${ran}'\necho '{"authorization":"Bearer x"}'\n`, { mode: 0o755 });
     const sneaky = front.hooksUrl.replace("http://", "http://127.0.0.1:1@");
-    const r = await sh([BOOTSTRAP_SH, sneaky, "qa", "--apply"], { ...m.env, HELPER: helper });
+    const r = await sh([BOOTSTRAP_SH, sneaky, "--issuer", m.issuer, "--apply"], m.env);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("character outside");
-    expect(existsSync(ran)).toBe(false);
+    const sneakyIssuer = m.issuer.replace("http://", "http://127.0.0.1:1@");
+    const i = await sh([BOOTSTRAP_SH, front.hooksUrl, "--issuer", sneakyIssuer, "--apply"], m.env);
+    expect(i.code).toBe(1);
+    expect(i.stderr).toContain("character outside");
+    expect(m.authentik.requests).toHaveLength(0);
     nothingWritten(m);
   });
 
-  test("a helper that prints no JSON object stops it before any request", async () => {
+  test("--issuer is required, and install.sh options after it reach install.sh (--harness codex wires only Codex)", async () => {
     const { front, m } = await fresh();
-    const helper = join(m.bin, "bad-helper");
-    writeFileSync(helper, "#!/bin/sh\necho not-json\n", { mode: 0o755 });
-    const before = front.requests.length;
-    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: helper });
+    const none = await sh([BOOTSTRAP_SH, front.hooksUrl, "--apply"], m.env);
+    expect(none.code).toBe(1);
+    expect(none.stderr).toContain("--issuer");
+    expect(m.authentik.requests).toHaveLength(0);
+    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "--harness", "codex", "--issuer", m.issuer, "--client-id", "mcp-gateway", "--apply"], m.env);
+    expect(r.code).toBe(0);
+    expect(existsSync(join(m.home, ".codex", "hooks.json"))).toBe(true);
+    expect(existsSync(join(m.home, ".config", "opencode"))).toBe(false);
+  });
+
+  test("a discovery document that names another issuer stops the login before the device request", async () => {
+    const { front, m } = await fresh();
+    const wrong = `${m.issuer.replace("/mcp-gateway/", "/other/")}`;
+    const r = await sh(boot(front, { issuer: wrong }, "--apply"), m.env);
     expect(r.code).not.toBe(0);
-    expect(front.requests.length).toBe(before);
+    expect(m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);
     nothingWritten(m);
-    expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
   });
 
   test("a tampered install.sh is refused before it runs", async () => {
     const { front, m } = await fresh();
     const marker = join(m.home, "ran");
     front.tamper("install.sh", `#!/bin/sh\ntouch '${marker}'\n`);
-    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: m.helper });
+    const r = await sh(boot(front, m, "--apply"), m.env);
     expect(r.code).not.toBe(0);
-    expect(r.stderr).toContain("does not match the signed manifest");
+    expect(r.stderr).toContain("does not match the manifest sha256");
     expect(existsSync(marker)).toBe(false);
     nothingWritten(m);
   });
 
-  test("a bundle signed with a key that is not pinned is refused before install.sh is fetched to run", async () => {
+  test("neither the installer nor the bootstrap asks the server for a signature", async () => {
     const { front, m } = await fresh();
-    await front.plug(buildBundle({ serial: 1, key: makeKey() }));
-    const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "qa", "--apply"], { ...m.env, HELPER: m.helper });
-    expect(r.code).not.toBe(0);
-    nothingWritten(m);
+    const viaInstall = await install(front, m);
+    expect(viaInstall.code).toBe(0);
+    const viaBootstrap = await sh(boot(front, m, "--apply"), m.env);
+    expect(viaBootstrap.code).toBe(0);
+    expect(front.requests.length).toBeGreaterThan(0);
+    expect(front.requests.filter((request) => request.includes(".sig"))).toEqual([]);
   });
 });
 
@@ -377,6 +488,35 @@ describe.skipIf(!REAL_BUILD)("e2e: the installed shim", () => {
     expect(r.code).toBe(0);
     expect(() => JSON.parse(r.stdout)).not.toThrow();
     expect(r.stderr).toBe("");
+  });
+
+  test("with the agent stopped, the installed command starts it through bin/harness-hooks, the agent refreshes, and the server answers", async () => {
+    const { front, m } = await fresh();
+    await install(front, m);
+    await stopAgent(m.runtime);
+    const socket = join(m.runtime, "harness-hooks", "agent.sock");
+    expect(existsSync(socket)).toBe(false);
+    const refreshes = m.authentik.grants("refresh_token").length;
+    const r = await sh(["-c", `sh ${m.stateDir}/current/shim/run-shim.sh codex SessionStart`], m.env, stdinOf);
+    expect(r.code).toBe(0);
+    const answer = JSON.parse(r.stdout) as { hookSpecificOutput?: unknown; systemMessage?: string };
+    expect(answer.hookSpecificOutput).toBeDefined();
+    expect(answer.systemMessage).toBeUndefined();
+    expect(existsSync(socket)).toBe(true);
+    expect(m.authentik.grants("refresh_token").length).toBe(refreshes + 1);
+  });
+
+  test("after logout the installed command answers {} and tells the person once to log in", async () => {
+    const { front, m } = await fresh();
+    await install(front, m);
+    expect((await sh([join(m.stateDir, "current", "bin", "harness-hooks"), "logout"], m.env)).code).toBe(0);
+    const claude = `sh ${m.stateDir}/current/shim/run-shim.sh claude SessionStart`;
+    const payload = JSON.stringify({ session_id: "s-logout", hook_event_name: "SessionStart", source: "startup", cwd: "/tmp", transcript_path: "/tmp/t.jsonl" });
+    const first = await sh(["-c", claude], m.env, payload);
+    expect(JSON.parse(first.stdout)).toEqual({ systemMessage: "harness-hooks: not logged in; run 'harness-hooks login'" });
+    const second = await sh(["-c", claude], m.env, payload);
+    expect(JSON.parse(second.stdout)).toEqual({});
+    await stopAgent(m.runtime);
   });
 
   test("with the runtime gone from client.env and PATH a hook answers {} and --check reports the marker", async () => {

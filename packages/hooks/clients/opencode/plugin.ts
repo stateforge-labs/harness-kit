@@ -5,6 +5,7 @@ import { keepGoing } from "./continues.ts";
 import { forward } from "./forward.ts";
 import { startRefresh } from "./refresh.ts";
 import { FORWARDED_EVENTS, FORWARDED_HOOKS, RULES_HOOK, splitHook } from "./hooks.ts";
+import { setNoticeSink } from "./notice.ts";
 import { addRules, noteSession } from "./session-rules.ts";
 
 const PLUGIN_ID = "harness-hooks";
@@ -55,6 +56,7 @@ export default {
   id: PLUGIN_ID,
   async setup(ctx: PluginContext): Promise<void> {
     startRefresh();
+    setNoticeSink(ctx);
     register(ctx);
     await subscribe(ctx);
   },

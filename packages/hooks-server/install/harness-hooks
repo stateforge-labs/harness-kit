@@ -1,0 +1,58 @@
+#!/bin/sh
+# harness-hooks: the login command of the hook clients (login, logout, status, agent).
+#   harness-hooks login [--no-browser] [--browser] | login --import <file> | logout | status | agent
+# Runs agent/harness-hooks.mjs, which sits next to bin/, with the runtime recorded in HOOK_RUNTIME (environment first,
+# then client.env, parsed here and never sourced), else node or bun from PATH. install.sh links this file to
+# ~/.local/bin/harness-hooks; the shim starts `sh $STATE/current/bin/harness-hooks agent` when no agent runs.
+
+self=$0
+if [ -L "$self" ]; then
+  link=$(readlink "$self") || link=
+  case $link in
+    /*) self=$link ;;
+    '') ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+fi
+dir=$(cd "$(dirname "$self")/.." 2>/dev/null && pwd) || dir=
+conf=${XDG_CONFIG_HOME:-${HOME:-}/.config}/harness-hooks
+client_env=${HOOK_CLIENT_ENV:-$conf/client.env}
+
+safe_file() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  [ -n "$(find "$1" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 1
+  [ -z "$(find "$1" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ] || return 1
+  d=$(dirname "$1")
+  [ -d "$d" ] && [ -z "$(find "$d" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]
+}
+
+usable() {
+  case $1 in /*) [ -f "$1" ] && [ -x "$1" ] ;; *) return 1 ;; esac
+}
+
+runtime=
+if usable "${HOOK_RUNTIME:-}"; then
+  runtime=$HOOK_RUNTIME
+elif safe_file "$client_env"; then
+  value=
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in HOOK_RUNTIME=*) value=${line#HOOK_RUNTIME=} ;; esac
+  done <"$client_env"
+  usable "$value" && runtime=$value
+fi
+if [ -z "$runtime" ]; then
+  for name in node bun; do
+    found=$(command -v "$name" 2>/dev/null) || continue
+    usable "$found" && { runtime=$found; break; }
+  done
+fi
+
+if [ -z "$dir" ] || [ ! -f "$dir/agent/harness-hooks.mjs" ]; then
+  echo "harness-hooks: the login agent is not part of this install ($dir/agent/harness-hooks.mjs is missing)" >&2
+  exit 1
+fi
+if [ -z "$runtime" ]; then
+  echo "harness-hooks: node 22+ or bun is needed (set HOOK_RUNTIME to its absolute path)" >&2
+  exit 1
+fi
+exec "$runtime" "$dir/agent/harness-hooks.mjs" "$@"

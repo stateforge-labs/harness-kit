@@ -44,6 +44,7 @@ export const EnvVar = {
   HeadersHelper: "HOOK_HEADERS_HELPER",
   HeadersHelperTimeoutMs: "HOOK_HEADERS_HELPER_TIMEOUT_MS",
   HeadersCacheDir: "HOOK_HEADERS_CACHE_DIR",
+  AgentEntry: "HOOK_AGENT_ENTRY",
   ShimEnvHeaders: "HOOK_SHIM_ENV_HEADERS",
   HookAdmission: "HOOK_ADMISSION",
   IdentityUidHeader: "HOOK_IDENTITY_UID_HEADER",
@@ -92,6 +93,8 @@ export const EnvDefault = {
   HeadersHelperTimeoutMs: 3000,
   RefreshIntervalS: 86_400,
   RefreshRetryS: 900,
+  AuthClientId: "mcp-gateway",
+  AuthScope: "openid profile email offline_access",
   IdentityUidHeader: "x-eng-uid",
   IdentityUserHeader: "x-eng-user",
   IdentityGroupsHeader: "x-eng-groups",
@@ -125,9 +128,9 @@ export function setEnv(values: Partial<Record<EnvVarName, string | undefined>>):
   return () => apply(saved);
 }
 
+// HOOK_HEADERS_HELPER is not a client.env key: the process environment may set it (developer install), the file may not.
 const CLIENT_ENV_KEYS: ReadonlySet<string> = new Set([
   EnvVar.HookUrl,
-  EnvVar.HeadersHelper,
   EnvVar.ShimEnvHeaders,
   EnvVar.ShimTimeoutMs,
   EnvVar.PluginTimeoutMs,
