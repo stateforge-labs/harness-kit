@@ -45,6 +45,8 @@ export const EnvVar = {
   HeadersHelperTimeoutMs: "HOOK_HEADERS_HELPER_TIMEOUT_MS",
   HeadersCacheDir: "HOOK_HEADERS_CACHE_DIR",
   AgentEntry: "HOOK_AGENT_ENTRY",
+  TestSeams: "HOOK_TEST_SEAMS",
+  KeyringTool: "HOOK_KEYRING_TOOL",
   ShimEnvHeaders: "HOOK_SHIM_ENV_HEADERS",
   HookAdmission: "HOOK_ADMISSION",
   IdentityUidHeader: "HOOK_IDENTITY_UID_HEADER",
@@ -115,6 +117,24 @@ export const EnvDefault = {
 } as const;
 
 export const processEnv = (): EnvSource => process.env;
+
+/**
+ * The test seams (`HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`) work only when `HOOK_TEST_SEAMS=1`. They are read from the
+ * process environment alone: `client.env` cannot set them.
+ */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** True for https, and for http only on a loopback host (the developer setup and the tests). */
+export function isSecureUrl(text: string): boolean {
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
+export const testSeams = (source: EnvSource = processEnv()): boolean => source[EnvVar.TestSeams] === ENABLED;
 
 export function setEnv(values: Partial<Record<EnvVarName, string | undefined>>): () => void {
   const saved = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));

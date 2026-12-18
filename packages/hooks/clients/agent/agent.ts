@@ -1,10 +1,12 @@
 import { emitter } from "./emitter.ts";
 import { chmod, lstat, unlink } from "node:fs/promises";
+import { join } from "node:path";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { accessClaims } from "./jwt.ts";
 import { discover, nowSeconds, refresh, tokenSetFrom, OidcError, type Discovery, type TokenSet } from "./oidc.ts";
-import { prepareSocketDir, socketPath } from "./paths.ts";
-import type { AuthSettings } from "./settings.ts";
+import { releaseLock, takeLock } from "./lock.ts";
+import { LISTEN_LOCK_NAME, prepareSocketDir, socketPath } from "./paths.ts";
+import { isSecureUrl, type AuthSettings } from "./settings.ts";
 import type { TokenStore } from "./store.ts";
 
 /** The access token is renewed when it has less than this many seconds left. */
@@ -17,6 +19,10 @@ const REQUEST_LIMIT_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 5000;
 const SOCKET_MODE = 0o600;
 const PROBE_TIMEOUT_MS = 1000;
+/** A shutdown waits this long for a refresh that is in flight, so its rotated refresh token is stored first. */
+const SETTLE_MS = 20_000;
+const LISTEN_LOCK_WAIT_MS = 5000;
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export type Reason = "not_logged_in" | "refresh_failed" | "bad_request";
 
@@ -53,6 +59,11 @@ class Agent {
   private generation = 0;
   private failedAt = 0;
   private reloadedAt = 0;
+  /** The load of the stored refresh token at start. Requests wait for it, so a stored login is never reported as "not logged in". */
+  private loading: Promise<void> | undefined;
+  /** The refresh token the store holds as far as this agent knows (what it loaded or saved last). */
+  private storedToken: string | undefined;
+  private saveFailureReported = false;
   private idle: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -64,18 +75,59 @@ class Agent {
     this.settings = settings;
   }
 
-  async loadStored(): Promise<void> {
+  /** Starts loading the stored refresh token (once). Every request waits for it. */
+  beginLoad(): void {
+    this.loading ??= this.loadStored();
+  }
+
+  private async loadStored(): Promise<void> {
     this.reloadedAt = Date.now();
+    const generation = this.generation;
     try {
       const stored = await this.store.load(this.settings.issuer);
-      if (stored !== undefined) {
+      if (stored !== undefined && generation === this.generation) {
         this.refreshToken = stored.refresh_token;
+        this.storedToken = stored.refresh_token;
         this.settings = { ...this.settings, clientId: stored.client_id };
         this.dead = false;
       }
     } catch {
       // An unsafe or unreadable store counts as no login; `harness-hooks status` names the file.
     }
+  }
+
+  /** Resolves when no load or refresh is in flight, or after SETTLE_MS. */
+  async settle(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, SETTLE_MS)));
+    await Promise.race([Promise.all([this.loading, this.inflight]).then(() => undefined), limit]);
+    clearTimeout(timer);
+  }
+
+  /**
+   * Another agent that shares the store (a second socket directory) may have rotated the refresh token. Presenting the old one
+   * again would make the provider revoke the family, so the store is read before every refresh and a token that is not the one this
+   * agent last loaded or saved wins over the one in memory.
+   */
+  private async adoptStored(generation: number): Promise<void> {
+    let stored;
+    try {
+      stored = await this.store.load(this.settings.issuer);
+    } catch {
+      return;
+    }
+    if (stored === undefined || generation !== this.generation) return;
+    if (stored.refresh_token === this.storedToken || stored.refresh_token === this.refreshToken) return;
+    this.refreshToken = stored.refresh_token;
+    this.storedToken = stored.refresh_token;
+    this.settings = { ...this.settings, clientId: stored.client_id };
+  }
+
+  private reportSaveFailure(error: unknown): void {
+    if (this.saveFailureReported) return;
+    this.saveFailureReported = true;
+    const why = error instanceof Error ? error.message : "unknown error";
+    process.stderr.write(`harness-hooks agent: the rotated refresh token could not be stored (${why}); the agent keeps it in memory, and after a restart 'harness-hooks login' is needed\n`);
   }
 
   armIdle(): void {
@@ -92,17 +144,22 @@ class Agent {
   }
 
   private async renew(): Promise<void> {
-    const old = this.refreshToken;
-    if (old === undefined) return;
     const generation = this.generation;
     try {
+      await this.adoptStored(generation);
+      const old = this.refreshToken;
+      if (old === undefined || generation !== this.generation) return;
       this.discovery ??= await discover(this.settings.issuer);
       const next: TokenSet = await refresh(this.discovery, this.settings.clientId, old);
       if (generation !== this.generation) return;
       // Persist the rotated refresh token before anything else: the old one may already be dead.
       if (next.refreshToken !== undefined && next.refreshToken !== old) {
         this.refreshToken = next.refreshToken;
-        await this.store.save({ issuer: this.settings.issuer, client_id: this.settings.clientId, refresh_token: next.refreshToken }).catch(() => undefined);
+        const saved = next.refreshToken;
+        await this.store.save({ issuer: this.settings.issuer, client_id: this.settings.clientId, refresh_token: saved }).then(
+          () => (this.storedToken = saved),
+          (error: unknown) => this.reportSaveFailure(error),
+        );
       }
       this.access = { jwt: next.accessToken, exp: next.exp, user: next.user };
       this.failedAt = 0;
@@ -115,6 +172,7 @@ class Agent {
 
   /** Makes the access token fresh when it has under 120 s left. Several callers share one refresh. */
   async ensure(): Promise<Access | Reason> {
+    await this.loading;
     if (this.refreshToken === undefined && this.access === undefined && Date.now() - this.reloadedAt > RELOAD_INTERVAL_MS) await this.loadStored();
     const fresh = (): boolean => this.access !== undefined && this.access.exp - nowSeconds() > REFRESH_MARGIN_S;
     if (!fresh() && this.refreshToken !== undefined && !this.dead && Date.now() - this.failedAt > RETRY_AFTER_FAILURE_MS) {
@@ -134,7 +192,8 @@ class Agent {
       case "token":
       case "status": {
         const got = await this.ensure();
-        if (typeof got === "string") return { ok: false, reason: got };
+        // `definitive`: the provider refused the refresh token itself, so only a new login helps (not a network outage).
+        if (typeof got === "string") return { ok: false, reason: got, ...(got === "refresh_failed" && this.dead ? { definitive: true } : {}) };
         return request.op === "token" ? { ok: true, authorization: `Bearer ${got.jwt}`, exp: got.exp } : { ok: true, user: got.user ?? "", exp: got.exp };
       }
       case "set":
@@ -160,13 +219,16 @@ class Agent {
       return { ok: false, reason: "bad_request" satisfies Reason };
     }
     const claims = accessClaims(accessToken);
+    if (request.issuer !== undefined && (typeof request.issuer !== "string" || !isSecureUrl(request.issuer))) return { ok: false, reason: "bad_request" satisfies Reason };
     if (typeof request.issuer === "string" && request.issuer !== this.settings.issuer) {
       this.settings = { ...this.settings, issuer: request.issuer };
       this.discovery = undefined;
     }
     if (typeof request.client_id === "string" && request.client_id !== "") this.settings = { ...this.settings, clientId: request.client_id };
     this.generation += 1;
+    this.loading = undefined;
     this.refreshToken = tokens.refreshToken;
+    this.storedToken = tokens.refreshToken;
     this.access = { jwt: tokens.accessToken, exp: tokens.exp, user: claims.user };
     this.dead = false;
     this.failedAt = 0;
@@ -217,16 +279,25 @@ export interface AgentOptions {
   refreshAtStart?: boolean;
 }
 
+type Claim = "mine" | "other";
+
+/** Takes the listen lock, or finds that another agent already answers (then that one is the agent and this process has nothing to do). */
+async function claim(lock: string, path: string): Promise<Claim> {
+  const deadline = Date.now() + LISTEN_LOCK_WAIT_MS;
+  for (;;) {
+    if (await takeLock(lock)) return "mine";
+    if (await probe(path)) return "other";
+    if (Date.now() > deadline) throw new Error(`another agent holds ${lock}; remove it if no agent is starting`);
+    await sleep(25);
+  }
+}
+
 /** Runs the agent in the foreground until it is stopped or idle. Resolves with the exit code. Throws `SocketDirError` for an unsafe directory. */
 export async function runAgent(options: AgentOptions): Promise<number> {
   await prepareSocketDir(options.dir);
   const path = socketPath(options.dir);
-  const existing = await lstat(path).catch(() => undefined);
-  if (existing !== undefined) {
-    if (!existing.isSocket()) throw new Error(`${path} exists and is not a socket`);
-    if (await probe(path)) return 0;
-    await unlink(path).catch(() => undefined);
-  }
+  const lock = join(options.dir, LISTEN_LOCK_NAME);
+  if ((await claim(lock, path)) === "other") return 0;
 
   const server = createServer();
   let exitCode: (code: number) => void = () => undefined;
@@ -237,8 +308,10 @@ export async function runAgent(options: AgentOptions): Promise<number> {
     if (shuttingDown) return;
     shuttingDown = true;
     agent.disarmIdle();
-    server.close();
     void (async () => {
+      // A refresh that is in flight ends first: its rotated refresh token is stored, and nothing writes the store after the agent is gone.
+      await agent.settle();
+      server.close();
       const st = await lstat(path).catch(() => undefined);
       if (st !== undefined && st.ino === inode) await unlink(path).catch(() => undefined);
       exitCode(0);
@@ -247,18 +320,31 @@ export async function runAgent(options: AgentOptions): Promise<number> {
   const agent = new Agent(options.settings, options.store, options.idleS * 1000, shutdown);
   serve(server, agent);
 
-  const listening = await new Promise<"up" | "taken">((resolve, reject) => {
-    emitter(server).once("error", (error: NodeJS.ErrnoException) => (error.code === "EADDRINUSE" ? resolve("taken") : reject(error)));
-    const umask = process.umask(0o177);
-    server.listen(path, () => resolve("up"));
-    process.umask(umask);
-  });
-  if (listening === "taken") return 0;
-  await chmod(path, SOCKET_MODE);
-  inode = (await lstat(path)).ino;
+  // Under the lock no other agent replaces the socket: a stale socket is removed only after a failed probe, and only here.
+  let listening: "up" | "taken";
+  try {
+    const existing = await lstat(path).catch(() => undefined);
+    if (existing !== undefined) {
+      if (!existing.isSocket()) throw new Error(`${path} exists and is not a socket`);
+      if (await probe(path)) return 0;
+      await unlink(path).catch(() => undefined);
+    }
+    listening = await new Promise<"up" | "taken">((resolve, reject) => {
+      emitter(server).once("error", (error: NodeJS.ErrnoException) => (error.code === "EADDRINUSE" ? resolve("taken") : reject(error)));
+      const umask = process.umask(0o177);
+      server.listen(path, () => resolve("up"));
+      process.umask(umask);
+    });
+    if (listening === "taken") return 0;
+    // From here a request can arrive: it waits for the stored login to load.
+    agent.beginLoad();
+    await chmod(path, SOCKET_MODE);
+    inode = (await lstat(path)).ino;
+  } finally {
+    await releaseLock(lock);
+  }
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, shutdown);
   agent.armIdle();
-  await agent.loadStored();
   // Refresh from the stored token at start; a request that arrives meanwhile shares this refresh.
   if (options.refreshAtStart !== false) void agent.ensure();
   return finished;

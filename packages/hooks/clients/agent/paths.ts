@@ -1,8 +1,10 @@
 import { chmod, lstat, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { EnvVar, processEnv, type EnvSource } from "../../src/env.ts";
 
 export const SOCKET_NAME = "agent.sock";
+/** Held by an agent while it replaces a stale socket and listens, so two agents never both do it. */
+export const LISTEN_LOCK_NAME = "listen.lock";
 export const LOCK_NAME = "start.lock";
 const DIR_NAME = "harness-hooks";
 const DIR_MODE = 0o700;
@@ -12,10 +14,10 @@ export class SocketDirError extends Error {}
 
 const uid = (): number => process.getuid?.() ?? 0;
 
-/** `$XDG_RUNTIME_DIR/harness-hooks`, else `${TMPDIR:-/tmp}/harness-hooks-<uid>`. */
+/** `$XDG_RUNTIME_DIR/harness-hooks` (only when the value is an absolute path, as in the shim), else `${TMPDIR:-/tmp}/harness-hooks-<uid>`. */
 export function socketDir(source: EnvSource = processEnv()): string {
   const run = source[EnvVar.XdgRuntimeDir];
-  if (run) return join(run, DIR_NAME);
+  if (run && isAbsolute(run)) return join(run, DIR_NAME);
   return join(source[EnvVar.Tmpdir] || "/tmp", `${DIR_NAME}-${uid()}`);
 }
 

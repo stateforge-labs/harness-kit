@@ -1,9 +1,10 @@
-import { EnvVar, installEnv, processEnv, withClientFile, type EnvSource } from "../../src/env.ts";
+import { EnvVar, installEnv, isSecureUrl, processEnv, testSeams, withClientFile, type EnvSource } from "../../src/env.ts";
+
+export { isSecureUrl };
 
 export const DEFAULT_CLIENT_ID = "mcp-gateway";
 export const DEFAULT_SCOPE = "openid profile email offline_access";
 export const DEFAULT_IDLE_S = 28_800;
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export class SettingsError extends Error {}
 
@@ -17,16 +18,6 @@ export interface AuthSettings {
 export interface SettingsOverrides {
   issuer?: string;
   clientId?: string;
-}
-
-/** True for https, and for http only on a loopback host (the developer setup and the tests). */
-export function isSecureUrl(text: string): boolean {
-  try {
-    const url = new URL(text);
-    return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
-  } catch {
-    return false;
-  }
 }
 
 /** `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`, `HOOK_AUTH_SCOPE` from the process environment, then `client.env`; flags win over both. */
@@ -47,8 +38,9 @@ export function idleSeconds(source: EnvSource = processEnv()): number {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_IDLE_S;
 }
 
-/** Test seam: scales the device flow's waits (interval, slow_down). Default 1. */
+/** Test seam (only with `HOOK_TEST_SEAMS=1`): scales the device flow's waits (interval, slow_down). Default 1. */
 export function pollScale(source: EnvSource = processEnv()): number {
+  if (!testSeams(source)) return 1;
   const n = Number(source[EnvVar.AuthPollScale]);
   return Number.isFinite(n) && n > 0 ? n : 1;
 }

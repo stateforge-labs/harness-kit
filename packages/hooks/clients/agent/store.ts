@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { EnvVar, processEnv, type EnvSource } from "../../src/env.ts";
+import { EnvVar, processEnv, testSeams, type EnvSource } from "../../src/env.ts";
 import { configDir } from "./settings.ts";
 
 const SERVICE = "harness-hooks";
@@ -74,8 +74,8 @@ interface Keyring {
   drop(issuer: string): Promise<void>;
 }
 
-// Linux: libsecret's secret-tool (the secret goes over stdin, never argv). macOS: security; its add command takes the secret
-// as an argument, so it is visible to `ps` for a moment on the user's own machine.
+// Linux: libsecret's secret-tool (the secret goes over stdin, never argv). macOS: security, run as `security -i` with the command
+// on stdin, so the secret (hex, in `-X`) is never in argv, where any process of the user could read it with `ps`.
 const secretTool: Keyring = {
   async put(issuer, secret) {
     const r = await runTool("secret-tool", ["store", "--label", SERVICE, "service", SERVICE, "issuer", issuer], secret);
@@ -90,9 +90,14 @@ const secretTool: Keyring = {
   },
 };
 
+/** One argument of a `security -i` command line: in double quotes, with a backslash before a quote or a backslash. */
+const quoted = (value: string): string => `"${value.replace(/[\\"]/g, "\\$&")}"`;
+
 const macSecurity: Keyring = {
   async put(issuer, secret) {
-    const r = await runTool("security", ["add-generic-password", "-U", "-s", SERVICE, "-a", issuer, "-w", secret]);
+    if (/[\r\n]/.test(issuer)) return false;
+    const command = `add-generic-password -U -s ${quoted(SERVICE)} -a ${quoted(issuer)} -X ${Buffer.from(secret, "utf8").toString("hex")}\n`;
+    const r = await runTool("security", ["-i"], command);
     return r.code === 0;
   },
   async get(issuer) {
@@ -165,7 +170,9 @@ async function writeFileStore(file: string, stored: Stored): Promise<void> {
 export function openStore(source: EnvSource = processEnv()): TokenStore {
   const forced = source[EnvVar.TokenStore];
   const file = refreshTokenFile(source);
-  const keyring: Keyring | undefined = process.platform === "darwin" ? macSecurity : process.platform === "linux" ? secretTool : undefined;
+  // `HOOK_KEYRING_TOOL=security` (a test seam) makes a Linux test run the macOS code path against a stand-in `security`.
+  const platform = testSeams(source) && source[EnvVar.KeyringTool] === "security" ? "darwin" : process.platform;
+  const keyring: Keyring | undefined = platform === "darwin" ? macSecurity : platform === "linux" ? secretTool : undefined;
   const useKeyring = forced !== "file" && keyring !== undefined;
 
   async function fromKeyring(issuer: string): Promise<Stored | undefined> {

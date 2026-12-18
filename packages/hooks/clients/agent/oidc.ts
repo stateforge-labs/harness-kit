@@ -54,14 +54,15 @@ function secureEndpoint(name: string, value: unknown): string {
 export async function discover(issuer: string): Promise<Discovery> {
   let res: Response;
   try {
-    res = await fetch(`${issuer}.well-known/openid-configuration`, { signal: AbortSignal.timeout(HTTP_TIMEOUT_MS), headers: { accept: "application/json" } });
+    res = await fetch(`${issuer}.well-known/openid-configuration`, { signal: AbortSignal.timeout(HTTP_TIMEOUT_MS), headers: { accept: "application/json" }, redirect: "error" });
   } catch (error) {
     throw new OidcError(`cannot reach the identity provider: ${(error as Error).message}`);
   }
   if (!res.ok) throw new OidcError(`the discovery request answered ${res.status}`);
   const doc = await readJson(res);
   const claimed = text(doc.issuer);
-  if (claimed !== undefined && claimed !== issuer && `${claimed}/` !== issuer) throw new OidcError("the discovery document names a different issuer");
+  if (claimed === undefined) throw new OidcError("the discovery document names no issuer");
+  if (claimed !== issuer && `${claimed}/` !== issuer) throw new OidcError("the discovery document names a different issuer");
   const authorization = text(doc.authorization_endpoint);
   const device = text(doc.device_authorization_endpoint);
   return {
@@ -79,6 +80,8 @@ async function postForm(url: string, form: Record<string, string>): Promise<{ st
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
       body: new URLSearchParams(form).toString(),
       signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+      // A redirect would send the refresh token or the device code to another URL (even an http one).
+      redirect: "error",
     });
     return { status: res.status, body: await readJson(res) };
   } catch (error) {

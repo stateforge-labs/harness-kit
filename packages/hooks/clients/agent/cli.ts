@@ -1,6 +1,6 @@
 import { lstat, readFile, rm } from "node:fs/promises";
 import { discover, OidcError, tokenSetFrom, nowSeconds } from "./oidc.ts";
-import { ask, agentRunning, ensureAgent } from "./ipc.ts";
+import { ask, agentRunning, ensureAgent, stopAgent } from "./ipc.ts";
 import { runAgent } from "./agent.ts";
 import { browserLogin, deviceLogin, type Io } from "./login.ts";
 import { accessClaims } from "./jwt.ts";
@@ -60,7 +60,7 @@ async function finishLogin(settings: AuthSettings, tokens: ReturnType<typeof tok
     if (where === "file") io.err("no working keyring: the refresh token is in a 0600 file under the config directory");
   }
   const dir = socketDir();
-  await ensureAgent(dir, { refreshAtStart: false });
+  await ensureAgent(dir, settings, { refreshAtStart: false });
   const answer = await ask(dir, { op: "set", access_token: tokens.accessToken, refresh_token: tokens.refreshToken, expires_in: expiresIn, issuer: settings.issuer, client_id: settings.clientId });
   if (answer.ok !== true) throw new Error("the agent refused the tokens");
   io.out(tokens.user !== undefined ? `logged in as ${tokens.user}` : "logged in");
@@ -100,9 +100,9 @@ async function importLogin(settings: AuthSettings, file: string): Promise<number
 
 async function logout(p: Parsed): Promise<number> {
   const settings = settingsFor(p);
+  // The agent stops first and finishes a refresh that is in flight; only then is the store cleared, so nothing writes it back.
+  await stopAgent(socketDir());
   await openStore().clear(settings.issuer);
-  const dir = socketDir();
-  if (await agentRunning(dir)) await ask(dir, { op: "stop" }).catch(() => undefined);
   io.out("logged out");
   return 0;
 }
@@ -121,12 +121,14 @@ async function status(p: Parsed): Promise<number> {
       io.out("not logged in");
       return 1;
     }
-    await ensureAgent(dir);
+    await ensureAgent(dir, settings);
   }
   const answer = await ask(dir, { op: "status" });
   if (answer.ok !== true || typeof answer.exp !== "number") {
     io.out("not logged in");
-    if (answer.reason === "refresh_failed") io.err("the stored login could not be renewed; run 'harness-hooks login'");
+    if (answer.reason === "refresh_failed") {
+      io.err(answer.definitive === true ? "the identity provider refused the stored login; run 'harness-hooks login'" : "the stored login could not be renewed (is the identity provider reachable?); try again later");
+    }
     return 1;
   }
   const minutes = Math.max(0, Math.floor((answer.exp - nowSeconds()) / 60));

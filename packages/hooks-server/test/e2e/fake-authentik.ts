@@ -54,6 +54,12 @@ export interface FakeAuthentik {
   pendingPolls: number;
   slowDownAtPoll: number | undefined;
   deviceOutcome: "approve" | "deny";
+  /** The token endpoint waits this long before it answers a refresh_token grant (a refresh that is in flight). */
+  refreshDelayMs: number;
+  /** The token endpoint answers every POST with a 307 to this URL (a provider that redirects the token request). */
+  tokenRedirectTo: string | undefined;
+  /** The discovery document has no `issuer` field. */
+  omitIssuer: boolean;
   readonly requests: RecordedRequest[];
   /** Every token it issued, in order. */
   readonly issued: { access: string[]; refresh: string[] };
@@ -197,7 +203,7 @@ export function startFakeAuthentik(options: FakeAuthentikOptions = {}): FakeAuth
 
       if (req.method === "GET" && url.pathname === `${PROVIDER_PATH}.well-known/openid-configuration`) {
         return json({
-          issuer: `${origin}${PROVIDER_PATH}`,
+          ...(fake.omitIssuer ? {} : { issuer: `${origin}${PROVIDER_PATH}` }),
           authorization_endpoint: `${origin}${AUTHORIZE_PATH}`,
           token_endpoint: `${origin}${TOKEN_PATH}`,
           device_authorization_endpoint: `${origin}${DEVICE_PATH}`,
@@ -223,7 +229,11 @@ export function startFakeAuthentik(options: FakeAuthentikOptions = {}): FakeAuth
           interval: fake.deviceIntervalS,
         });
       }
-      if (req.method === "POST" && url.pathname === TOKEN_PATH) return tokenEndpoint(params);
+      if (req.method === "POST" && url.pathname === TOKEN_PATH) {
+        if (fake.tokenRedirectTo !== undefined) return new Response(null, { status: 307, headers: { location: fake.tokenRedirectTo } });
+        if (params.grant_type === "refresh_token" && fake.refreshDelayMs > 0) await Bun.sleep(fake.refreshDelayMs);
+        return tokenEndpoint(params);
+      }
       if (req.method === "GET" && url.pathname === AUTHORIZE_PATH) {
         const redirectUri = params.redirect_uri ?? "";
         if (params.client_id !== clientId || params.response_type !== "code" || !REDIRECT_PATTERN.test(redirectUri)) return new Response("bad authorize request", { status: 400 });
@@ -251,6 +261,9 @@ export function startFakeAuthentik(options: FakeAuthentikOptions = {}): FakeAuth
     pendingPolls: options.pendingPolls ?? 0,
     slowDownAtPoll: options.slowDownAtPoll,
     deviceOutcome: options.deviceOutcome ?? "approve",
+    refreshDelayMs: 0,
+    tokenRedirectTo: undefined,
+    omitIssuer: false,
     requests,
     issued,
     grants: (grantType) => requests.filter((r) => r.path === TOKEN_PATH && r.params.grant_type === grantType),

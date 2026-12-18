@@ -11,6 +11,7 @@ import type { FakeAuthentik } from "./fake-authentik.ts";
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
 const CLI_ENTRY = join(REPO, "packages", "hooks", "clients", "agent", "cli.ts");
 export const SECRET_TOOL_STUB = join(import.meta.dir, "fake-secret-tool.sh");
+export const SECURITY_STUB = join(import.meta.dir, "fake-security.js");
 
 let built: Promise<string> | undefined;
 
@@ -77,6 +78,7 @@ export async function makeSandbox(fake: FakeAuthentik, extra: Record<string, str
     HOOK_TOKEN_STORE: "file",
     HOOK_AGENT_IDLE_S: "120",
     HOOK_AUTH_POLL_SCALE: "0.01",
+    HOOK_TEST_SEAMS: "1",
   };
   await mkdir(base.TMPDIR!, { recursive: true });
   const socketDir = join(runtimeDir, "harness-hooks");
@@ -197,3 +199,15 @@ export async function installSecretToolStub(root: string): Promise<{ env: Record
 }
 
 export const decodeClaims = (jwt: string): Record<string, unknown> => JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString("utf8")) as Record<string, unknown>;
+
+/** A directory with a stand-in `security` (macOS) on it; the env also selects it (`HOOK_KEYRING_TOOL=security`, a test seam) and logs every argv. */
+export async function installSecurityStub(root: string): Promise<{ env: Record<string, string>; keyringDir: string; argvLog: string }> {
+  const bin = join(root, "stub-security-bin");
+  const keyringDir = join(root, "stub-security-keyring");
+  const argvLog = join(root, "security-argv.log");
+  await mkdir(bin, { recursive: true });
+  await mkdir(keyringDir, { recursive: true });
+  await copyFile(SECURITY_STUB, join(bin, "security"));
+  await chmod(join(bin, "security"), 0o755);
+  return { env: { PATH: `${bin}:${processEnv().PATH ?? ""}`, FAKE_KEYRING_DIR: keyringDir, FAKE_SECURITY_ARGV_LOG: argvLog, HOOK_KEYRING_TOOL: "security" }, keyringDir, argvLog };
+}
