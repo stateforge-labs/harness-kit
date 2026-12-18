@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Kind, type Middleware } from "@stateforge-labs/harness-hooks";
+import { AuthentikTokenSource } from "../../../src/auth/index.ts";
 import { DecisionLog } from "../../../src/decision.ts";
 import { createUsage } from "../../../src/usage/index.ts";
 
@@ -10,7 +11,6 @@ const RULE_DENY = "TEST-RULE-DENY";
 const EFFORT = "high";
 const AGENT = "Agent";
 const CALLER = "test-caller";
-const TOKEN = "test-token";
 const CLOSE_DEADLINE_MS = 2000;
 const CLOSE_ON_TERM = "TEST_USAGE_CLOSE_ON_TERM";
 
@@ -55,7 +55,12 @@ const usage = createUsage({
   sink: {
     url: process.env.TEST_USAGE_URL ?? "",
     caller: CALLER,
-    token: TOKEN,
+    tokens: new AuthentikTokenSource({
+      tokenUrl: process.env.TEST_USAGE_TOKEN_URL ?? "",
+      clientId: process.env.TEST_USAGE_CLIENT_ID ?? "",
+      assertionFile: process.env.TEST_USAGE_ASSERTION_FILE ?? "",
+      timeoutMs: num("TEST_USAGE_TIMEOUT_MS", DEFAULT.timeoutMs),
+    }),
     batchSize: num("TEST_USAGE_BATCH_SIZE", DEFAULT.batchSize),
     flushMs: num("TEST_USAGE_FLUSH_MS", DEFAULT.flushMs),
     queueMax: num("TEST_USAGE_QUEUE_MAX", DEFAULT.queueMax),

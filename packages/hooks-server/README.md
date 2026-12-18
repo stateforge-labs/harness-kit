@@ -75,7 +75,9 @@ invalid setting and exits with code 2. The message never contains the token.
 | `HOOK_BUDGET_MS` | `1500` | Time one hook may take in the pipeline. When it runs out the answer is `{}` (or the deny of a fail-closed pipeline). `0` turns it off. Worktree events are exempt |
 | `HOOK_INSTALL_DIR` | empty | Absolute path of the install bundle (`manifest.json`, `manifest.json.sig` and the files it lists). When set, `GET`/`HEAD /install/<path>` serves those files with the same admission as `/hook` (the JSON content-type check is for `POST` only). The server checks every file against the manifest at start; on a mismatch or a missing bundle it logs one error and `/install` answers 404, while `/hook` and `/healthz` keep working. Unset: `/install` answers 404. Files carry an `ETag` (the sha256, `If-None-Match` gets 304); the manifest and signature are `no-cache`, the others `immutable`. Each request logs one line with the method, the manifest path, the status and the bundle version, and no header |
 | `HOOK_POLICY_URL` | empty | Base URL of the policy service. Empty turns the policy middleware and the usage report off |
-| `HOOK_POLICY_CALLER`, `HOOK_POLICY_TOKEN` | `hooks-server`, empty | Caller id and token sent as `x-eng-internal-caller` and `x-eng-internal-token` |
+| `HOOK_POLICY_CALLER` | `hooks-server` | Caller id sent as `x-eng-internal-caller` |
+| `HOOK_POLICY_TOKEN_URL`, `HOOK_POLICY_CLIENT_ID`, `HOOK_POLICY_ASSERTION_FILE` | none, all three required when `HOOK_POLICY_URL` is set | The Authentik token endpoint (`.../application/o/token/`), the OAuth client id, and the path of the file with the client assertion (a projected Kubernetes service-account token). A missing one stops the server at start (exit 2). See the Authentik token paragraph below |
+| `HOOK_POLICY_TOKEN` | removed | There is no static token. A set `HOOK_POLICY_TOKEN` stops the server at start (exit 2) |
 | `HOOK_POLICY_TIMEOUT_MS` | `800` | Time one policy request may take |
 | `HOOK_POLICY_DEFAULT_TTL_S` | `300` | Unused: the contract requires `ttl_s` in every answer, so a policy always gives its own. Kept so that existing configs still load |
 | `HOOK_POLICY_CACHE_MAX` | `1000` | Policies kept in memory, one per (user, project, role, domain, agent type, locale) |
@@ -219,7 +221,7 @@ headers; the server trusts them.
 
 With `HOOK_POLICY_URL` set the server runs two more layers around your `HOOK_MIDDLEWARE` layers. Both need `trusted-proxy` identity: a request without one passes through untouched.
 
-**Policy** (`src/policy/`). The effective policy comes from `POST <HOOK_POLICY_URL>/internal/v1/agent-policy/resolve` (body: the principal, project, domain, role and agent type; headers: `x-eng-internal-caller`, `x-eng-internal-token` and the identity headers).
+**Policy** (`src/policy/`). The effective policy comes from `POST <HOOK_POLICY_URL>/internal/v1/agent-policy/resolve` (body: the principal, project, domain, role and agent type; headers: `authorization: Bearer <Authentik access token>`, `x-eng-internal-caller` and the identity headers).
 
 - One request per (uid, project, role, domain, agent type, locale), cached for the `ttl_s` of the answer. Requests in flight for the same key share one call, and the cache never serves one user's policy to another. Only a UUID uid is sent: an identity whose uid is not a UUID is treated as no identity (no request, untouched pass-through).
 - The request body `principal` holds only `uid`, `user` and `groups`. The language comes only from the `x-eng-locale` header, which is still sent when known, together with the other `x-eng-*` identity headers.
@@ -227,6 +229,14 @@ With `HOOK_POLICY_URL` set the server runs two more layers around your `HOOK_MID
 - The answer must match `EffectivePolicySchema` (`src/policy/schema.ts`). `sha256`, `ttl_s` (an integer from 0 to 86400) and `layers` are required: a document without one is invalid. `origins` is optional and ignored. The rest: `contexts` (`session_start`, `subagent_start`), `roles` (`models`, `efforts`, `subagent_types`, `max_brief_chars`, `needs_owner_ok`), `child_agents` (`id`, `launcher`, `account`, `forbid`, `message`) and `domains` (`route`, `tool_prefixes`, `guides`, `kind`). A domain `route` matches `^/[A-Za-z0-9._/-]*$` (for example `/eng/core`), `kind` is `coordinator` or `specialist` (read as a string), `guides` are skill names such as `proactive-design`, and `tool_prefixes` are gateway prefixes such as `proj_` and `cad_`. `test/fixtures/effective-policy.json` is a sample of the eng shape.
 - `SessionStart` and `SubagentStart` get the policy text plus a line `policy sha256: <hash>`, and not the built-in text.
 - `PreToolUse` on `Agent` checks, in this order: the subagent types the caller's role may start, the model, the effort, the brief length, and then `needs_owner_ok` (the reply is `ask`). On `Bash`, each `child_agents` rule whose `launcher` pattern matches the command must also match `account` and must not match `forbid`. On an `mcp__<server>__<tool>` tool, the tool part (everything after the second `__`, or the whole name when it has no such form) is matched against the `tool_prefixes`; the full name is matched too, so a `mcp__billing__` style prefix still works. A tool of another domain's prefixes is refused unless it also belongs to the caller's own domain, and the `Fix:` hint names that domain's route (for example `/eng/core`). Tools that no domain manages pass. Every deny has a reason and a `Fix:` hint. Only those tools ask the service.
+
+**Authentik token** (`src/auth/`). The policy client and the usage sink share one token source. No static secret is used.
+
+- It posts `grant_type=client_credentials`, `client_id`, `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and `client_assertion` to `HOOK_POLICY_TOKEN_URL`. The assertion is read from `HOOK_POLICY_ASSERTION_FILE` on every token request, because the kubelet rotates a projected token.
+- The access token is cached until 60 s before its `exp`. One request at a time fetches a new token, so 20 hook calls make one token request.
+- Every request to the policy service carries `authorization: Bearer <token>` and `x-eng-internal-caller`. On a `401` the token is dropped, a new one is fetched, and the request is sent once more (a second `401` is a failure).
+- A token failure is a policy failure: the last good policy is used, or none, and the hook answers as it does when the service is down (fail-open). The usage sink treats it as a failed send and retries by its normal backoff.
+- The token and the assertion are never logged. The log line names only the failure (`token request failed: HTTP 500`).
 
 **Usage** (`src/usage/`). One record per agent run and one per deny or ask, sent in batches to `POST <HOOK_POLICY_URL>/internal/v1/agent-usage`. The answer is `200` with `{"stored": n}`; any 2xx is success and the body is not read.
 

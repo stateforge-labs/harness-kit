@@ -1,5 +1,6 @@
 import type { Identity } from "@stateforge-labs/harness-hooks";
-import { HTTP_OK, MS_PER_SECOND, POLICY_FETCH_REDIRECT, POLICY_JSON_CONTENT_TYPE, POLICY_MAX_BODY_BYTES, POLICY_RESOLVE_PATH, POLICY_RETRY_AFTER_ERROR_MS, PolicyHeader, PolicyMessage } from "./constants.ts";
+import { BEARER_PREFIX, TokenError, type TokenSource } from "../auth/index.ts";
+import { HTTP_OK, HTTP_UNAUTHORIZED, MS_PER_SECOND, POLICY_FETCH_REDIRECT, POLICY_JSON_CONTENT_TYPE, POLICY_MAX_BODY_BYTES, POLICY_RESOLVE_PATH, POLICY_RETRY_AFTER_ERROR_MS, PolicyHeader, PolicyMessage } from "./constants.ts";
 import { EffectivePolicySchema, type EffectivePolicy } from "./schema.ts";
 
 export interface PolicyKey {
@@ -18,7 +19,7 @@ export interface RulesProvider {
 export interface HttpRulesProviderOptions {
   url: string;
   caller: string;
-  token: string;
+  tokens: TokenSource;
   timeoutMs: number;
   defaultTtlS: number;
   cacheMax: number;
@@ -35,7 +36,7 @@ interface CacheEntry {
 
 class PolicyRequestError extends Error {}
 
-const errorReason = (err: unknown): string => (err instanceof PolicyRequestError ? err.message : err instanceof Error ? err.name : PolicyMessage.Unknown);
+const errorReason = (err: unknown): string => (err instanceof PolicyRequestError || err instanceof TokenError ? err.message : err instanceof Error ? err.name : PolicyMessage.Unknown);
 
 export class HttpRulesProvider implements RulesProvider {
   readonly #options: HttpRulesProviderOptions;
@@ -94,29 +95,25 @@ export class HttpRulesProvider implements RulesProvider {
   }
 
   async #request(key: PolicyKey, principal: Identity): Promise<EffectivePolicy> {
-    const headers: Record<string, string> = {
-      [PolicyHeader.ContentType]: POLICY_JSON_CONTENT_TYPE,
-      [PolicyHeader.Caller]: this.#options.caller,
-      [PolicyHeader.Uid]: principal.uid,
-    };
-    if (this.#options.token !== "") headers[PolicyHeader.Token] = this.#options.token;
-    if (principal.user !== null) headers[PolicyHeader.User] = principal.user;
-    if (principal.groups.length > 0) headers[PolicyHeader.Groups] = principal.groups.join(",");
-    if (principal.locale !== null) headers[PolicyHeader.Locale] = principal.locale;
-    const response = await fetch(`${this.#options.url}${POLICY_RESOLVE_PATH}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        principal: { uid: principal.uid, user: principal.user, groups: principal.groups },
-        project: key.project,
-        domain: key.domain,
-        role: key.role,
-        agent_type: key.agentType,
-      }),
-      redirect: POLICY_FETCH_REDIRECT,
-      signal: AbortSignal.timeout(this.#options.timeoutMs),
+    const body = JSON.stringify({
+      principal: { uid: principal.uid, user: principal.user, groups: principal.groups },
+      project: key.project,
+      domain: key.domain,
+      role: key.role,
+      agent_type: key.agentType,
     });
-    if (response.status !== HTTP_OK) throw new PolicyRequestError(PolicyMessage.Status(response.status));
+    let token = await this.#options.tokens.get();
+    let response = await this.#post(token, body, principal);
+    if (response.status === HTTP_UNAUTHORIZED) {
+      await response.body?.cancel().catch(() => {});
+      this.#options.tokens.invalidate(token);
+      token = await this.#options.tokens.get();
+      response = await this.#post(token, body, principal);
+    }
+    if (response.status !== HTTP_OK) {
+      await response.body?.cancel().catch(() => {});
+      throw new PolicyRequestError(PolicyMessage.Status(response.status));
+    }
     const declared = response.headers.get("content-length");
     if (declared !== null && Number(declared) > POLICY_MAX_BODY_BYTES) {
       await response.body?.cancel();
@@ -126,6 +123,25 @@ export class HttpRulesProvider implements RulesProvider {
     const parsed = EffectivePolicySchema.safeParse(parseJson(text));
     if (!parsed.success) throw new PolicyRequestError(PolicyMessage.Invalid);
     return parsed.data;
+  }
+
+  #post(token: string, body: string, principal: Identity): Promise<Response> {
+    const headers: Record<string, string> = {
+      [PolicyHeader.ContentType]: POLICY_JSON_CONTENT_TYPE,
+      [PolicyHeader.Caller]: this.#options.caller,
+      [PolicyHeader.Authorization]: `${BEARER_PREFIX}${token}`,
+      [PolicyHeader.Uid]: principal.uid,
+    };
+    if (principal.user !== null) headers[PolicyHeader.User] = principal.user;
+    if (principal.groups.length > 0) headers[PolicyHeader.Groups] = principal.groups.join(",");
+    if (principal.locale !== null) headers[PolicyHeader.Locale] = principal.locale;
+    return fetch(`${this.#options.url}${POLICY_RESOLVE_PATH}`, {
+      method: "POST",
+      headers,
+      body,
+      redirect: POLICY_FETCH_REDIRECT,
+      signal: AbortSignal.timeout(this.#options.timeoutMs),
+    });
   }
 }
 

@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
 import { eventually, refusesToStart, startServer, type RunningServer } from "./harness.ts";
+import { sharedAuthentik, stopSharedAuthentik } from "./fake-authentik.ts";
 import { fixture, variant } from "./kit.ts";
 import { FakePolicyService, SHA_A, closedUrl, policyDoc, startCapturingServer, uidOf } from "./policy-kit.ts";
 
@@ -14,11 +15,13 @@ const SERVICE_DOWN_CEILING_MS = 5_000;
 const USAGE_PATH = "/internal/v1/agent-usage";
 const PROXY = { [EnvVar.HookAdmission]: "trusted-proxy" };
 const started: RunningServer[] = [];
+const authFor = (env: Record<string, string>): Record<string, string> => (env[EnvVar.PolicyUrl] === undefined ? {} : sharedAuthentik().env());
 const services: FakePolicyService[] = [];
 
 afterAll(async () => {
   await Promise.all(started.map((s) => s.stop()));
   for (const s of services) s.stop();
+  stopSharedAuthentik();
 });
 
 const via = (headers: Record<string, string>) => (base: string, body: unknown, harness = "claude") =>
@@ -32,7 +35,7 @@ const agentCall = (model: string, subagentType: string) => {
 };
 
 async function gateway(env: Record<string, string>): Promise<RunningServer> {
-  const srv = await startServer({ ...PROXY, ...env });
+  const srv = await startServer({ ...PROXY, ...authFor(env), ...env });
   started.push(srv);
   return srv;
 }
@@ -62,7 +65,6 @@ describe("e2e: behind a gateway (trusted-proxy)", () => {
     service.documents.set(UID, policyDoc());
     const srv = await gateway({
       [EnvVar.PolicyUrl]: service.url,
-      [EnvVar.PolicyToken]: "gw-secret-token",
       [EnvVar.UsageFlushMs]: "100",
     });
     const res = await asUid(srv.base, agentCall("opus", "reader"));
@@ -72,7 +74,8 @@ describe("e2e: behind a gateway (trusted-proxy)", () => {
     expect(out.hookSpecificOutput?.permissionDecisionReason).toContain("Fix:");
     const resolve = service.requests.find((r) => r.path.endsWith("resolve"));
     expect(resolve?.headers["x-eng-internal-caller"]).toBe("hooks-server");
-    expect(resolve?.headers["x-eng-internal-token"]).toBe("gw-secret-token");
+    expect(service.authentik.isValid(resolve?.headers.authorization?.replace(/^Bearer /, "") ?? "")).toBe(true);
+    expect(resolve?.headers["x-eng-internal-token"]).toBeUndefined();
     expect(resolve?.body.principal.uid).toBe(UID);
     expect(resolve?.body.role).toBe("lead");
     expect(resolve?.body.project).toBe("p1");
@@ -86,7 +89,7 @@ describe("e2e: behind a gateway (trusted-proxy)", () => {
     const service = await new FakePolicyService().start();
     services.push(service);
     service.documents.set(UID, policyDoc());
-    const srv = await startServer({ ...PROXY, [EnvVar.PolicyUrl]: service.url, [EnvVar.UsageFlushMs]: "3600000" });
+    const srv = await startServer({ ...PROXY, ...sharedAuthentik().env(), [EnvVar.PolicyUrl]: service.url, [EnvVar.UsageFlushMs]: "3600000" });
     const res = await asUid(srv.base, agentCall("opus", "reader"));
     expect(res.status).toBe(200);
     expect(service.requests.some((r) => r.path === USAGE_PATH)).toBe(false);
@@ -133,15 +136,17 @@ describe("e2e: behind a gateway (trusted-proxy)", () => {
     expect(performance.now() - started).toBeLessThan(SERVICE_DOWN_CEILING_MS);
   });
 
-  test("HOOK_LOG_FILE=- writes the log lines to stdout and the token never reaches the output", async () => {
+  test("HOOK_LOG_FILE=- writes the log lines to stdout and no token or assertion reaches the output", async () => {
     const service = await new FakePolicyService().start();
     services.push(service);
     service.documents.set(UID, policyDoc());
-    const srv = await startCapturingServer({ ...PROXY, [EnvVar.HookLogFile]: "-", [EnvVar.PolicyUrl]: service.url, [EnvVar.PolicyToken]: "gw-log-secret" });
+    const srv = await startCapturingServer({ ...PROXY, ...service.authentik.env(), [EnvVar.HookLogFile]: "-", [EnvVar.PolicyUrl]: service.url });
     await asUid(srv.base, variant(fixture("claude", "SessionStart"), {}, "gw-s6"));
     const out = await srv.stop();
     expect(out.stdout).toContain('"event":"SessionStart"');
-    expect(out.stdout + out.stderr).not.toContain("gw-log-secret");
+    expect(service.authentik.issued.length).toBeGreaterThan(0);
+    const assertion = (await Bun.file(service.authentik.assertionFile).text()).trim();
+    for (const secret of [...service.authentik.issued, assertion]) expect(out.stdout + out.stderr).not.toContain(secret);
   });
 });
 
