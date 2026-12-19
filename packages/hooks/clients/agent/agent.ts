@@ -12,6 +12,7 @@ import { accessClaims } from "./jwt.ts";
 import { discover, nowSeconds, refresh, tokenSetFrom, OidcError, type Discovery, type TokenSet } from "./oidc.ts";
 import { releaseLock, takeLock } from "./lock.ts";
 import { LISTEN_LOCK_NAME, prepareSocketDir, socketPath } from "./paths.ts";
+import { touchLastHook } from "./last-hook.ts";
 import { isSecureUrl, type AuthSettings } from "./settings.ts";
 import type { TokenStore } from "./store.ts";
 
@@ -350,6 +351,7 @@ class Agent {
   /** Posts a hook to the hook server with a fresh token (one kept-alive connection). Never throws. */
   async forward(request: HookRequest): Promise<Record<string, unknown>> {
     this.armIdle();
+    touchLastHook();
     this.active += 1;
     try {
       if (!isSecureUrl(this.hookConfig.url)) return { ok: false, reason: HookReason.InsecureUrl };

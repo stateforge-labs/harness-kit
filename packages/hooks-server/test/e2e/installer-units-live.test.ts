@@ -16,6 +16,7 @@ const PREFIX = `hh-test-${process.pid}-${Math.random().toString(36).slice(2, 8)}
 const AGENT_SOCKET = `${PREFIX}-agent.socket`;
 const RELAY_SOCKET = `${PREFIX}-relay.socket`;
 const AGENT_SERVICE = `${PREFIX}-agent.service`;
+const WARM_SERVICE = `${PREFIX}-warm.service`;
 /** The directory the user manager reads: the units must be there, so the live test writes them into the real user config dir. */
 const UNIT_DIR = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user");
 const DROP_IN = join(UNIT_DIR, `${AGENT_SERVICE}.d`);
@@ -35,12 +36,12 @@ function freePort(): number {
 /** Stops, disables and removes every unit of this test's prefix. Guarded: only names that start with the unique prefix. */
 function cleanUnits(): void {
   if (!PREFIX.startsWith("hh-test-")) return;
-  systemctl("disable", "--now", AGENT_SOCKET, RELAY_SOCKET);
+  systemctl("disable", "--now", AGENT_SOCKET, RELAY_SOCKET, WARM_SERVICE);
   systemctl("stop", AGENT_SERVICE);
-  for (const name of [AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE]) rmSync(join(UNIT_DIR, name), { force: true });
+  for (const name of [AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE, WARM_SERVICE]) rmSync(join(UNIT_DIR, name), { force: true });
   rmSync(DROP_IN, { recursive: true, force: true });
   systemctl("daemon-reload");
-  systemctl("reset-failed", AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE);
+  systemctl("reset-failed", AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE, WARM_SERVICE);
 }
 
 afterAll(async () => {
@@ -74,7 +75,9 @@ describe.skipIf(!LIVE)("e2e live: socket activation with the real systemctl --us
 
     const r = await install(front, m);
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
-    for (const name of [AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE]) expect(statSync(join(UNIT_DIR, name)).mode & 0o777).toBe(0o600);
+    for (const name of [AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE, WARM_SERVICE]) expect(statSync(join(UNIT_DIR, name)).mode & 0o777).toBe(0o600);
+    // the start-up unit is enabled (it starts with the user manager) but did not run at install
+    expect(systemctl("is-enabled", WARM_SERVICE).out).toBe("enabled");
     expect(readFileSync(join(UNIT_DIR, RELAY_SOCKET), "utf8")).toContain(`ListenStream=127.0.0.1:${port}\n`);
     expect(systemctl("is-active", AGENT_SOCKET).out).toBe("active");
     expect(systemctl("is-active", RELAY_SOCKET).out).toBe("active");
@@ -135,7 +138,7 @@ describe.skipIf(!LIVE)("e2e live: socket activation with the real systemctl --us
     expect(systemctl("daemon-reload").code).toBe(0);
     const gone = await sh([join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], m.env);
     expect({ code: gone.code, stderr: gone.stderr }).toEqual({ code: 0, stderr: "" });
-    for (const name of [AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE]) expect(existsSync(join(UNIT_DIR, name))).toBe(false);
+    for (const name of [AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE, WARM_SERVICE]) expect(existsSync(join(UNIT_DIR, name))).toBe(false);
     expect(existsSync(DROP_IN)).toBe(false);
     expect(systemctl("list-units", "--all", "--no-legend", `${PREFIX}*`).out).toBe("");
     expect(systemctl("list-unit-files", "--no-legend", `${PREFIX}*`).out).toBe("");

@@ -567,6 +567,8 @@ function unitsRender(a: string[]): void {
   const files: Record<string, string> = {
     [`${prefix}-agent.socket`]: socketUnit("harness-hooks agent socket", `%t/${prefix}/${SOCKET_NAME}`, ["SocketMode=0600", "DirectoryMode=0700", "FileDescriptorName=agent"]),
     [service]: ["[Unit]", "Description=harness-hooks agent (holds the login, relays hooks)", "", "[Service]", `ExecStart=${binary} agent`, ""].join("\n"),
+    // Not the agent service itself: that one is started by every first connection and must always refresh. This one only decides, at user-manager start.
+    [`${prefix}-warm.service`]: ["[Unit]", "Description=harness-hooks: wake the agent at start-up when it was used lately", "After=sockets.target", "", "[Service]", "Type=oneshot", `ExecStart=${binary} warm`, "", "[Install]", "WantedBy=default.target", ""].join("\n"),
   };
   if (relay !== undefined) files[`${prefix}-relay.socket`] = socketUnit("harness-hooks relay socket (loopback)", `${LOOPBACK}:${relay}`, ["FileDescriptorName=relay"]);
   mkdirSync(outDir, { recursive: true, mode: DIR_MODE });

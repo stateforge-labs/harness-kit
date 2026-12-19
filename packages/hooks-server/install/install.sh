@@ -926,7 +926,7 @@ systemd_dir() {
 }
 launchd_dir() { printf '%s' "$HOME/Library/LaunchAgents"; }
 launchd_plist() { printf '%s/%s.plist' "$(launchd_dir)" "$LAUNCHD_LABEL"; }
-unit_files() { printf '%s-agent.socket %s-relay.socket %s-agent.service' "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX"; }
+unit_files() { printf '%s-agent.socket %s-relay.socket %s-agent.service %s-warm.service' "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX"; }
 unit_sockets() { printf '%s-agent.socket %s-relay.socket' "$UNIT_PREFIX" "$UNIT_PREFIX"; }
 have_unit_files() {
   for hu_n in $(unit_files); do [ -e "$(systemd_dir)/$hu_n" ] && return 0; done
@@ -987,7 +987,7 @@ remove_units() {
   detect_activation
   if [ "$ACT" = systemd ]; then
     # shellcheck disable=SC2046
-    systemctl --user disable --now $(unit_sockets) >/dev/null 2>&1 || true
+    systemctl --user disable --now $(unit_sockets) "$UNIT_PREFIX-warm.service" >/dev/null 2>&1 || true
     systemctl --user stop "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
   elif [ "$ACT" = launchd ]; then
     launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1 || true
@@ -1029,6 +1029,10 @@ apply_units() { # <systemd|launchd>
       [ -f "$TMP/units/$UNIT_PREFIX-relay.socket" ] && au_socks="$au_socks $UNIT_PREFIX-relay.socket"
       # shellcheck disable=SC2086
       systemctl --user enable --now $au_socks >/dev/null 2>&1 || au_ok=0
+    fi
+    # The start-up unit (R2) only matters at the next user-manager start: a failure to enable it leaves the sockets as they are.
+    if [ "$au_ok" = 1 ] && [ -f "$TMP/units/$UNIT_PREFIX-warm.service" ]; then
+      systemctl --user enable "$UNIT_PREFIX-warm.service" >/dev/null 2>&1 || warn "could not enable $UNIT_PREFIX-warm.service; the agent is not woken at start-up"
     fi
   else
     mkdir -p "$(launchd_dir)" "$(agent_dir)" && chmod 700 "$(agent_dir)"

@@ -10,6 +10,7 @@ import { openStore, StoreError } from "./store.ts";
 import { clientVersion, shimEnv } from "../../src/env.ts";
 import { configuredState, relayConfig, type RelayStatus } from "./relay.ts";
 import { RelayState } from "./relay-constants.ts";
+import { lastHookAgeS, WARM_MAX_AGE_S } from "./last-hook.ts";
 import { clearLoginNeeded, loginNeededFile, readLoginNeeded } from "./login-needed.ts";
 
 const USAGE = `usage: harness-hooks <command>
@@ -18,9 +19,11 @@ const USAGE = `usage: harness-hooks <command>
   logout                       delete the stored refresh token and stop the agent
   status                       exit 0 when logged in, 1 when not
   agent                        run the token agent in the foreground
+  warm                         start-up of the user manager: wake the agent (through its socket) only if a hook came in the last 7 days
   --version`;
 
 const GROUP_OTHER_BITS = 0o077;
+const WARM_REPLY_MS = 30_000;
 
 class UsageError extends Error {}
 
@@ -99,6 +102,20 @@ async function importLogin(settings: AuthSettings, file: string): Promise<number
   const tokens = tokenSetFrom({ access_token: fields.access_token, refresh_token: fields.refresh_token, expires_in: fields.expires_in });
   await finishLogin(settings, tokens, Math.max(0, tokens.exp - nowSeconds()));
   await rm(file, { force: true });
+  return 0;
+}
+
+/**
+ * Run by the unit that starts with the user manager (R2). The agent's own service is started by the first connection and must always
+ * refresh, so the start-up decision lives here: with a hook in the last 7 days one `status` request wakes the agent through its socket (it
+ * refreshes the login at once); otherwise nothing starts and an unused login is left to expire. An agent that finds no login records it
+ * (once) and is stopped again. The sockets stay for activation.
+ */
+async function warm(): Promise<number> {
+  const age = await lastHookAgeS();
+  if (age === undefined || age > WARM_MAX_AGE_S) return 0;
+  const reply = await ask(socketDir(), { op: "status" }, WARM_REPLY_MS).catch(() => undefined);
+  if (reply !== undefined && reply.ok === false && reply.reason === "not_logged_in") await stopAgent(socketDir());
   return 0;
 }
 
@@ -217,6 +234,8 @@ async function main(argv: string[]): Promise<number> {
       return status(p);
     case "agent":
       return agent(p);
+    case "warm":
+      return warm();
     case "":
     case "--help":
     case "help":

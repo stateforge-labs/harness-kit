@@ -314,3 +314,16 @@ inside the 150 ms cold budget.
     85 + answer 4 = about 113 ms for a command hook; an `http` hook has about 5 ms instead of 14.
   - `LATER_HOOK_BUDGET_MS = 110`, counted from the hook's own arrival, for a hook that arrives later. End to end: binary start 14 + 110 + answer 4 = about 128 ms.
   Measured end-to-end numbers per token endpoint delay are in the report of the fix round (warming table), not here.
+
+### C14. Refresh ahead and the start-up unit (R1, R2; design choices, 2026-12-19)
+
+- R1: while the agent runs, a background timer renews the access token `AHEAD_MARGIN_S` (300 s) before it ends, minus up to 30 s of jitter. A hook that finds under 120 s left is
+  served with the token that is still valid; the renewal goes on in the background (`ensure` waits only when no valid token is left). A failed try is repeated after 5 s, doubling to
+  60 s, while the token is valid; after it ended the on-demand path of `ensure` applies as before. The timer is unref'd and cleared at stop, so it never keeps the process past
+  the 8 h idle exit. No access token is written to disk.
+- R2: a fourth unit, `<prefix>-warm.service` (`Type=oneshot`, `WantedBy=default.target`), runs `harness-hooks warm` when the user manager starts (boot with linger, or login).
+  It is separate from the agent service on purpose: the agent service is started by every first connection and must always refresh, so it cannot also be the place that decides
+  "only after a recent hook". `warm` reads `$XDG_STATE_HOME/harness-hooks/last-hook` (epoch seconds, 0600, written by the agent when it forwards a hook, at most once a minute);
+  when that is within 7 days it sends one `status` request to the agent socket, which makes systemd start the agent and the agent refresh the login; otherwise it does nothing,
+  so an unused login expires at the provider (the Authentik refresh token slides 30 days on each use). With no login the agent records `login-needed` once and `warm` stops it again;
+  the sockets stay. `install.sh` writes, enables (not starts), disables and removes it with the other units.

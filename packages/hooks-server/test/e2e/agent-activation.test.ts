@@ -1011,3 +1011,63 @@ describe("refresh ahead (R1)", () => {
     expect(seen.at(-1)!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
   }, 60_000);
 });
+
+// R2: a unit that starts with the user manager runs `harness-hooks warm`: it wakes the agent through its socket only when a hook came in during the last 7 days.
+describe("start-up of the user manager (R2): harness-hooks warm", () => {
+  const lastHook = (r: Rig): string => join(r.box.root, "state", "harness-hooks", "last-hook");
+  const setLastHook = (r: Rig, ageS: number): void => {
+    mkdirSync(join(r.box.root, "state", "harness-hooks"), { recursive: true, mode: 0o700 });
+    writeFileSync(lastHook(r), `${Math.floor(Date.now() / 1000) - ageS}\n`, { mode: 0o600 });
+  };
+  const warm = async (r: Rig): Promise<{ code: number; ms: number }> => {
+    const t0 = performance.now();
+    const proc = Bun.spawn([binary, "warm"], { env: r.box.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    await new Response(proc.stdout).text();
+    return { code: await proc.exited, ms: performance.now() - t0 };
+  };
+
+  test("a hook yesterday: warm wakes the activated agent, which refreshes the login at once", async () => {
+    const r = await rig();
+    await activator(r, [binary, "agent"]);
+    setLastHook(r, 86_400);
+    expect((await warm(r)).code).toBe(0);
+    await eventually(async () => (r.fake.grants("refresh_token").length === 1 ? true : undefined));
+  });
+
+  test("no hook for 8 days, or none ever: warm starts nothing and the login is left alone", async () => {
+    const r = await rig();
+    await activator(r, [binary, "agent"]);
+    expect((await warm(r)).code).toBe(0);
+    setLastHook(r, 8 * 86_400);
+    expect((await warm(r)).code).toBe(0);
+    await Bun.sleep(1500);
+    expect(r.fake.grants("refresh_token")).toHaveLength(0);
+    // a hook then still starts the agent and refreshes, as before
+    expect((await relayPost(r, "late-1")).status).toBe(200);
+    expect(r.fake.grants("refresh_token")).toHaveLength(1);
+  });
+
+  test("no login yet: the agent records login-needed once and is stopped again; the sockets stay", async () => {
+    const r = await rig({ login: false });
+    await activator(r, [binary, "agent"]);
+    setLastHook(r, 60);
+    expect((await warm(r)).code).toBe(0);
+    await eventually(async () => ((await readFile(loginNeededPath(r), "utf8").catch(() => "")).startsWith("not_logged_in ") ? true : undefined));
+    await Bun.sleep(500);
+    expect(r.fake.grants("refresh_token")).toHaveLength(0);
+  });
+
+  test("a real hook records the time, mode 0600, at most once a minute", async () => {
+    const r = await rig();
+    await activator(r, [binary, "agent"]);
+    expect((await relayPost(r, "lh-1")).status).toBe(200);
+    await eventually(async () => ((await stat(lastHook(r)).catch(() => undefined)) === undefined ? undefined : true));
+    expect((await stat(lastHook(r))).mode & 0o777).toBe(0o600);
+    const first = await readFile(lastHook(r), "utf8");
+    expect(first).toMatch(/^\d{10}\n$/);
+    await Bun.sleep(1200);
+    expect((await relayPost(r, "lh-2")).status).toBe(200);
+    await Bun.sleep(300);
+    expect(await readFile(lastHook(r), "utf8")).toBe(first);
+  });
+});

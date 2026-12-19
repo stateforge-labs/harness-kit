@@ -24,6 +24,7 @@ const PREFIX = "harness-hooks";
 const AGENT_SOCKET = `${PREFIX}-agent.socket`;
 const RELAY_SOCKET = `${PREFIX}-relay.socket`;
 const AGENT_SERVICE = `${PREFIX}-agent.service`;
+const WARM_SERVICE = `${PREFIX}-warm.service`;
 const LABEL = "dev.harness-hooks.agent";
 const FILE_MODE = 0o600;
 
@@ -81,6 +82,7 @@ const expectedUnits = (m: Machine, port: number | undefined): Record<string, str
   const units: Record<string, string> = {
     [AGENT_SOCKET]: socket("harness-hooks agent socket", "%t/harness-hooks/agent.sock", ["SocketMode=0600", "DirectoryMode=0700", "FileDescriptorName=agent"]),
     [AGENT_SERVICE]: ["[Unit]", "Description=harness-hooks agent (holds the login, relays hooks)", "", "[Service]", `ExecStart=${stateBin(m)} agent`, ""].join("\n"),
+    [WARM_SERVICE]: ["[Unit]", "Description=harness-hooks: wake the agent at start-up when it was used lately", "After=sockets.target", "", "[Service]", "Type=oneshot", `ExecStart=${stateBin(m)} warm`, "", "[Install]", "WantedBy=default.target", ""].join("\n"),
   };
   if (port !== undefined) units[RELAY_SOCKET] = socket("harness-hooks relay socket (loopback)", `127.0.0.1:${port}`, ["FileDescriptorName=relay"]);
   return units;
@@ -120,6 +122,7 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
       "systemctl --user show-environment",
       "systemctl --user daemon-reload",
       `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`,
+      `systemctl --user enable ${WARM_SERVICE}`,
       `systemctl --user is-active --quiet ${RELAY_SOCKET}`,
     ]);
     expect(calls(m).some((c) => c.startsWith("loginctl show-user"))).toBe(true);
@@ -141,9 +144,9 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     const r = await refresh(m);
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
     const lines = log(m).filter((l) => l.startsWith("systemctl"));
-    expect(lines.map(argv).filter((c) => !c.includes("show-environment") && !c.includes("is-active"))).toEqual(["systemctl --user daemon-reload", `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`]);
+    expect(lines.map(argv).filter((c) => !c.includes("show-environment") && !c.includes("is-active"))).toEqual(["systemctl --user daemon-reload", `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`, `systemctl --user enable ${WARM_SERVICE}`]);
     const reload = lines.find((l) => l.includes("daemon-reload"))!;
-    expect(reload).toContain(`files=${[AGENT_SERVICE, AGENT_SOCKET, RELAY_SOCKET].join(" ")} `);
+    expect(reload).toContain(`files=${[AGENT_SERVICE, AGENT_SOCKET, RELAY_SOCKET, WARM_SERVICE].join(" ")} `);
     expect(reload).toContain("agent=down");
     expect(existsSync(sock)).toBe(false);
   }, 60_000);
@@ -225,6 +228,7 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
       `systemctl --user stop ${AGENT_SOCKET} ${RELAY_SOCKET} ${AGENT_SERVICE}`,
       "systemctl --user daemon-reload",
       `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`,
+      `systemctl --user enable ${WARM_SERVICE}`,
     ]);
     expect(read(join(unitDir(m), RELAY_SOCKET))).toBe(expectedUnits(m, NEW_PORT)[RELAY_SOCKET]!);
     clearLog(m);
@@ -289,10 +293,10 @@ describe("e2e: install.sh --uninstall (C10)", () => {
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
     expect(calls(m).filter((c) => c.startsWith("systemctl"))).toEqual([
       "systemctl --user show-environment",
-      `systemctl --user disable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`,
+      `systemctl --user disable --now ${AGENT_SOCKET} ${RELAY_SOCKET} ${WARM_SERVICE}`,
       `systemctl --user stop ${AGENT_SERVICE}`,
       "systemctl --user daemon-reload",
-      `systemctl --user reset-failed ${AGENT_SOCKET} ${RELAY_SOCKET} ${AGENT_SERVICE}`,
+      `systemctl --user reset-failed ${AGENT_SOCKET} ${RELAY_SOCKET} ${AGENT_SERVICE} ${WARM_SERVICE}`,
     ]);
     expect(readdirSync(unitDir(m))).toEqual([]);
     expect(existsSync(m.stateDir)).toBe(false);
