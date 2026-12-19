@@ -596,7 +596,7 @@ transport is possible: `http` and `aot` need a binary for the platform, `shim` a
 | Harness | Events | Transport | Failure |
 | --- | --- | --- | --- |
 | Claude Code (2.1.353 checked) | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http` to the agent's loopback listener, `timeout` 5 | non-blocking, fails open |
-| Claude Code | `SessionStart` | `aot`: `harness-hooks hook claude SessionStart` | exit 0 with `{}` |
+| Claude Code | `SessionStart` | `aot`: `harness-hooks hook claude SessionStart` (exec form, no shell) | exit 0 with `{}` |
 | Codex (0.177.4 checked) | every eng event | `aot` | exit 0 with `{}` |
 | OpenCode (1.18.30 checked) | plugin hooks | `plugin`, in process, unchanged | the plugin returns null |
 | every harness | every event | `shim`: the last resort for an unknown platform or a version older than the rows | `{}`, or fail-closed with `HOOK_SHIM_FAIL=closed` |

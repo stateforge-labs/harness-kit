@@ -403,7 +403,8 @@ function claudeRender(argv: string[]): void {
   const claims = claimHeaders(spec as string);
   const make = (event: string, transport: string): Json | undefined => {
     if (!EVENT_NAME.test(event)) return fail(`the template has an event this script does not accept: ${event}`);
-    if (transport === Transport.Aot) return { type: "command", command: `${state}/current/bin/${NAME} hook claude ${event}`, timeout: HOOK_TIMEOUT_S };
+    // Exec form (`args`): Claude Code spawns the binary itself, without `sh -c` (the shell costs time on every hook).
+    if (transport === Transport.Aot) return { type: "command", command: `${state}/current/bin/${NAME}`, args: ["hook", "claude", event], timeout: HOOK_TIMEOUT_S };
     if (transport !== Transport.Http) return undefined;
     const headers: Json = { [KEY_HEADER]: readRelayKey(keyFile as string) };
     for (const c of claims) headers[c.header] = `$${c.env}`;

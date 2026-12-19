@@ -19,7 +19,7 @@ the default `~/.local/share/harness-hooks`) for your dotfiles, or for
 - The hooks differ per event, as the server's capability matrix says for your Claude Code version:
   `SubagentStart`, `PreToolUse`, `PostToolUse` and `SubagentStop` are `http` hooks to the agent's loopback listener
   (`http://127.0.0.1:<HOOK_RELAY_PORT>/hook/claude`, timeout 5 s, header `x-harness-hooks-key` with the relay key, and `x-hook-project` and
-  `x-hook-role` from `$ENG_PROJECT` and `$ENG_AGENT_ROLE`). `SessionStart` is a command hook: `$STATE/current/bin/harness-hooks hook claude SessionStart`
+  `x-hook-role` from `$ENG_PROJECT` and `$ENG_AGENT_ROLE`). `SessionStart` is a command hook in exec form (no shell): `command` `$STATE/current/bin/harness-hooks`, `args` `["hook","claude","SessionStart"]`
   (10 s). A platform without a binary, or a Claude Code older than the matrix rows, gets the old shim for those events:
   `sh ${CLAUDE_PLUGIN_ROOT}/shim/run-shim.sh claude <Event>` (exec form). No helper runs inside Claude, and Claude never fetches code from the server.
 - An entry from before G13 (`.../current/claude-marketplace`) is moved to the rendered marketplace on the next install or refresh. Any other

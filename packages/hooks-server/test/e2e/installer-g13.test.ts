@@ -63,7 +63,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
         allowedEnvVars: ["ENG_PROJECT", "ENG_AGENT_ROLE"],
       });
     }
-    expect(handler(m, "SessionStart")).toEqual({ type: "command", command: `${stateOf(m)}/current/bin/harness-hooks hook claude SessionStart`, timeout: 10 });
+    expect(handler(m, "SessionStart")).toEqual({ type: "command", command: `${stateOf(m)}/current/bin/harness-hooks`, args: ["hook", "claude", "SessionStart"], timeout: 10 });
     expect(claudeHooks(m).PreToolUse![0]!.matcher).toBe("Agent|Bash");
     const plugin = JSON.parse(read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", ".claude-plugin", "plugin.json"))) as { version: string };
     const hooksText = read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json"));
