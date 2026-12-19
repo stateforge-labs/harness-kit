@@ -11,6 +11,7 @@ import { startServer, type RunningServer } from "./harness.ts";
 import { buildBundle } from "./install-kit.ts";
 import { fixture, variant } from "./kit.ts";
 import { BINARY_ENTRY, compileBinary } from "../../scripts/lib/compile-binary.ts";
+import { rcodesignPath, verifyAdHoc } from "../../scripts/lib/sign-darwin.ts";
 
 // The compiled `harness-hooks` binary (contract C3 of docs/plans/g13-fast-hook-client/contract.md), built once with the contract's flags
 // for this machine's platform and run as the harness runs it: stdin payload in, answer on stdout, exit 0. The server is the real one.
@@ -388,4 +389,65 @@ describe("e2e: the bundle carries the binaries", () => {
       rmSync(b.root, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+const LC_CODE_SIGNATURE = 0x1d;
+const CSMAGIC_EMBEDDED_SIGNATURE = 0xfade0cc0;
+const CSMAGIC_CODEDIRECTORY = 0xfade0c02;
+const CS_ADHOC = 0x2;
+
+/** Reads the Mach-O's code signature itself (not through rcodesign): the number of code directories, whether it is ad hoc, and the page hashes that do not match the file. */
+function readSignature(file: Uint8Array): { directories: number; adhoc: boolean; badPages: number; coveredBytes: number } {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  let at = 32;
+  let signature: { offset: number; size: number } | undefined;
+  for (let i = 0, n = view.getUint32(16, true); i < n; i++) {
+    if (view.getUint32(at, true) === LC_CODE_SIGNATURE) signature = { offset: view.getUint32(at + 8, true), size: view.getUint32(at + 12, true) };
+    at += view.getUint32(at + 4, true);
+  }
+  if (!signature || view.getUint32(signature.offset, false) !== CSMAGIC_EMBEDDED_SIGNATURE) throw new Error("no embedded signature");
+  const out = { directories: 0, adhoc: false, badPages: 0, coveredBytes: 0 };
+  for (let i = 0, n = view.getUint32(signature.offset + 8, false); i < n; i++) {
+    const cd = signature.offset + view.getUint32(signature.offset + 12 + 8 * i + 4, false);
+    if (view.getUint32(cd, false) !== CSMAGIC_CODEDIRECTORY) continue;
+    out.directories++;
+    out.adhoc = (view.getUint32(cd + 12, false) & CS_ADHOC) !== 0;
+    const hashAt = cd + view.getUint32(cd + 16, false);
+    const pages = view.getUint32(cd + 28, false);
+    out.coveredBytes = view.getUint32(cd + 32, false);
+    const hashSize = view.getUint8(cd + 36);
+    const pageSize = 2 ** view.getUint8(cd + 39);
+    for (let p = 0; p < pages; p++) {
+      const page = file.subarray(p * pageSize, Math.min((p + 1) * pageSize, out.coveredBytes));
+      const want = Buffer.from(file.subarray(hashAt + p * hashSize, hashAt + (p + 1) * hashSize)).toString("hex");
+      if (new Bun.CryptoHasher("sha256").update(page).digest("hex").slice(0, hashSize * 2) !== want) out.badPages++;
+    }
+  }
+  return out;
+}
+
+describe("e2e: the darwin binaries in the bundle", () => {
+  test("both carry one valid ad-hoc signature over the whole unpacked file, and the build is reproducible with it", async () => {
+    const a = await buildBundle({ serial: 6, platforms: "darwin-arm64,darwin-x64" });
+    const b = await buildBundle({ serial: 6, platforms: "darwin-arm64,darwin-x64" });
+    try {
+      const tool = await rcodesignPath();
+      for (const platform of ["darwin-arm64", "darwin-x64"]) {
+        const path = join("bin", platform, "harness-hooks.gz");
+        const gz = await readFile(join(a.out, path));
+        expect(Buffer.compare(gz, await readFile(join(b.out, path)))).toBe(0);
+        const unpacked = Bun.gunzipSync(gz);
+        const signature = readSignature(unpacked);
+        expect(signature).toMatchObject({ directories: 1, adhoc: true, badPages: 0 });
+        // The signed part ends where the signature starts; the signature ends the file.
+        expect(signature.coveredBytes).toBeGreaterThan(unpacked.length - 2_000_000);
+        const file = join(a.root, `${platform}-unpacked`);
+        await Bun.write(file, unpacked);
+        await verifyAdHoc(tool, file);
+      }
+    } finally {
+      rmSync(a.root, { recursive: true, force: true });
+      rmSync(b.root, { recursive: true, force: true });
+    }
+  }, 180_000);
 });

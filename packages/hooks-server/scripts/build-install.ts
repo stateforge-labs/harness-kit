@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ENG_HOOKS, HOOK_TIMEOUT_S } from "./lib/client-config.ts";
+import { signAdHoc } from "./lib/sign-darwin.ts";
 import { BINARY_ENTRY, BINARY_TARGETS, compileBinary, VERSION_DEFINE } from "./lib/compile-binary.ts";
 
 // Build the install bundle that hooks-server serves under /install/: bun scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--platforms <list>|none]
@@ -18,6 +19,7 @@ const MANIFEST = "manifest.json";
 const STATE_PLACEHOLDER = "@STATE@";
 const BINARY_NAME = "harness-hooks";
 const GZIP_LEVEL = 9;
+const DARWIN_PREFIX = "darwin-";
 const SOURCE_CONDITION = "stateforge-source";
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -96,6 +98,13 @@ async function compilePlatform(platform: string, target: string, scratch: string
     await compileBinary(target, outfile, clientVersion);
   } catch (error) {
     return fail((error as Error).message);
+  }
+  if (platform.startsWith(DARWIN_PREFIX)) {
+    try {
+      await signAdHoc(outfile);
+    } catch (error) {
+      return fail(`signing ${platform} failed: ${(error as Error).message}`);
+    }
   }
   const unpacked = new Uint8Array(await readFile(outfile));
   return { gz: Buffer.from(Bun.gzipSync(unpacked, { level: GZIP_LEVEL })), unpacked };

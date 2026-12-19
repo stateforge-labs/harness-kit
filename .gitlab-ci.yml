@@ -131,7 +131,14 @@ build:install:
   stage: build
   needs: []
   # The bun image has no git. The build time is the pipeline's creation time, so every job of one pipeline
-  # builds the same bytes. CI_COMMIT_SHA gives the commit.
+  # builds the same bytes. CI_COMMIT_SHA gives the commit. The darwin binaries are signed ad hoc with the pinned rcodesign, which the
+  # script downloads (sha256 checked) into HARNESS_KIT_CACHE; the cache only saves that download.
+  variables:
+    HARNESS_KIT_CACHE: "${CI_PROJECT_DIR}/.cache/harness-kit"
+  cache:
+    key: apple-codesign-0.29.0
+    paths:
+      - .cache/harness-kit/
   script:
     - export SOURCE_DATE_EPOCH="$(date -u -d "$CI_PIPELINE_CREATED_AT" +%s)"
     - BUN_OPTIONS=--conditions=stateforge-source bun packages/hooks-server/scripts/build-install.ts --out install-bundle
