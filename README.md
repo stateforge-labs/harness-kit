@@ -154,7 +154,7 @@ the files this client needs, each with sha256 and size (the binary is gzip, with
 | OpenCode | its plugin hooks | `plugin`: the in-process plugin, unchanged | ~4 / ~8 ms (derived) |
 | any | any event, when there is no binary for the platform or the harness is older than the row | `shim`: `run-shim.sh` and a runtime (last resort) | 61-64 / 70-86 ms (measured) |
 
-The matrix is the only place that holds harness facts; the server and `install.sh` read it. `install.sh --refresh` detects the versions again and
+The matrix is the only place that holds harness facts: the server chooses from it, and `install.sh` follows the answer. `install.sh --refresh` (started daily at `SessionStart`) detects the versions again and
 re-negotiates: a changed harness version, a new matrix or a new serial gives new files and new hook files. The query it sent is in `$STATE/negotiated`.
 
 **What `install.sh` writes** (`$STATE` is `~/.local/share/harness-hooks`, `$CONF` is `${XDG_CONFIG_HOME:-~/.config}/harness-hooks`):
