@@ -1,0 +1,9 @@
+# Size of compiled hook binaries (bytes), Bun 1.4.4, 2026-12-18: raw, gzip -6, xz -6. x-* are cross-compiled (--target bun-<os>-<arch>).
+proto-forward            size=111126704 gzip=52836171 xz=40306300
+shim-bc                  size=111233200 gzip=52881650 xz=40342400
+shim-bcmin               size=111212720 gzip=52875890 xz=40326680
+shim-plain               size=109156528 gzip=51800925 xz=39546100
+x-shim-bcmin-darwin-arm64 size=91256930 gzip=41934758 xz=27963120
+x-shim-bcmin-darwin-x64  size=100249056 gzip=44539951 xz=32570160
+x-shim-bcmin-linux-arm64 size=111266808 gzip=52741278 xz=37212408
+

@@ -1,0 +1,21 @@
+# 1 plain compiled: startup output
+HOOK_TOKEN is empty: auth disabled (loopback only)
+harness-hooks listening on 127.0.0.1:18793
+# POST
+HTTP/1.1 200 OK
+{"ts":"2026-12-19T02:24:42.899Z","harness":"claude","event":"PreToolUse","session_id":"fx-PreToolUse-2","tool_name":"Bash","keys":["cwd","effort","hook_event_name","permission_mode","prompt_id","sessi
+{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"Platform subagent rules: return a short structured result.\n\npolicy sha256: 3d707b5adc84a93272fd10a6cc6a2c6999762e88afda31c5a16e533d32a11e96"}}
+# 2 policy: ohs calls delta 1
+# 3 HOOK_MIDDLEWARE external .ts (imports bun-resolved workspace pkg + relative src): output
+harness-hooks: HOOK_MIDDLEWARE: cannot load /home/coder/Projects/homelab/harness-kit.worktrees/g12-int/packages/hooks-server/test/e2e/middleware-modules/policy-identity.ts: Cannot find package '@stateforge-labs/harness-hooks' imported from /home/coder/Projects/homelab/harness-kit.worktrees/g12-int/packages/hooks-server/src/policy/checks.ts
+
+# 4 unix socket: harness-hooks listening on unix:/home/coder/.cache/claude-tmp/claude-1000/-home-coder-Projects-homelab-harness-kit-worktrees-g11-review/f23c392b-f265-4191-bb84-5c2a852df8b7/scratchpad/bench/server/c4.sock
+
+# 5 HOOK_MIDDLEWARE self-contained external .ts (no imports): harness-hooks listening on 127.0.0.1:18793; POST status 200
+# 6 install bundle: out: HOOK_TOKEN is empty: auth disabled (loopback only)|harness-hooks listening on 127.0.0.1:18793|; GET /install -> 404 not found
+# 7 aot: socket POST 200
+#   aot GET /install/install.sh -> 200
+#   aot GET /install/manifest.json -> 200
+# 7 bun: socket POST 200
+#   bun GET /install/install.sh -> 200
+#   bun GET /install/manifest.json -> 200

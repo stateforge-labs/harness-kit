@@ -1,0 +1,195 @@
+variant	seq	event	ms	boundary
+today	1	SessionStart	69.857	wrapper-around-command
+today	1	PreToolUse	92.593	wrapper-around-command
+today	1	PostToolUse	69.486	wrapper-around-command
+today	2	PreToolUse	86.419	wrapper-around-command
+today	2	PostToolUse	74.430	wrapper-around-command
+today	3	PreToolUse	69.682	wrapper-around-command
+today	3	PostToolUse	65.398	wrapper-around-command
+today	4	PreToolUse	65.179	wrapper-around-command
+today	4	PostToolUse	70.399	wrapper-around-command
+today	5	PreToolUse	75.964	wrapper-around-command
+today	5	PostToolUse	75.199	wrapper-around-command
+today	6	PreToolUse	73.595	wrapper-around-command
+today	6	PostToolUse	76.553	wrapper-around-command
+today	7	PreToolUse	69.515	wrapper-around-command
+today	7	PostToolUse	71.562	wrapper-around-command
+today	8	PreToolUse	79.500	wrapper-around-command
+today	8	PostToolUse	80.123	wrapper-around-command
+today	9	PreToolUse	84.774	wrapper-around-command
+today	9	PostToolUse	81.348	wrapper-around-command
+today	10	PreToolUse	60.250	wrapper-around-command
+today	10	PostToolUse	62.723	wrapper-around-command
+today	11	PreToolUse	62.037	wrapper-around-command
+today	11	PostToolUse	64.955	wrapper-around-command
+today	12	PreToolUse	64.244	wrapper-around-command
+today	12	PostToolUse	61.085	wrapper-around-command
+today	13	PreToolUse	61.882	wrapper-around-command
+today	13	PostToolUse	61.201	wrapper-around-command
+today	14	PreToolUse	62.344	wrapper-around-command
+today	14	PostToolUse	60.182	wrapper-around-command
+today	15	PreToolUse	69.300	wrapper-around-command
+today	15	PostToolUse	63.840	wrapper-around-command
+aot	1	SessionStart	12.609	wrapper-around-command
+aot	1	PreToolUse	11.635	wrapper-around-command
+aot	1	PostToolUse	12.741	wrapper-around-command
+aot	2	PreToolUse	12.355	wrapper-around-command
+aot	2	PostToolUse	11.561	wrapper-around-command
+aot	3	PreToolUse	11.813	wrapper-around-command
+aot	3	PostToolUse	11.991	wrapper-around-command
+aot	4	PreToolUse	10.909	wrapper-around-command
+aot	4	PostToolUse	10.631	wrapper-around-command
+aot	5	PreToolUse	11.508	wrapper-around-command
+aot	5	PostToolUse	11.250	wrapper-around-command
+aot	6	PreToolUse	13.340	wrapper-around-command
+aot	6	PostToolUse	13.341	wrapper-around-command
+aot	7	PreToolUse	12.006	wrapper-around-command
+aot	7	PostToolUse	11.181	wrapper-around-command
+aot	8	PreToolUse	11.846	wrapper-around-command
+aot	8	PostToolUse	10.929	wrapper-around-command
+aot	9	PreToolUse	12.142	wrapper-around-command
+aot	9	PostToolUse	12.690	wrapper-around-command
+aot	10	PreToolUse	12.084	wrapper-around-command
+aot	10	PostToolUse	13.941	wrapper-around-command
+aot	11	PreToolUse	13.027	wrapper-around-command
+aot	11	PostToolUse	12.245	wrapper-around-command
+aot	12	PreToolUse	10.820	wrapper-around-command
+aot	12	PostToolUse	10.616	wrapper-around-command
+aot	13	PreToolUse	12.563	wrapper-around-command
+aot	13	PostToolUse	13.142	wrapper-around-command
+aot	14	PreToolUse	11.857	wrapper-around-command
+aot	14	PostToolUse	10.961	wrapper-around-command
+today	2	SessionStart	59.801	wrapper-around-command
+today	16	PreToolUse	63.689	wrapper-around-command
+today	16	PostToolUse	62.381	wrapper-around-command
+today	17	PreToolUse	64.496	wrapper-around-command
+today	17	PostToolUse	61.570	wrapper-around-command
+today	18	PreToolUse	63.002	wrapper-around-command
+today	18	PostToolUse	66.998	wrapper-around-command
+today	19	PreToolUse	76.607	wrapper-around-command
+today	19	PostToolUse	73.075	wrapper-around-command
+today	20	PreToolUse	69.088	wrapper-around-command
+today	20	PostToolUse	60.442	wrapper-around-command
+today	21	PreToolUse	58.557	wrapper-around-command
+today	21	PostToolUse	61.634	wrapper-around-command
+today	22	PreToolUse	57.051	wrapper-around-command
+today	22	PostToolUse	55.543	wrapper-around-command
+today	23	PreToolUse	58.618	wrapper-around-command
+today	23	PostToolUse	68.167	wrapper-around-command
+today	24	PreToolUse	64.072	wrapper-around-command
+today	24	PostToolUse	58.213	wrapper-around-command
+today	25	PreToolUse	56.556	wrapper-around-command
+today	25	PostToolUse	63.361	wrapper-around-command
+today	26	PreToolUse	60.832	wrapper-around-command
+today	26	PostToolUse	61.911	wrapper-around-command
+today	27	PreToolUse	60.619	wrapper-around-command
+today	27	PostToolUse	63.531	wrapper-around-command
+today	28	PreToolUse	58.573	wrapper-around-command
+today	28	PostToolUse	56.392	wrapper-around-command
+today	29	PreToolUse	70.085	wrapper-around-command
+today	29	PostToolUse	59.679	wrapper-around-command
+aot	2	SessionStart	13.648	wrapper-around-command
+aot	15	PreToolUse	13.107	wrapper-around-command
+aot	15	PostToolUse	11.516	wrapper-around-command
+aot	16	PreToolUse	12.901	wrapper-around-command
+aot	16	PostToolUse	11.259	wrapper-around-command
+aot	17	PreToolUse	11.112	wrapper-around-command
+aot	17	PostToolUse	14.425	wrapper-around-command
+aot	18	PreToolUse	12.154	wrapper-around-command
+aot	18	PostToolUse	11.707	wrapper-around-command
+aot	19	PreToolUse	12.634	wrapper-around-command
+aot	19	PostToolUse	10.811	wrapper-around-command
+aot	20	PreToolUse	11.034	wrapper-around-command
+aot	20	PostToolUse	11.512	wrapper-around-command
+aot	21	PreToolUse	15.356	wrapper-around-command
+aot	21	PostToolUse	11.371	wrapper-around-command
+aot	22	PreToolUse	11.472	wrapper-around-command
+aot	22	PostToolUse	12.846	wrapper-around-command
+aot	23	PreToolUse	13.395	wrapper-around-command
+aot	23	PostToolUse	14.884	wrapper-around-command
+aot	24	PreToolUse	12.746	wrapper-around-command
+aot	24	PostToolUse	13.266	wrapper-around-command
+aot	25	PreToolUse	13.251	wrapper-around-command
+aot	25	PostToolUse	14.434	wrapper-around-command
+aot	26	PreToolUse	12.926	wrapper-around-command
+aot	26	PostToolUse	11.608	wrapper-around-command
+aot	27	PreToolUse	11.399	wrapper-around-command
+aot	27	PostToolUse	11.886	wrapper-around-command
+aot	28	PreToolUse	11.648	wrapper-around-command
+aot	28	PostToolUse	13.918	wrapper-around-command
+mcp	1	PreToolUse	1.483	sink-forward-to-hooks-server(not codex-side)
+mcp	1	PostToolUse	0.968	sink-forward-to-hooks-server(not codex-side)
+mcp	2	PreToolUse	0.859	sink-forward-to-hooks-server(not codex-side)
+mcp	2	PostToolUse	0.871	sink-forward-to-hooks-server(not codex-side)
+mcp	3	PreToolUse	0.927	sink-forward-to-hooks-server(not codex-side)
+mcp	3	PostToolUse	0.927	sink-forward-to-hooks-server(not codex-side)
+mcp	4	PreToolUse	1.011	sink-forward-to-hooks-server(not codex-side)
+mcp	4	PostToolUse	0.913	sink-forward-to-hooks-server(not codex-side)
+mcp	5	PreToolUse	1.461	sink-forward-to-hooks-server(not codex-side)
+mcp	5	PostToolUse	0.849	sink-forward-to-hooks-server(not codex-side)
+mcp	6	PreToolUse	1.336	sink-forward-to-hooks-server(not codex-side)
+mcp	6	PostToolUse	1.046	sink-forward-to-hooks-server(not codex-side)
+mcp	7	PreToolUse	0.866	sink-forward-to-hooks-server(not codex-side)
+mcp	7	PostToolUse	0.838	sink-forward-to-hooks-server(not codex-side)
+mcp	8	PreToolUse	0.923	sink-forward-to-hooks-server(not codex-side)
+mcp	8	PostToolUse	0.872	sink-forward-to-hooks-server(not codex-side)
+mcp	9	PreToolUse	0.879	sink-forward-to-hooks-server(not codex-side)
+mcp	9	PostToolUse	0.768	sink-forward-to-hooks-server(not codex-side)
+mcp	10	PreToolUse	1.033	sink-forward-to-hooks-server(not codex-side)
+mcp	10	PostToolUse	0.912	sink-forward-to-hooks-server(not codex-side)
+mcp	11	PreToolUse	0.983	sink-forward-to-hooks-server(not codex-side)
+mcp	11	PostToolUse	0.866	sink-forward-to-hooks-server(not codex-side)
+mcp	12	PreToolUse	1.121	sink-forward-to-hooks-server(not codex-side)
+mcp	12	PostToolUse	0.870	sink-forward-to-hooks-server(not codex-side)
+mcp	13	PreToolUse	0.953	sink-forward-to-hooks-server(not codex-side)
+mcp	13	PostToolUse	0.777	sink-forward-to-hooks-server(not codex-side)
+mcp	14	PreToolUse	0.911	sink-forward-to-hooks-server(not codex-side)
+mcp	14	PostToolUse	0.966	sink-forward-to-hooks-server(not codex-side)
+mcp	15	PreToolUse	0.857	sink-forward-to-hooks-server(not codex-side)
+mcp	15	PostToolUse	0.880	sink-forward-to-hooks-server(not codex-side)
+mcp	16	PreToolUse	1.116	sink-forward-to-hooks-server(not codex-side)
+mcp	16	PostToolUse	0.784	sink-forward-to-hooks-server(not codex-side)
+mcp	17	PreToolUse	0.910	sink-forward-to-hooks-server(not codex-side)
+mcp	17	PostToolUse	0.971	sink-forward-to-hooks-server(not codex-side)
+mcp	18	PreToolUse	0.890	sink-forward-to-hooks-server(not codex-side)
+mcp	18	PostToolUse	0.783	sink-forward-to-hooks-server(not codex-side)
+mcp	19	PreToolUse	0.822	sink-forward-to-hooks-server(not codex-side)
+mcp	19	PostToolUse	0.767	sink-forward-to-hooks-server(not codex-side)
+mcp	20	PreToolUse	2.182	sink-forward-to-hooks-server(not codex-side)
+mcp	20	PostToolUse	1.805	sink-forward-to-hooks-server(not codex-side)
+mcp	21	PreToolUse	0.876	sink-forward-to-hooks-server(not codex-side)
+mcp	21	PostToolUse	0.792	sink-forward-to-hooks-server(not codex-side)
+mcp	22	PreToolUse	0.966	sink-forward-to-hooks-server(not codex-side)
+mcp	22	PostToolUse	0.841	sink-forward-to-hooks-server(not codex-side)
+mcp	23	PreToolUse	1.010	sink-forward-to-hooks-server(not codex-side)
+mcp	23	PostToolUse	0.962	sink-forward-to-hooks-server(not codex-side)
+mcp	24	PreToolUse	0.949	sink-forward-to-hooks-server(not codex-side)
+mcp	24	PostToolUse	0.788	sink-forward-to-hooks-server(not codex-side)
+mcp	25	PreToolUse	0.884	sink-forward-to-hooks-server(not codex-side)
+mcp	25	PostToolUse	0.816	sink-forward-to-hooks-server(not codex-side)
+mcp	26	PreToolUse	0.956	sink-forward-to-hooks-server(not codex-side)
+mcp	26	PostToolUse	0.949	sink-forward-to-hooks-server(not codex-side)
+mcp	27	PreToolUse	0.828	sink-forward-to-hooks-server(not codex-side)
+mcp	27	PostToolUse	0.757	sink-forward-to-hooks-server(not codex-side)
+mcp	28	PreToolUse	0.946	sink-forward-to-hooks-server(not codex-side)
+mcp	28	PostToolUse	0.792	sink-forward-to-hooks-server(not codex-side)
+mcp	29	PreToolUse	0.830	sink-forward-to-hooks-server(not codex-side)
+mcp	29	PostToolUse	0.779	sink-forward-to-hooks-server(not codex-side)
+t1-command	otel-agg	PreToolUse/completed	78.600	codex-otel-mean count=15 min=66.0 max=99.0
+t1-command	otel-agg	SessionStart/completed	77.000	codex-otel-mean count=1 min=77.0 max=77.0
+t1-command	otel-agg	PostToolUse/completed	75.400	codex-otel-mean count=15 min=66.0 max=90.0
+a1-command	otel-agg	PostToolUse/completed	17.714	codex-otel-mean count=14 min=15.0 max=20.0
+a1-command	otel-agg	SessionStart/completed	19.000	codex-otel-mean count=1 min=19.0 max=19.0
+a1-command	otel-agg	PreToolUse/completed	17.929	codex-otel-mean count=14 min=16.0 max=20.0
+m1-mcp_tool	otel-agg	SessionStart/failed	0.000	codex-otel-mean count=1 min=0.0 max=0.0
+m1-mcp_tool	otel-agg	PostToolUse/completed	1.933	codex-otel-mean count=15 min=1.0 max=2.0
+m1-mcp_tool	otel-agg	PreToolUse/completed	1.933	codex-otel-mean count=15 min=1.0 max=2.0
+t2-command	otel-agg	PostToolUse/completed	68.214	codex-otel-mean count=14 min=62.0 max=79.0
+t2-command	otel-agg	PreToolUse/completed	69.143	codex-otel-mean count=14 min=62.0 max=83.0
+t2-command	otel-agg	SessionStart/completed	68.000	codex-otel-mean count=1 min=68.0 max=68.0
+a2-command	otel-agg	PostToolUse/completed	18.786	codex-otel-mean count=14 min=16.0 max=22.0
+a2-command	otel-agg	SessionStart/completed	19.000	codex-otel-mean count=1 min=19.0 max=19.0
+a2-command	otel-agg	PreToolUse/completed	18.714	codex-otel-mean count=14 min=17.0 max=22.0
+m2-mcp_tool	otel-agg	PostToolUse/completed	1.571	codex-otel-mean count=14 min=1.0 max=4.0
+m2-mcp_tool	otel-agg	SessionStart/failed	0.000	codex-otel-mean count=1 min=0.0 max=0.0
+m2-mcp_tool	otel-agg	PreToolUse/completed	1.857	codex-otel-mean count=14 min=1.0 max=4.0

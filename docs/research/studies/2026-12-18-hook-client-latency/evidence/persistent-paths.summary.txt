@@ -1,0 +1,2 @@
+socket-forward	n=500	p50=0.56	p95=0.76	p99=1.03	max=1.47
+http-keepalive	n=500	p50=0.31	p95=1.59	p99=1.94	max=3.66

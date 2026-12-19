@@ -1,0 +1,12 @@
+candidate	n	ok	p50	p95	min	max   (cold, ms)
+01-spawn-true	20	20	1.2	1.5	1.1	1.5
+02-sh-run-shim-checks	20	20	12.4	16.5	11.2	16.5
+03-bun-start-empty	20	20	9.4	11.5	8.4	11.5
+04-bun-shim-direct	20	20	46.2	60.3	39.9	60.3
+05-bun-shim-agent-token	20	20	51.7	67.7	44.2	67.7
+06-today-full-chain	20	20	61.2	78.5	55.3	78.5
+07-aot-shim-plain	20	20	89.4	120.7	77.8	120.7
+08-aot-shim-bytecode	20	20	57.7	80.4	51.3	80.4
+09-aot-shim-bytecode-minify	20	20	58.1	77.8	52.8	77.8
+10-aot-forward-via-agent	20	20	48.4	58.7	41.2	58.7
+11-curl-loopback-new-conn	20	20	12.6	16.1	11.2	16.1

@@ -1,0 +1,13 @@
+{
+  "01-spawn-true": "",
+  "02-sh-run-shim-checks": "",
+  "03-bun-start-empty": "1",
+  "04-bun-shim-direct": "{}",
+  "05-bun-shim-agent-token": "{}",
+  "06-today-full-chain": "{}",
+  "07-aot-shim-plain": "{}",
+  "08-aot-shim-bytecode": "{}",
+  "09-aot-shim-bytecode-minify": "{}",
+  "10-aot-forward-via-agent": "{}",
+  "11-curl-loopback-new-conn": "{}"
+}

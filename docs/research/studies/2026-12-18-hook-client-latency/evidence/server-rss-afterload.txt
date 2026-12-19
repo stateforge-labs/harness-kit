@@ -1,0 +1,2 @@
+bun-run a idle-after-load rss_kb 60232 ; b 63856
+aot a rss_kb after load 307532 ; b 216696

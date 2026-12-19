@@ -1,0 +1,4 @@
+candidate	n	ok	p50	p95	min	max   (warm, ms)
+aot-forward-nodeapis	50	50	18.7	23.3	16.8	26.8
+aot-forward-native	50	50	9.5	12.4	8.7	13.9
+aot-forward-native-agent-down	50	50	7.9	11.1	6.9	11.4
