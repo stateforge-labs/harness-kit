@@ -569,7 +569,7 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   `$STATE/no-runtime` and exits 0; `--check` reports that marker. `install.sh` records the runtime's absolute path when it runs, because a
   harness's `PATH` may not have it.
 - **Refresh**: `install.sh --refresh` detects the harness versions again and asks the server again, so a new Claude Code, Codex or OpenCode version or a
-  new matrix changes the transports and the files, and a changed query or a new serial applies. The automatic trigger is `run-shim.sh` on `SessionStart` and the OpenCode plugin on `setup`; the compiled client has none, so a machine whose hooks are all `http`, `aot` and no OpenCode refreshes only when you run `install.sh --refresh --apply`. The trigger starts `sh "$STATE/current/install.sh" --refresh
+  new matrix changes the transports and the files, and a changed query or a new serial applies. The automatic trigger is `SessionStart`: `harness-hooks hook <harness> SessionStart` (the binary, after its answer) or `run-shim.sh` on the shim path, and the OpenCode plugin on `setup`. The trigger starts `sh "$STATE/current/install.sh" --refresh
   --apply --quiet` when `$STATE/refresh.stamp` is missing or older than 24 h (`HOOK_REFRESH_INTERVAL_S` overrides the 86400 s) and
   `$STATE/refresh.attempt` is missing or older than 15 min (`HOOK_REFRESH_RETRY_S`, 900 s). The trigger touches only `refresh.attempt`;
   `install.sh --refresh` touches `refresh.stamp` once the server answered the manifest request, so a server that is down is tried again
