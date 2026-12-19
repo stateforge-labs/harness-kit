@@ -118,7 +118,7 @@ export interface Front {
   tamper(path: string | null, body?: string): void;
   /** Answers 502 for these install paths. */
   fail(paths: string[]): void;
-  /** The `activation` line of manifest.txt, added when the server did not send one (undefined: left as the server sent it). */
+  /** The `activation` line of manifest.txt, set in place of the server's (undefined: left as the server sent it). */
   activation: "systemd" | "none" | undefined;
   /** Delays every manifest answer. */
   delayMs: number;
@@ -158,9 +158,9 @@ export async function startFront(): Promise<Front> {
       out.delete("content-length");
       if (tamperPath !== null && rel === tamperPath && upstream.status === 200) return new Response(tamperBody, { status: 200, headers: out });
       if (state.activation && rel === "manifest.txt" && upstream.status === 200 && req.method === "GET") {
-        // Contract C11: the server names the activation. A line the server already sent is kept; otherwise this stand-in adds it.
-        const text = await upstream.text();
-        return new Response(/^activation /m.test(text) ? text : `${text.replace(/\n*$/, "\n")}activation ${state.activation}\n`, { status: 200, headers: out });
+        // Contract C11: the server names the activation; a test can force another answer.
+        const text = (await upstream.text()).replace(/^activation .*\n/gm, "");
+        return new Response(`${text.replace(/\n*$/, "\n")}activation ${state.activation}\n`, { status: 200, headers: out });
       }
       return new Response(req.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: out });
     },

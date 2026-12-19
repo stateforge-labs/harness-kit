@@ -341,13 +341,9 @@ load_manifest() { # <manifest.txt>
           *) warn "the manifest platform is not accepted"; return 1 ;;
         esac
         M_PLATFORM=$2 ;;
-      activation)
-        [ "$#" = 2 ] || { warn "the manifest has a malformed activation line"; return 1; }
-        case $2 in systemd | none) M_ACTIVATION=$2 ;; *) warn "the manifest names an unknown activation: $2"; return 1 ;; esac ;;
       matrix) if [ "$#" != 2 ] || ! is_hex64 "$2"; then warn "the manifest matrix is not a sha256"; return 1; fi ;;
       activation)
         if [ "$#" != 2 ]; then warn "the manifest activation is not accepted"; return 1; fi
-        # shellcheck disable=SC2034 # read by the activation step (contract C10, item F2)
         case $2 in systemd | none) M_ACTIVATION=$2 ;; *) warn "the manifest activation is not accepted"; return 1 ;; esac ;;
       choice)
         [ "$#" = 5 ] || { warn "the manifest has a malformed choice line"; return 1; }

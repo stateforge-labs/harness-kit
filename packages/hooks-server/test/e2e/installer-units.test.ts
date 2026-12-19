@@ -81,7 +81,6 @@ async function machineFor(front: Front, platform = PLATFORM, withStubs = true): 
   setVersion(m, "claude", CLAUDE_VERSION);
   setVersion(m, "codex", CODEX_VERSION);
   await front.plug(bundleWithBinary(1, platform));
-  front.activation = "systemd";
   if (withStubs) {
     stub(m, "systemctl", SYSTEMCTL_STUB);
     stub(m, "loginctl", LOGINCTL_STUB);
@@ -143,7 +142,7 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     front.activation = "bogus" as "none";
     const bad = await install(front, m2);
     expect(bad.code).not.toBe(0);
-    expect(bad.stderr).toContain("unknown activation");
+    expect(bad.stderr).toContain("activation is not accepted");
     expect(existsSync(m2.stateDir)).toBe(false);
   }, 60_000);
 

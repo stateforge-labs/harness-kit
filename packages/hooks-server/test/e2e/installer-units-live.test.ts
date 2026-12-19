@@ -59,8 +59,13 @@ describe.skipIf(!LIVE)("e2e live: socket activation with the real systemctl --us
     setVersion(m, "claude", CLAUDE_VERSION);
     setVersion(m, "codex", CODEX_VERSION);
     await front.plug(bundleWithBinary(1));
-    front.activation = "systemd";
     for (const name of USER_MANAGER_COMMANDS) rmSync(join(m.bin, name), { force: true });
+    // The machine's runtime dir is a sandbox (its agent is on demand there); the real systemctl needs the real one to find the user manager.
+    const realRuntime = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 0}`;
+    const real = Bun.which("systemctl", { PATH: "/usr/bin:/bin" });
+    expect(real).not.toBeNull();
+    writeFileSync(join(m.bin, "systemctl"), `#!/bin/sh\nXDG_RUNTIME_DIR=${realRuntime} exec ${real} "$@"\n`);
+    chmodSync(join(m.bin, "systemctl"), 0o755);
     const port = freePort();
     // The machine keeps its client.env and relay key in the sandbox; only the units go to the real user manager.
     const clientEnv = join(m.confDir, "client.env");
