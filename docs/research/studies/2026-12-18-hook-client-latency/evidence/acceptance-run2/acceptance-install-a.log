@@ -1,0 +1,24 @@
+version 0: wrote <work>/sb-a/home/.local/share/harness-hooks/versions/0
+current: now serial 0
+client.env: wrote <work>/sb-a/home/.config/harness-hooks/client.env
+codex: wrote <work>/sb-a/home/.codex/hooks.json
+codex: open Codex, run /hooks and approve the harness-hooks hooks once.
+claude: add this to your Claude settings (dotfiles, ~/.claude/settings.json, or /etc/claude-code/managed-settings.d/harness-hooks.json):
+{
+  "extraKnownMarketplaces": {
+    "harness-hooks": {
+      "source": {
+        "source": "directory",
+        "path": "<work>/sb-a/home/.local/share/harness-hooks/rendered/claude-marketplace"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "harness-hooks@harness-hooks": true
+  }
+}
+cli: linked <work>/sb-a/home/.local/bin/harness-hooks
+cli: add <work>/sb-a/home/.local/bin to your PATH to run 'harness-hooks login'.
+login: no working keyring: the refresh token is in a 0600 file under the config directory
+login: logged in as alice
+done: harness-hooks 0.4.0 serial 0. Check with: sh <work>/sb-a/home/.local/share/harness-hooks/current/install.sh --check

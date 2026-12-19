@@ -1,0 +1,45 @@
+# one session of each variant: the hook lines of the Claude debug log (paths masked, user hooks dropped)
+## claude-a-warm-01.log
+2026-12-19T04:51:49.398Z [DEBUG] --plugin-dir <work>/sb-a/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks is one plugin: .claude-plugin at its top marks it
+2026-12-19T04:51:49.425Z [DEBUG] Read hooks.json for plugin harness-hooks (enabled=true): <work>/sb-a/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/hooks/hooks.json
+2026-12-19T04:51:49.425Z [DEBUG] Loaded inline plugin from path: harness-hooks
+2026-12-19T04:51:49.428Z [DEBUG] Loading hooks from plugin: harness-hooks
+2026-12-19T04:51:49.444Z [DEBUG] Checking plugin harness-hooks: skillsPath=none, skillsPaths=0 paths
+2026-12-19T04:51:49.513Z [DEBUG] Hooks: SessionStart:startup [<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook claude SessionStart] (plugin harness-hooks@inline) finished with stat
+2026-12-19T04:51:51.768Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:51:51.789Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+2026-12-19T04:51:51.790Z [DEBUG] "Hook PreToolUse:Agent (PreToolUse) success:\n{}"
+2026-12-19T04:51:51.803Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:51:51.808Z [DEBUG] Hooks: HTTP hook response status 200, body length 491
+2026-12-19T04:51:52.560Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:51:52.565Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+2026-12-19T04:51:52.565Z [DEBUG] "Hook SubagentStop (SubagentStop) success:\n{}"
+2026-12-19T04:51:52.608Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:51:52.613Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+2026-12-19T04:51:52.613Z [DEBUG] "Hook PostToolUse:Agent (PostToolUse) success:\n{}"
+2026-12-19T04:51:53.669Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:51:53.674Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+2026-12-19T04:51:53.674Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:51:53.841Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:51:53.845Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+## claude-b-warm-01.log
+2026-12-19T04:51:56.331Z [DEBUG] --plugin-dir <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks is one plugin: .claude-plugin at its top marks it
+2026-12-19T04:51:56.361Z [DEBUG] Read hooks.json for plugin harness-hooks (enabled=true): <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/hooks/hooks.json
+2026-12-19T04:51:56.366Z [DEBUG] Loaded inline plugin from path: harness-hooks
+2026-12-19T04:51:56.369Z [DEBUG] Loading hooks from plugin: harness-hooks
+2026-12-19T04:51:56.384Z [DEBUG] Checking plugin harness-hooks: skillsPath=none, skillsPaths=0 paths
+2026-12-19T04:51:56.500Z [DEBUG] Hooks: SessionStart:startup [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude SessionStart] (plugin harness-h
+2026-12-19T04:51:59.049Z [DEBUG] Hooks: PreToolUse:Agent [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@i
+2026-12-19T04:51:59.049Z [DEBUG] "Hook PreToolUse:Agent (PreToolUse) success:\n{}"
+2026-12-19T04:51:59.127Z [DEBUG] Hooks: SubagentStart:general-purpose [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude SubagentStart] (plugin
+2026-12-19T04:51:59.904Z [DEBUG] Hooks: SubagentStop [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude SubagentStop] (plugin harness-hooks@inl
+2026-12-19T04:51:59.904Z [DEBUG] "Hook SubagentStop (SubagentStop) success:\n{}"
+2026-12-19T04:52:00.107Z [DEBUG] Hooks: PostToolUse:Agent [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PostToolUse] (plugin harness-hooks
+2026-12-19T04:52:00.107Z [DEBUG] "Hook PostToolUse:Agent (PostToolUse) success:\n{}"
+2026-12-19T04:52:01.210Z [DEBUG] Hooks: PreToolUse:Bash [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@in
+2026-12-19T04:52:01.210Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:52:01.426Z [DEBUG] Hooks: PreToolUse:Bash [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@in
+2026-12-19T04:52:01.426Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:52:01.625Z [DEBUG] Hooks: PreToolUse:Bash [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@in
+2026-12-19T04:52:01.625Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:52:01.795Z [DEBUG] Hooks: PreToolUse:Bash [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@in

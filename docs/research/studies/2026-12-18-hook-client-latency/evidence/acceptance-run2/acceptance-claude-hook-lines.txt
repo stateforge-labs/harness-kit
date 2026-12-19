@@ -1,0 +1,63 @@
+# one session of each variant: the hook lines of the Claude debug log (paths masked, user hooks dropped)
+## claude-a-warm-01.log
+2026-12-19T04:12:53.559Z [DEBUG] --plugin-dir <work>/sb-a/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks is one plugin: .claude-plugin at its top marks it
+2026-12-19T04:12:53.595Z [DEBUG] Read hooks.json for plugin harness-hooks (enabled=true): <work>/sb-a/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/hooks/hooks.json
+2026-12-19T04:12:53.601Z [DEBUG] Loaded inline plugin from path: harness-hooks
+2026-12-19T04:12:53.605Z [DEBUG] Loading hooks from plugin: harness-hooks
+2026-12-19T04:12:53.630Z [DEBUG] Checking plugin harness-hooks: skillsPath=none, skillsPaths=0 paths
+2026-12-19T04:12:53.710Z [DEBUG] Hooks: Checking first line for async: {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):\n- Delegate t
+2026-12-19T04:12:53.711Z [DEBUG] Hooks: Parsed initial response: {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):\n- Delegate to a su
+2026-12-19T04:12:53.712Z [DEBUG] Hooks: SessionStart:startup [<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook claude SessionStart] (plugin harness-hooks@inline) finished with stat
+2026-12-19T04:12:53.712Z [DEBUG] "Hook SessionStart:startup (SessionStart) success:\n{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Delegation rules (harness-hooks
+2026-12-19T04:12:53.712Z [DEBUG] Hook SessionStart (<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook claude SessionStart) provided additionalContext (662 chars)
+2026-12-19T04:12:56.325Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:12:56.346Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+2026-12-19T04:12:56.347Z [DEBUG] "Hook PreToolUse:Agent (PreToolUse) success:\n{}"
+2026-12-19T04:12:56.360Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:12:56.365Z [DEBUG] Hooks: HTTP hook response status 200, body length 491
+2026-12-19T04:12:56.365Z [DEBUG] "Hook SubagentStart:general-purpose (SubagentStart) success:\n{\"hookSpecificOutput\":{\"hookEventName\":\"SubagentStart\",\"additionalContext\":\"Subagent rules (harn
+2026-12-19T04:12:56.365Z [DEBUG] Hook SubagentStart (http://127.0.0.1:49000/hook/claude) provided additionalContext (408 chars)
+2026-12-19T04:12:56.373Z [DEBUG] "Hook SubagentStart:general-purpose (SubagentStart) success:\n{\n  \"hookSpecificOutput\": {\n    \"hookEventName\": \"SubagentStart\",\n    \"additionalContext\": \"S
+2026-12-19T04:12:56.374Z [DEBUG] Hook SubagentStart (bash "$HOME/.claude/hooks/delegation-rules.sh" SubagentStart) provided additionalContext (406 chars)
+2026-12-19T04:12:57.100Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:12:57.105Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+2026-12-19T04:12:57.105Z [DEBUG] "Hook SubagentStop (SubagentStop) success:\n{}"
+2026-12-19T04:12:57.139Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:12:57.144Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+2026-12-19T04:12:57.144Z [DEBUG] "Hook PostToolUse:Agent (PostToolUse) success:\n{}"
+2026-12-19T04:12:58.049Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:12:58.053Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+2026-12-19T04:12:58.054Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:12:58.243Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:12:58.247Z [DEBUG] Hooks: HTTP hook response status 200, body length 2
+## claude-b-warm-01.log
+2026-12-19T04:12:59.835Z [DEBUG] --plugin-dir <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks is one plugin: .claude-plugin at its top marks it
+2026-12-19T04:12:59.857Z [DEBUG] Read hooks.json for plugin harness-hooks (enabled=true): <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/hooks/hooks.json
+2026-12-19T04:12:59.857Z [DEBUG] Loaded inline plugin from path: harness-hooks
+2026-12-19T04:12:59.860Z [DEBUG] Loading hooks from plugin: harness-hooks
+2026-12-19T04:12:59.877Z [DEBUG] Checking plugin harness-hooks: skillsPath=none, skillsPaths=0 paths
+2026-12-19T04:13:00.007Z [DEBUG] Hooks: Checking first line for async: {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):\n- Delegate t
+2026-12-19T04:13:00.007Z [DEBUG] Hooks: Parsed initial response: {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):\n- Delegate to a su
+2026-12-19T04:13:00.009Z [DEBUG] Hooks: SessionStart:startup [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude SessionStart] (plugin harness-h
+2026-12-19T04:13:00.010Z [DEBUG] "Hook SessionStart:startup (SessionStart) success:\n{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Delegation rules (harness-hooks
+2026-12-19T04:13:00.010Z [DEBUG] Hook SessionStart (sh ${CLAUDE_PLUGIN_ROOT}/shim/run-shim.sh claude SessionStart) provided additionalContext (662 chars)
+2026-12-19T04:13:02.324Z [DEBUG] Hooks: PreToolUse:Agent [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@i
+2026-12-19T04:13:02.324Z [DEBUG] "Hook PreToolUse:Agent (PreToolUse) success:\n{}"
+2026-12-19T04:13:02.351Z [DEBUG] "Hook SubagentStart:general-purpose (SubagentStart) success:\n{\n  \"hookSpecificOutput\": {\n    \"hookEventName\": \"SubagentStart\",\n    \"additionalContext\": \"S
+2026-12-19T04:13:02.351Z [DEBUG] Hook SubagentStart (bash "$HOME/.claude/hooks/delegation-rules.sh" SubagentStart) provided additionalContext (406 chars)
+2026-12-19T04:13:02.416Z [DEBUG] Hooks: Checking first line for async: {"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"Subagent rules (harness-hooks server):\n- Return a sh
+2026-12-19T04:13:02.416Z [DEBUG] Hooks: Parsed initial response: {"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"Subagent rules (harness-hooks server):\n- Return a short, s
+2026-12-19T04:13:02.418Z [DEBUG] Hooks: SubagentStart:general-purpose [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude SubagentStart] (plugin
+2026-12-19T04:13:02.418Z [DEBUG] "Hook SubagentStart:general-purpose (SubagentStart) success:\n{\"hookSpecificOutput\":{\"hookEventName\":\"SubagentStart\",\"additionalContext\":\"Subagent rules (harn
+2026-12-19T04:13:02.418Z [DEBUG] Hook SubagentStart (sh ${CLAUDE_PLUGIN_ROOT}/shim/run-shim.sh claude SubagentStart) provided additionalContext (408 chars)
+2026-12-19T04:13:02.553Z [DEBUG] Hooks: PreToolUse:Bash [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@in
+2026-12-19T04:13:02.553Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:13:02.776Z [DEBUG] Hooks: PreToolUse:Bash [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@in
+2026-12-19T04:13:02.776Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:13:02.979Z [DEBUG] Hooks: PreToolUse:Bash [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@in
+2026-12-19T04:13:02.979Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:13:03.177Z [DEBUG] Hooks: PreToolUse:Bash [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PreToolUse] (plugin harness-hooks@in
+2026-12-19T04:13:03.178Z [DEBUG] "Hook PreToolUse:Bash (PreToolUse) success:\n{}"
+2026-12-19T04:13:03.256Z [DEBUG] Hooks: SubagentStop [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude SubagentStop] (plugin harness-hooks@inl
+2026-12-19T04:13:03.256Z [DEBUG] "Hook SubagentStop (SubagentStop) success:\n{}"
+2026-12-19T04:13:03.367Z [DEBUG] Hooks: PostToolUse:Agent [sh <work>/sb-b/home/.local/share/harness-hooks/rendered/claude-marketplace/harness-hooks/shim/run-shim.sh claude PostToolUse] (plugin harness-hooks

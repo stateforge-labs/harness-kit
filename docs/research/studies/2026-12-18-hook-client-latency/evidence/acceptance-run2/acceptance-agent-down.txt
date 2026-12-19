@@ -1,0 +1,16 @@
+# agent-down runs: what Claude Code logged for the http hook (debug log lines, paths masked)
+2026-12-19T04:47:49.290Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:47:49.292Z [ERROR] Hooks: HTTP hook error: connect ECONNREFUSED 127.0.0.1:49000
+2026-12-19T04:47:49.292Z [ERROR] "Hook PreToolUse:Bash (PreToolUse) error:\nstderr:\nconnect ECONNREFUSED 127.0.0.1:49000"
+2026-12-19T04:47:52.673Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:47:52.683Z [ERROR] Hooks: HTTP hook error: connect ECONNREFUSED 127.0.0.1:49000
+2026-12-19T04:47:52.683Z [ERROR] "Hook PreToolUse:Bash (PreToolUse) error:\nstderr:\nconnect ECONNREFUSED 127.0.0.1:49000"
+2026-12-19T04:47:55.704Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:47:55.711Z [ERROR] Hooks: HTTP hook error: connect ECONNREFUSED 127.0.0.1:49000
+2026-12-19T04:47:55.711Z [ERROR] "Hook PreToolUse:Bash (PreToolUse) error:\nstderr:\nconnect ECONNREFUSED 127.0.0.1:49000"
+2026-12-19T04:47:58.903Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:47:58.912Z [ERROR] Hooks: HTTP hook error: connect ECONNREFUSED 127.0.0.1:49000
+2026-12-19T04:47:58.912Z [ERROR] "Hook PreToolUse:Bash (PreToolUse) error:\nstderr:\nconnect ECONNREFUSED 127.0.0.1:49000"
+2026-12-19T04:48:02.230Z [DEBUG] Hooks: HTTP hook POST to http://127.0.0.1:49000/hook/claude
+2026-12-19T04:48:02.240Z [ERROR] Hooks: HTTP hook error: connect ECONNREFUSED 127.0.0.1:49000
+2026-12-19T04:48:02.240Z [ERROR] "Hook PreToolUse:Bash (PreToolUse) error:\nstderr:\nconnect ECONNREFUSED 127.0.0.1:49000"

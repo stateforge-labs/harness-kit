@@ -1,0 +1,205 @@
+# sandbox a (binary path): $STATE/negotiated, then the manifest text it installed
+os=linux&arch=x64&claude=2.1.353&codex=0.177.4
+---
+schema 2
+version 0.4.0
+serial 0
+platform linux-x64
+matrix 1ea37eb401587b3d6a8ba120f9ba9e35d717229e41cea41f71981ad4b34f6531
+choice claude SessionStart aot claude-sessionstart-aot
+choice claude SubagentStart http claude-tools-http
+choice claude PreToolUse http claude-tools-http
+choice claude PostToolUse http claude-tools-http
+choice claude SubagentStop http claude-tools-http
+choice codex SessionStart aot codex-aot
+choice codex SubagentStart aot codex-aot
+choice codex PreToolUse aot codex-aot
+choice codex PostToolUse aot codex-aot
+choice codex SubagentStop aot codex-aot
+file 50b8f499ea0eb32ff257ff3b2f515445157e9fdad01915ef54975e2ca322c93b 52889773 bin/linux-x64/harness-hooks.gz
+unpacked fea4e3c50e324489a666b8cd41d03a7db159d94527d5a97dc6f00f8a1130fe25 111925424 bin/linux-x64/harness-hooks.gz
+file 5b449502d03816ff75ce8dc03951e223f1f0f609bff6ed6db57eed840591962e 261 claude-marketplace/.claude-plugin/marketplace.json
+file e7bc7c945b60a43607d72b095cc5402567c84b787ae367daadf2baa3d55ca608 185 claude-marketplace/harness-hooks/.claude-plugin/plugin.json
+file fdeb2c270df8376821925fb74bef82c87def2c32cabf598d2bd44cdf28a2c354 1727 claude-marketplace/harness-hooks/hooks/hooks.json
+file 5141c68924bbefe51010a4b355284d057ef3f997c27093ab78d4c09c4aede765 1122 codex/hooks.json.tmpl
+file 324de32e06545d0054a13e659e902a1ed9b657fb77d3bb0d2cc511603b7e8a78 53600 install.sh
+
+# sandbox b (shim path, platform forced unknown): $STATE/negotiated
+os=plan9&arch=vax&claude=2.1.353&codex=0.177.4
+
+# bundle manifest.json: version, serial, commit, linux-x64 binary
+version 0.4.0 serial 0 commit bd37dd06e92065ec0986436fb739dceb89efe84f
+binary bin/linux-x64/harness-hooks.gz gz sha256 50b8f499ea0eb32ff257ff3b2f515445157e9fdad01915ef54975e2ca322c93b gz size 52889773 unpacked sha256 fea4e3c50e324489a666b8cd41d03a7db159d94527d5a97dc6f00f8a1130fe25 unpacked size 111925424
+installed binary sha256: fea4e3c50e324489a666b8cd41d03a7db159d94527d5a97dc6f00f8a1130fe25
+
+# client.env of a and b (no secrets in it)
+# written by harness-hooks install.sh. No token or secret belongs here.
+HOOK_URL=http://127.0.0.1:39921/hooks
+HOOK_AUTH_ISSUER=http://127.0.0.1:36823/application/o/mcp-gateway/
+HOOK_AUTH_CLIENT_ID=mcp-gateway
+HOOK_SHIM_ENV_HEADERS=ENG_PROJECT=project,ENG_AGENT_ROLE=role
+HOOK_BIN=<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks
+HOOK_RELAY_PORT=49000
+---
+# written by harness-hooks install.sh. No token or secret belongs here.
+HOOK_URL=http://127.0.0.1:39921/hooks
+HOOK_AUTH_ISSUER=http://127.0.0.1:36823/application/o/mcp-gateway/
+HOOK_AUTH_CLIENT_ID=mcp-gateway
+HOOK_SHIM_ENV_HEADERS=ENG_PROJECT=project,ENG_AGENT_ROLE=role
+HOOK_RUNTIME=<home>/.local/share/mise/installs/bun/1.4.4/bin/bun
+
+# sandbox a: Claude hooks.json as rendered (relay key masked), then the Codex hooks.json as installed
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook claude SessionStart",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:49000/hook/claude",
+            "timeout": 5,
+            "headers": {
+              "x-harness-hooks-key": "<masked>",
+              "x-hook-project": "$ENG_PROJECT",
+              "x-hook-role": "$ENG_AGENT_ROLE"
+            },
+            "allowedEnvVars": [
+              "ENG_PROJECT",
+              "ENG_AGENT_ROLE"
+            ]
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Bash",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:49000/hook/claude",
+            "timeout": 5,
+            "headers": {
+              "x-harness-hooks-key": "<masked>",
+              "x-hook-project": "$ENG_PROJECT",
+              "x-hook-role": "$ENG_AGENT_ROLE"
+            },
+            "allowedEnvVars": [
+              "ENG_PROJECT",
+              "ENG_AGENT_ROLE"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:49000/hook/claude",
+            "timeout": 5,
+            "headers": {
+              "x-harness-hooks-key": "<masked>",
+              "x-hook-project": "$ENG_PROJECT",
+              "x-hook-role": "$ENG_AGENT_ROLE"
+            },
+            "allowedEnvVars": [
+              "ENG_PROJECT",
+              "ENG_AGENT_ROLE"
+            ]
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:49000/hook/claude",
+            "timeout": 5,
+            "headers": {
+              "x-harness-hooks-key": "<masked>",
+              "x-hook-project": "$ENG_PROJECT",
+              "x-hook-role": "$ENG_AGENT_ROLE"
+            },
+            "allowedEnvVars": [
+              "ENG_PROJECT",
+              "ENG_AGENT_ROLE"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+---
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook codex SessionStart"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook codex SubagentStart"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook codex PreToolUse"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook codex PostToolUse"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-a/home/.local/share/harness-hooks/current/bin/harness-hooks hook codex SubagentStop"
+          }
+        ]
+      }
+    ]
+  }
+}

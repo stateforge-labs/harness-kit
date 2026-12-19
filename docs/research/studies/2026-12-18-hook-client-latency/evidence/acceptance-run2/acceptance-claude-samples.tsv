@@ -1,0 +1,804 @@
+variant	phase	run	seq	event	matcher	transport	ms	ok
+a	cold	01	1	SessionStart	startup	aot	150	1
+a	cold	01	2	PreToolUse	Bash	http	38	1
+a	cold	02	1	SessionStart	startup	aot	109	1
+a	cold	02	2	PreToolUse	Bash	http	30	1
+a	cold	03	1	SessionStart	startup	aot	171	1
+a	cold	03	2	PreToolUse	Bash	http	34	1
+a	cold	04	1	SessionStart	startup	aot	184	1
+a	cold	04	2	PreToolUse	Bash	http	21	1
+a	cold	05	1	SessionStart	startup	aot	159	1
+a	cold	05	2	PreToolUse	Bash	http	34	1
+a	cold	06	1	SessionStart	startup	aot	139	1
+a	cold	06	2	PreToolUse	Bash	http	31	1
+a	cold	07	1	SessionStart	startup	aot	123	1
+a	cold	07	2	PreToolUse	Bash	http	18	1
+a	cold	08	1	SessionStart	startup	aot	108	1
+a	cold	08	2	PreToolUse	Bash	http	30	1
+a	cold	09	1	SessionStart	startup	aot	130	1
+a	cold	09	2	PreToolUse	Bash	http	26	1
+a	cold	10	1	SessionStart	startup	aot	122	1
+a	cold	10	2	PreToolUse	Bash	http	28	1
+a	control	01	1	SessionStart	startup	control	16	1
+a	control	01	2	PreToolUse	Bash	control	11	1
+a	control	02	1	SessionStart	startup	control	20	1
+a	control	02	2	PreToolUse	Bash	control	5	1
+a	control	03	1	SessionStart	startup	control	21	1
+a	control	03	2	PreToolUse	Bash	control	9	1
+a	control	04	1	SessionStart	startup	control	16	1
+a	control	04	2	PreToolUse	Bash	control	12	1
+a	control	05	1	SessionStart	startup	control	18	1
+a	control	05	2	PreToolUse	Bash	control	7	1
+a	control	06	1	SessionStart	startup	control	15	1
+a	control	06	2	PreToolUse	Bash	control	14	1
+a	control	07	1	SessionStart	startup	control	25	1
+a	control	07	2	PreToolUse	Bash	control	12	1
+a	control	08	1	SessionStart	startup	control	17	1
+a	control	08	2	PreToolUse	Bash	control	11	1
+a	control	09	1	SessionStart	startup	control	21	1
+a	control	09	2	PreToolUse	Bash	control	18	1
+a	control	10	1	SessionStart	startup	control	33	1
+a	control	10	2	PreToolUse	Bash	control	11	1
+a	down	01	1	?		http	2	0
+a	down	02	1	?		http	10	0
+a	down	03	1	?		http	7	0
+a	down	04	1	?		http	9	0
+a	down	05	1	?		http	10	0
+a	warm	01	1	SessionStart	startup	aot	37	1
+a	warm	01	2	PreToolUse	Agent	http	21	1
+a	warm	01	3	SubagentStart	general-purpose	http	5	1
+a	warm	01	4	SubagentStop		http	5	1
+a	warm	01	5	PostToolUse	Agent	http	5	1
+a	warm	01	6	PreToolUse	Bash	http	4	1
+a	warm	01	7	PreToolUse	Bash	http	4	1
+a	warm	01	8	PreToolUse	Bash	http	6	1
+a	warm	01	9	PreToolUse	Bash	http	8	1
+a	warm	02	1	SessionStart	startup	aot	35	1
+a	warm	02	2	PreToolUse	Agent	http	30	1
+a	warm	02	3	SubagentStart	general-purpose	http	4	1
+a	warm	02	4	SubagentStop		http	4	1
+a	warm	02	5	PostToolUse	Agent	http	5	1
+a	warm	02	6	PreToolUse	Bash	http	5	1
+a	warm	02	7	PreToolUse	Bash	http	4	1
+a	warm	02	8	PreToolUse	Bash	http	5	1
+a	warm	02	9	PreToolUse	Bash	http	4	1
+a	warm	03	1	SessionStart	startup	aot	32	1
+a	warm	03	2	PreToolUse	Agent	http	24	1
+a	warm	03	3	SubagentStart	general-purpose	http	5	1
+a	warm	03	4	SubagentStop		http	4	1
+a	warm	03	5	PostToolUse	Agent	http	4	1
+a	warm	03	6	PreToolUse	Bash	http	5	1
+a	warm	03	7	PreToolUse	Bash	http	4	1
+a	warm	03	8	PreToolUse	Bash	http	4	1
+a	warm	03	9	PreToolUse	Bash	http	8	1
+a	warm	04	1	SessionStart	startup	aot	41	1
+a	warm	04	2	PreToolUse	Agent	http	23	1
+a	warm	04	3	SubagentStart	general-purpose	http	5	1
+a	warm	04	4	SubagentStop		http	4	1
+a	warm	04	5	PostToolUse	Agent	http	5	1
+a	warm	04	6	PreToolUse	Bash	http	5	1
+a	warm	04	7	PreToolUse	Bash	http	4	1
+a	warm	04	8	PreToolUse	Bash	http	4	1
+a	warm	04	9	PreToolUse	Bash	http	4	1
+a	warm	05	1	SessionStart	startup	aot	36	1
+a	warm	05	2	PreToolUse	Agent	http	22	1
+a	warm	05	3	SubagentStart	general-purpose	http	4	1
+a	warm	05	4	SubagentStop		http	3	1
+a	warm	05	5	PostToolUse	Agent	http	4	1
+a	warm	05	6	PreToolUse	Bash	http	4	1
+a	warm	05	7	PreToolUse	Bash	http	5	1
+a	warm	05	8	PreToolUse	Bash	http	4	1
+a	warm	05	9	PreToolUse	Bash	http	9	1
+a	warm	06	1	SessionStart	startup	aot	34	1
+a	warm	06	2	PreToolUse	Agent	http	21	1
+a	warm	06	3	SubagentStart	general-purpose	http	6	1
+a	warm	06	4	SubagentStop		http	4	1
+a	warm	06	5	PostToolUse	Agent	http	4	1
+a	warm	06	6	PreToolUse	Bash	http	4	1
+a	warm	06	7	PreToolUse	Bash	http	3	1
+a	warm	06	8	PreToolUse	Bash	http	7	1
+a	warm	06	9	PreToolUse	Bash	http	8	1
+a	warm	07	1	SessionStart	startup	aot	36	1
+a	warm	07	2	PreToolUse	Agent	http	25	1
+a	warm	07	3	SubagentStart	general-purpose	http	3	1
+a	warm	07	4	SubagentStop		http	4	1
+a	warm	07	5	PostToolUse	Agent	http	5	1
+a	warm	07	6	PreToolUse	Bash	http	4	1
+a	warm	07	7	PreToolUse	Bash	http	4	1
+a	warm	07	8	PreToolUse	Bash	http	4	1
+a	warm	07	9	PreToolUse	Bash	http	6	1
+a	warm	08	1	SessionStart	startup	aot	91	1
+a	warm	08	2	PreToolUse	Agent	http	34	1
+a	warm	08	3	SubagentStart	general-purpose	http	6	1
+a	warm	08	4	SubagentStop		http	6	1
+a	warm	08	5	PostToolUse	Agent	http	6	1
+a	warm	08	6	PreToolUse	Bash	http	16	1
+a	warm	08	7	PreToolUse	Bash	http	10	1
+a	warm	08	8	PreToolUse	Bash	http	7	1
+a	warm	08	9	PreToolUse	Bash	http	12	1
+a	warm	09	1	SessionStart	startup	aot	40	1
+a	warm	09	2	PreToolUse	Agent	http	24	1
+a	warm	09	3	SubagentStart	general-purpose	http	8	1
+a	warm	09	4	SubagentStop		http	4	1
+a	warm	09	5	PostToolUse	Agent	http	4	1
+a	warm	09	6	PreToolUse	Bash	http	4	1
+a	warm	09	7	PreToolUse	Bash	http	5	1
+a	warm	09	8	PreToolUse	Bash	http	5	1
+a	warm	09	9	PreToolUse	Bash	http	7	1
+a	warm	10	1	SessionStart	startup	aot	86	1
+a	warm	10	2	PreToolUse	Agent	http	21	1
+a	warm	10	3	SubagentStart	general-purpose	http	9	1
+a	warm	10	4	SubagentStop		http	6	1
+a	warm	10	5	PostToolUse	Agent	http	5	1
+a	warm	10	6	PreToolUse	Bash	http	7	1
+a	warm	10	7	PreToolUse	Bash	http	8	1
+a	warm	10	8	PreToolUse	Bash	http	5	1
+a	warm	10	9	PreToolUse	Bash	http	10	1
+a	warm	11	1	SessionStart	startup	aot	59	1
+a	warm	11	2	PreToolUse	Agent	http	35	1
+a	warm	11	3	SubagentStart	general-purpose	http	4	1
+a	warm	11	4	SubagentStop		http	6	1
+a	warm	11	5	PostToolUse	Agent	http	5	1
+a	warm	11	6	PreToolUse	Bash	http	4	1
+a	warm	11	7	PreToolUse	Bash	http	4	1
+a	warm	11	8	PreToolUse	Bash	http	3	1
+a	warm	11	9	PreToolUse	Bash	http	9	1
+a	warm	12	1	SessionStart	startup	aot	66	1
+a	warm	12	2	PreToolUse	Agent	http	14	1
+a	warm	12	3	SubagentStart	general-purpose	http	4	1
+a	warm	12	4	SubagentStop		http	4	1
+a	warm	12	5	PostToolUse	Agent	http	4	1
+a	warm	12	6	PreToolUse	Bash	http	4	1
+a	warm	12	7	PreToolUse	Bash	http	4	1
+a	warm	12	8	PreToolUse	Bash	http	4	1
+a	warm	12	9	PreToolUse	Bash	http	4	1
+a	warm	13	1	SessionStart	startup	aot	36	1
+a	warm	13	2	PreToolUse	Agent	http	14	1
+a	warm	13	3	SubagentStart	general-purpose	http	3	1
+a	warm	13	4	SubagentStop		http	4	1
+a	warm	13	5	PostToolUse	Agent	http	3	1
+a	warm	13	6	PreToolUse	Bash	http	4	1
+a	warm	13	7	PreToolUse	Bash	http	3	1
+a	warm	13	8	PreToolUse	Bash	http	4	1
+a	warm	13	9	PreToolUse	Bash	http	9	1
+a	warm	14	1	SessionStart	startup	aot	31	1
+a	warm	14	2	PreToolUse	Agent	http	19	1
+a	warm	14	3	SubagentStart	general-purpose	http	4	1
+a	warm	14	4	SubagentStop		http	3	1
+a	warm	14	5	PostToolUse	Agent	http	4	1
+a	warm	14	6	PreToolUse	Bash	http	4	1
+a	warm	14	7	PreToolUse	Bash	http	4	1
+a	warm	14	8	PreToolUse	Bash	http	4	1
+a	warm	14	9	PreToolUse	Bash	http	3	1
+a	warm	15	1	SessionStart	startup	aot	82	1
+a	warm	15	2	PreToolUse	Agent	http	13	1
+a	warm	15	3	SubagentStart	general-purpose	http	13	1
+a	warm	15	4	PostToolUse	Agent	http	40	1
+a	warm	15	5	PreToolUse	Bash	http	3	1
+a	warm	15	6	PreToolUse	Bash	http	3	1
+a	warm	15	7	PreToolUse	Bash	http	4	1
+a	warm	15	8	SubagentStop		http	3	1
+a	warm	15	9	PreToolUse	Bash	http	3	1
+a	warm	16	1	SessionStart	startup	aot	37	1
+a	warm	16	2	PreToolUse	Agent	http	14	1
+a	warm	16	3	SubagentStart	general-purpose	http	4	1
+a	warm	16	4	SubagentStop		http	4	1
+a	warm	16	5	PostToolUse	Agent	http	4	1
+a	warm	16	6	PreToolUse	Bash	http	4	1
+a	warm	16	7	PreToolUse	Bash	http	3	1
+a	warm	16	8	PreToolUse	Bash	http	14	1
+a	warm	16	9	PreToolUse	Bash	http	9	1
+a	warm	17	1	SessionStart	startup	aot	34	1
+a	warm	17	2	PreToolUse	Agent	http	24	1
+a	warm	17	3	SubagentStart	general-purpose	http	4	1
+a	warm	17	4	SubagentStop		http	3	1
+a	warm	17	5	PostToolUse	Agent	http	4	1
+a	warm	17	6	PreToolUse	Bash	http	4	1
+a	warm	17	7	PreToolUse	Bash	http	6	1
+a	warm	17	8	PreToolUse	Bash	http	4	1
+a	warm	17	9	PreToolUse	Bash	http	3	1
+a	warm	18	1	SessionStart	startup	aot	32	1
+a	warm	18	2	PreToolUse	Agent	http	14	1
+a	warm	18	3	SubagentStart	general-purpose	http	15	1
+a	warm	18	4	PostToolUse	Agent	http	43	1
+a	warm	18	5	SubagentStop		http	3	1
+a	warm	18	6	PreToolUse	Bash	http	3	1
+a	warm	18	7	PreToolUse	Bash	http	4	1
+a	warm	18	8	PreToolUse	Bash	http	3	1
+a	warm	18	9	PreToolUse	Bash	http	9	1
+a	warm	19	1	SessionStart	startup	aot	38	1
+a	warm	19	2	PreToolUse	Agent	http	19	1
+a	warm	19	3	SubagentStart	general-purpose	http	4	1
+a	warm	19	4	SubagentStop		http	6	1
+a	warm	19	5	PostToolUse	Agent	http	4	1
+a	warm	19	6	PreToolUse	Bash	http	4	1
+a	warm	19	7	PreToolUse	Bash	http	4	1
+a	warm	19	8	PreToolUse	Bash	http	5	1
+a	warm	19	9	PreToolUse	Bash	http	8	1
+a	warm	20	1	SessionStart	startup	aot	35	1
+a	warm	20	2	PreToolUse	Agent	http	18	1
+a	warm	20	3	SubagentStart	general-purpose	http	3	1
+a	warm	20	4	SubagentStop		http	4	1
+a	warm	20	5	PostToolUse	Agent	http	4	1
+a	warm	20	6	PreToolUse	Bash	http	9	1
+a	warm	20	7	PreToolUse	Bash	http	11	1
+a	warm	20	8	PreToolUse	Bash	http	9	1
+a	warm	20	9	PreToolUse	Bash	http	8	1
+a	warm	21	1	SessionStart	startup	aot	55	1
+a	warm	21	2	PreToolUse	Agent	http	22	1
+a	warm	21	3	SubagentStart	general-purpose	http	4	1
+a	warm	21	4	SubagentStop		http	4	1
+a	warm	21	5	PostToolUse	Agent	http	4	1
+a	warm	21	6	PreToolUse	Bash	http	3	1
+a	warm	21	7	PreToolUse	Bash	http	4	1
+a	warm	21	8	PreToolUse	Bash	http	4	1
+a	warm	21	9	PreToolUse	Bash	http	3	1
+a	warm	22	1	SessionStart	startup	aot	67	1
+a	warm	22	2	PreToolUse	Agent	http	28	1
+a	warm	22	3	SubagentStart	general-purpose	http	4	1
+a	warm	22	4	SubagentStop		http	5	1
+a	warm	22	5	PostToolUse	Agent	http	10	1
+a	warm	22	6	PreToolUse	Bash	http	6	1
+a	warm	22	7	PreToolUse	Bash	http	5	1
+a	warm	22	8	PreToolUse	Bash	http	4	1
+a	warm	22	9	PreToolUse	Bash	http	8	1
+a	warm	23	1	SessionStart	startup	aot	41	1
+a	warm	23	2	PreToolUse	Agent	http	17	1
+a	warm	23	3	SubagentStart	general-purpose	http	4	1
+a	warm	23	4	SubagentStop		http	4	1
+a	warm	23	5	PostToolUse	Agent	http	4	1
+a	warm	23	6	PreToolUse	Bash	http	4	1
+a	warm	23	7	PreToolUse	Bash	http	5	1
+a	warm	23	8	PreToolUse	Bash	http	9	1
+a	warm	23	9	PreToolUse	Bash	http	3	1
+a	warm	24	1	SessionStart	startup	aot	69	1
+a	warm	24	2	PreToolUse	Agent	http	22	1
+a	warm	24	3	SubagentStart	general-purpose	http	10	1
+a	warm	24	4	SubagentStop		http	5	1
+a	warm	24	5	PostToolUse	Agent	http	6	1
+a	warm	24	6	PreToolUse	Bash	http	8	1
+a	warm	24	7	PreToolUse	Bash	http	7	1
+a	warm	24	8	PreToolUse	Bash	http	8	1
+a	warm	24	9	PreToolUse	Bash	http	8	1
+a	warm	25	1	SessionStart	startup	aot	43	1
+a	warm	25	2	PreToolUse	Agent	http	17	1
+a	warm	25	3	SubagentStart	general-purpose	http	18	1
+a	warm	25	4	PostToolUse	Agent	http	39	1
+a	warm	25	5	PreToolUse	Bash	http	4	1
+a	warm	25	6	PreToolUse	Bash	http	5	1
+a	warm	25	7	PreToolUse	Bash	http	5	1
+a	warm	25	8	PreToolUse	Bash	http	4	1
+a	warm	25	9	SubagentStop		http	6	1
+a	warm	26	1	SessionStart	startup	aot	45	1
+a	warm	26	2	PreToolUse	Agent	http	28	1
+a	warm	26	3	SubagentStart	general-purpose	http	4	1
+a	warm	26	4	SubagentStop		http	4	1
+a	warm	26	5	PostToolUse	Agent	http	5	1
+a	warm	26	6	PreToolUse	Bash	http	4	1
+a	warm	26	7	PreToolUse	Bash	http	8	1
+a	warm	26	8	PreToolUse	Bash	http	7	1
+a	warm	26	9	PreToolUse	Bash	http	9	1
+a	warm	27	1	SessionStart	startup	aot	47	1
+a	warm	27	2	PreToolUse	Agent	http	26	1
+a	warm	27	3	SubagentStart	general-purpose	http	4	1
+a	warm	27	4	SubagentStop		http	3	1
+a	warm	27	5	PostToolUse	Agent	http	6	1
+a	warm	27	6	PreToolUse	Bash	http	4	1
+a	warm	27	7	PreToolUse	Bash	http	4	1
+a	warm	27	8	PreToolUse	Bash	http	6	1
+a	warm	27	9	PreToolUse	Bash	http	9	1
+a	warm	28	1	SessionStart	startup	aot	32	1
+a	warm	28	2	PreToolUse	Agent	http	22	1
+a	warm	28	3	SubagentStart	general-purpose	http	4	1
+a	warm	28	4	SubagentStop		http	4	1
+a	warm	28	5	PostToolUse	Agent	http	4	1
+a	warm	28	6	PreToolUse	Bash	http	5	1
+a	warm	28	7	PreToolUse	Bash	http	12	1
+a	warm	28	8	PreToolUse	Bash	http	8	1
+a	warm	28	9	PreToolUse	Bash	http	11	1
+a	warm	29	1	SessionStart	startup	aot	52	1
+a	warm	29	2	PreToolUse	Agent	http	24	1
+a	warm	29	3	SubagentStart	general-purpose	http	3	1
+a	warm	29	4	SubagentStop		http	4	1
+a	warm	29	5	PostToolUse	Agent	http	4	1
+a	warm	29	6	PreToolUse	Bash	http	4	1
+a	warm	29	7	PreToolUse	Bash	http	4	1
+a	warm	29	8	PreToolUse	Bash	http	9	1
+a	warm	29	9	PreToolUse	Bash	http	8	1
+a	warm	30	1	SessionStart	startup	aot	33	1
+a	warm	30	2	PreToolUse	Agent	http	15	1
+a	warm	30	3	SubagentStart	general-purpose	http	3	1
+a	warm	30	4	SubagentStop		http	4	1
+a	warm	30	5	PostToolUse	Agent	http	4	1
+a	warm	30	6	PreToolUse	Bash	http	4	1
+a	warm	30	7	PreToolUse	Bash	http	4	1
+a	warm	30	8	PreToolUse	Bash	http	10	1
+a	warm	30	9	PreToolUse	Bash	http	10	1
+a	warm	31	1	SessionStart	startup	aot	32	1
+a	warm	31	2	PreToolUse	Agent	http	20	1
+a	warm	31	3	SubagentStart	general-purpose	http	4	1
+a	warm	31	4	SubagentStop		http	5	1
+a	warm	31	5	PostToolUse	Agent	http	5	1
+a	warm	31	6	PreToolUse	Bash	http	5	1
+a	warm	31	7	PreToolUse	Bash	http	4	1
+a	warm	31	8	PreToolUse	Bash	http	7	1
+a	warm	31	9	PreToolUse	Bash	http	9	1
+a	warm	32	1	SessionStart	startup	aot	30	1
+a	warm	32	2	PreToolUse	Agent	http	23	1
+a	warm	32	3	SubagentStart	general-purpose	http	4	1
+a	warm	32	4	SubagentStop		http	4	1
+a	warm	32	5	PostToolUse	Agent	http	4	1
+a	warm	32	6	PreToolUse	Bash	http	5	1
+a	warm	32	7	PreToolUse	Bash	http	4	1
+a	warm	32	8	PreToolUse	Bash	http	4	1
+a	warm	32	9	PreToolUse	Bash	http	10	1
+a	warm	33	1	SessionStart	startup	aot	32	1
+a	warm	33	2	PreToolUse	Agent	http	27	1
+a	warm	33	3	SubagentStart	general-purpose	http	4	1
+a	warm	33	4	SubagentStop		http	4	1
+a	warm	33	5	PostToolUse	Agent	http	4	1
+a	warm	33	6	PreToolUse	Bash	http	5	1
+a	warm	33	7	PreToolUse	Bash	http	3	1
+a	warm	33	8	PreToolUse	Bash	http	4	1
+a	warm	33	9	PreToolUse	Bash	http	6	1
+a	warm	34	1	SessionStart	startup	aot	39	1
+a	warm	34	2	PreToolUse	Agent	http	27	1
+a	warm	34	3	SubagentStart	general-purpose	http	6	1
+a	warm	34	4	SubagentStop		http	5	1
+a	warm	34	5	PostToolUse	Agent	http	4	1
+a	warm	34	6	PreToolUse	Bash	http	10	1
+a	warm	34	7	PreToolUse	Bash	http	10	1
+a	warm	34	8	PreToolUse	Bash	http	6	1
+a	warm	34	9	PreToolUse	Bash	http	6	1
+a	warm	35	1	SessionStart	startup	aot	55	1
+a	warm	35	2	PreToolUse	Agent	http	28	1
+a	warm	35	3	SubagentStart	general-purpose	http	4	1
+a	warm	35	4	SubagentStop		http	5	1
+a	warm	35	5	PostToolUse	Agent	http	5	1
+a	warm	35	6	PreToolUse	Bash	http	10	1
+a	warm	35	7	PreToolUse	Bash	http	10	1
+a	warm	35	8	PreToolUse	Bash	http	7	1
+a	warm	35	9	PreToolUse	Bash	http	11	1
+a	warm	36	1	SessionStart	startup	aot	56	1
+a	warm	36	2	PreToolUse	Agent	http	27	1
+a	warm	36	3	SubagentStart	general-purpose	http	4	1
+a	warm	36	4	PreToolUse	Bash	http	5	1
+a	warm	36	5	PreToolUse	Bash	http	9	1
+a	warm	36	6	PreToolUse	Bash	http	7	1
+a	warm	36	7	PreToolUse	Bash	http	32	1
+a	warm	36	8	SubagentStop		http	42	1
+a	warm	36	9	PostToolUse	Agent	http	4	1
+a	warm	37	1	SessionStart	startup	aot	49	1
+a	warm	37	2	PreToolUse	Agent	http	43	1
+a	warm	37	3	SubagentStart	general-purpose	http	6	1
+a	warm	37	4	SubagentStop		http	6	1
+a	warm	37	5	PostToolUse	Agent	http	5	1
+a	warm	37	6	PreToolUse	Bash	http	7	1
+a	warm	37	7	PreToolUse	Bash	http	5	1
+a	warm	37	8	PreToolUse	Bash	http	21	1
+a	warm	37	9	PreToolUse	Bash	http	11	1
+a	warm	38	1	SessionStart	startup	aot	62	1
+a	warm	38	2	PreToolUse	Agent	http	61	1
+a	warm	38	3	SubagentStart	general-purpose	http	5	1
+a	warm	38	4	SubagentStop		http	5	1
+a	warm	38	5	PostToolUse	Agent	http	5	1
+a	warm	38	6	PreToolUse	Bash	http	9	1
+a	warm	38	7	PreToolUse	Bash	http	6	1
+a	warm	38	8	PreToolUse	Bash	http	6	1
+a	warm	38	9	PreToolUse	Bash	http	6	1
+a	warm	39	1	SessionStart	startup	aot	35	1
+a	warm	39	2	PreToolUse	Agent	http	35	1
+a	warm	39	3	SubagentStart	general-purpose	http	5	1
+a	warm	39	4	SubagentStop		http	4	1
+a	warm	39	5	PostToolUse	Agent	http	4	1
+a	warm	39	6	PreToolUse	Bash	http	4	1
+a	warm	39	7	PreToolUse	Bash	http	5	1
+a	warm	39	8	PreToolUse	Bash	http	6	1
+a	warm	39	9	PreToolUse	Bash	http	11	1
+a	warm	40	1	SessionStart	startup	aot	50	1
+a	warm	40	2	PreToolUse	Agent	http	35	1
+a	warm	40	3	SubagentStart	general-purpose	http	4	1
+a	warm	40	4	SubagentStop		http	4	1
+a	warm	40	5	PostToolUse	Agent	http	5	1
+a	warm	40	6	PreToolUse	Bash	http	7	1
+a	warm	40	7	PreToolUse	Bash	http	6	1
+a	warm	40	8	PreToolUse	Bash	http	4	1
+a	warm	40	9	PreToolUse	Bash	http	10	1
+a	warmup	00	1	SessionStart	startup	aot	107	1
+a	warmup	00	2	PreToolUse	Agent	http	40	1
+a	warmup	00	3	SubagentStart	general-purpose	http	15	1
+a	warmup	00	4	PostToolUse	Agent	http	39	1
+a	warmup	00	5	SubagentStop		http	8	1
+a	warmup	00	6	PreToolUse	Bash	http	5	1
+a	warmup	00	7	PreToolUse	Bash	http	4	1
+a	warmup	00	8	PreToolUse	Bash	http	13	1
+a	warmup	00	9	PreToolUse	Bash	http	8	1
+b	cold	01	1	SessionStart	startup	shim	277	1
+b	cold	01	2	PreToolUse	Bash	shim	64	1
+b	cold	02	1	SessionStart	startup	shim	219	1
+b	cold	02	2	PreToolUse	Bash	shim	110	1
+b	cold	03	1	SessionStart	startup	shim	244	1
+b	cold	03	2	PreToolUse	Bash	shim	89	1
+b	cold	04	1	SessionStart	startup	shim	224	1
+b	cold	04	2	PreToolUse	Bash	shim	77	1
+b	cold	05	1	SessionStart	startup	shim	193	1
+b	cold	05	2	PreToolUse	Bash	shim	97	1
+b	cold	06	1	SessionStart	startup	shim	235	1
+b	cold	06	2	PreToolUse	Bash	shim	93	1
+b	cold	07	1	SessionStart	startup	shim	174	1
+b	cold	07	2	PreToolUse	Bash	shim	59	1
+b	cold	08	1	SessionStart	startup	shim	177	1
+b	cold	08	2	PreToolUse	Bash	shim	63	1
+b	cold	09	1	SessionStart	startup	shim	227	1
+b	cold	09	2	PreToolUse	Bash	shim	84	1
+b	cold	10	1	SessionStart	startup	shim	202	1
+b	cold	10	2	PreToolUse	Bash	shim	71	1
+b	warm	01	1	SessionStart	startup	shim	85	1
+b	warm	01	2	PreToolUse	Agent	shim	98	1
+b	warm	01	3	SubagentStart	general-purpose	shim	80	1
+b	warm	01	4	PreToolUse	Bash	shim	69	1
+b	warm	01	5	PreToolUse	Bash	shim	71	1
+b	warm	01	6	PreToolUse	Bash	shim	87	1
+b	warm	01	7	PreToolUse	Bash	shim	89	1
+b	warm	01	8	SubagentStop		shim	85	1
+b	warm	01	9	PostToolUse	Agent	shim	69	1
+b	warm	02	1	SessionStart	startup	shim	125	1
+b	warm	02	2	PreToolUse	Agent	shim	103	1
+b	warm	02	3	SubagentStart	general-purpose	shim	95	1
+b	warm	02	4	SubagentStop		shim	94	1
+b	warm	02	5	PostToolUse	Agent	shim	91	1
+b	warm	02	6	PreToolUse	Bash	shim	106	1
+b	warm	02	7	PreToolUse	Bash	shim	95	1
+b	warm	02	8	PreToolUse	Bash	shim	85	1
+b	warm	02	9	PreToolUse	Bash	shim	91	1
+b	warm	03	1	SessionStart	startup	shim	89	1
+b	warm	03	2	PreToolUse	Agent	shim	72	1
+b	warm	03	3	SubagentStart	general-purpose	shim	75	1
+b	warm	03	4	SubagentStop		shim	76	1
+b	warm	03	5	PostToolUse	Agent	shim	81	1
+b	warm	03	6	PreToolUse	Bash	shim	72	1
+b	warm	03	7	PreToolUse	Bash	shim	77	1
+b	warm	03	8	PreToolUse	Bash	shim	81	1
+b	warm	03	9	PreToolUse	Bash	shim	109	1
+b	warm	04	1	SessionStart	startup	shim	88	1
+b	warm	04	2	PreToolUse	Agent	shim	62	1
+b	warm	04	3	SubagentStart	general-purpose	shim	67	1
+b	warm	04	4	SubagentStop		shim	77	1
+b	warm	04	5	PostToolUse	Agent	shim	73	1
+b	warm	04	6	PreToolUse	Bash	shim	70	1
+b	warm	04	7	PreToolUse	Bash	shim	67	1
+b	warm	04	8	PreToolUse	Bash	shim	68	1
+b	warm	04	9	PreToolUse	Bash	shim	71	1
+b	warm	05	1	SessionStart	startup	shim	86	1
+b	warm	05	2	PreToolUse	Agent	shim	67	1
+b	warm	05	3	SubagentStart	general-purpose	shim	64	1
+b	warm	05	4	SubagentStop		shim	71	1
+b	warm	05	5	PostToolUse	Agent	shim	73	1
+b	warm	05	6	PreToolUse	Bash	shim	73	1
+b	warm	05	7	PreToolUse	Bash	shim	81	1
+b	warm	05	8	PreToolUse	Bash	shim	81	1
+b	warm	05	9	PreToolUse	Bash	shim	72	1
+b	warm	06	1	SessionStart	startup	shim	134	1
+b	warm	06	2	PreToolUse	Agent	shim	84	1
+b	warm	06	3	SubagentStart	general-purpose	shim	92	1
+b	warm	06	4	SubagentStop		shim	95	1
+b	warm	06	5	PostToolUse	Agent	shim	88	1
+b	warm	06	6	PreToolUse	Bash	shim	63	1
+b	warm	06	7	PreToolUse	Bash	shim	70	1
+b	warm	06	8	PreToolUse	Bash	shim	77	1
+b	warm	06	9	PreToolUse	Bash	shim	72	1
+b	warm	07	1	SessionStart	startup	shim	86	1
+b	warm	07	2	PreToolUse	Agent	shim	86	1
+b	warm	07	3	SubagentStart	general-purpose	shim	68	1
+b	warm	07	4	SubagentStop		shim	82	1
+b	warm	07	5	PostToolUse	Agent	shim	115	1
+b	warm	07	6	PreToolUse	Bash	shim	84	1
+b	warm	07	7	PreToolUse	Bash	shim	82	1
+b	warm	07	8	PreToolUse	Bash	shim	76	1
+b	warm	07	9	PreToolUse	Bash	shim	61	1
+b	warm	08	1	SessionStart	startup	shim	144	1
+b	warm	08	2	PreToolUse	Agent	shim	87	1
+b	warm	08	3	SubagentStart	general-purpose	shim	99	1
+b	warm	08	4	SubagentStop		shim	94	1
+b	warm	08	5	PostToolUse	Agent	shim	97	1
+b	warm	08	6	PreToolUse	Bash	shim	131	1
+b	warm	08	7	PreToolUse	Bash	shim	113	1
+b	warm	08	8	PreToolUse	Bash	shim	130	1
+b	warm	08	9	PreToolUse	Bash	shim	112	1
+b	warm	09	1	SessionStart	startup	shim	98	1
+b	warm	09	2	PreToolUse	Agent	shim	90	1
+b	warm	09	3	SubagentStart	general-purpose	shim	89	1
+b	warm	09	4	PreToolUse	Bash	shim	90	1
+b	warm	09	5	PreToolUse	Bash	shim	91	1
+b	warm	09	6	PreToolUse	Bash	shim	101	1
+b	warm	09	7	PreToolUse	Bash	shim	101	1
+b	warm	09	8	SubagentStop		shim	111	1
+b	warm	09	9	PostToolUse	Agent	shim	89	1
+b	warm	10	1	SessionStart	startup	shim	144	1
+b	warm	10	2	PreToolUse	Agent	shim	117	1
+b	warm	10	3	PostToolUse	Agent	shim	106	1
+b	warm	10	4	SubagentStart	general-purpose	shim	138	1
+b	warm	10	5	SubagentStop		shim	94	1
+b	warm	10	6	PreToolUse	Bash	shim	87	1
+b	warm	10	7	PreToolUse	Bash	shim	125	1
+b	warm	10	8	PreToolUse	Bash	shim	109	1
+b	warm	10	9	PreToolUse	Bash	shim	134	1
+b	warm	11	1	SessionStart	startup	shim	125	1
+b	warm	11	2	PreToolUse	Agent	shim	65	1
+b	warm	11	3	SubagentStart	general-purpose	shim	72	1
+b	warm	11	4	SubagentStop		shim	71	1
+b	warm	11	5	PostToolUse	Agent	shim	67	1
+b	warm	11	6	PreToolUse	Bash	shim	83	1
+b	warm	11	7	PreToolUse	Bash	shim	78	1
+b	warm	11	8	PreToolUse	Bash	shim	67	1
+b	warm	11	9	PreToolUse	Bash	shim	76	1
+b	warm	12	1	SessionStart	startup	shim	98	1
+b	warm	12	2	PreToolUse	Agent	shim	81	1
+b	warm	12	3	SubagentStart	general-purpose	shim	74	1
+b	warm	12	4	PostToolUse	Agent	shim	90	1
+b	warm	12	5	SubagentStop		shim	81	1
+b	warm	12	6	PreToolUse	Bash	shim	85	1
+b	warm	12	7	PreToolUse	Bash	shim	76	1
+b	warm	12	8	PreToolUse	Bash	shim	97	1
+b	warm	12	9	PreToolUse	Bash	shim	142	1
+b	warm	13	1	SessionStart	startup	shim	86	1
+b	warm	13	2	PreToolUse	Agent	shim	89	1
+b	warm	13	3	SubagentStart	general-purpose	shim	74	1
+b	warm	13	4	SubagentStop		shim	92	1
+b	warm	13	5	PostToolUse	Agent	shim	74	1
+b	warm	13	6	PreToolUse	Bash	shim	92	1
+b	warm	13	7	PreToolUse	Bash	shim	82	1
+b	warm	13	8	PreToolUse	Bash	shim	65	1
+b	warm	13	9	PreToolUse	Bash	shim	76	1
+b	warm	14	1	SessionStart	startup	shim	100	1
+b	warm	14	2	PreToolUse	Agent	shim	73	1
+b	warm	14	3	SubagentStart	general-purpose	shim	69	1
+b	warm	14	4	SubagentStop		shim	79	1
+b	warm	14	5	PostToolUse	Agent	shim	76	1
+b	warm	14	6	PreToolUse	Bash	shim	70	1
+b	warm	14	7	PreToolUse	Bash	shim	78	1
+b	warm	14	8	PreToolUse	Bash	shim	96	1
+b	warm	14	9	PreToolUse	Bash	shim	86	1
+b	warm	15	1	SessionStart	startup	shim	90	1
+b	warm	15	2	PreToolUse	Agent	shim	65	1
+b	warm	15	3	SubagentStart	general-purpose	shim	69	1
+b	warm	15	4	PreToolUse	Bash	shim	68	1
+b	warm	15	5	PreToolUse	Bash	shim	72	1
+b	warm	15	6	PreToolUse	Bash	shim	78	1
+b	warm	15	7	PreToolUse	Bash	shim	94	1
+b	warm	15	8	SubagentStop		shim	77	1
+b	warm	15	9	PostToolUse	Agent	shim	84	1
+b	warm	16	1	SessionStart	startup	shim	114	1
+b	warm	16	2	PreToolUse	Agent	shim	90	1
+b	warm	16	3	SubagentStart	general-purpose	shim	88	1
+b	warm	16	4	SubagentStop		shim	86	1
+b	warm	16	5	PostToolUse	Agent	shim	79	1
+b	warm	16	6	PreToolUse	Bash	shim	72	1
+b	warm	16	7	PreToolUse	Bash	shim	74	1
+b	warm	16	8	PreToolUse	Bash	shim	77	1
+b	warm	16	9	PreToolUse	Bash	shim	76	1
+b	warm	17	1	SessionStart	startup	shim	82	1
+b	warm	17	2	PreToolUse	Agent	shim	91	1
+b	warm	17	3	SubagentStart	general-purpose	shim	93	1
+b	warm	17	4	PreToolUse	Bash	shim	80	1
+b	warm	17	5	PreToolUse	Bash	shim	72	1
+b	warm	17	6	PreToolUse	Bash	shim	68	1
+b	warm	17	7	PreToolUse	Bash	shim	70	1
+b	warm	17	8	SubagentStop		shim	77	1
+b	warm	17	9	PostToolUse	Agent	shim	65	1
+b	warm	18	1	SessionStart	startup	shim	82	1
+b	warm	18	2	PreToolUse	Agent	shim	67	1
+b	warm	18	3	SubagentStart	general-purpose	shim	68	1
+b	warm	18	4	SubagentStop		shim	69	1
+b	warm	18	5	PostToolUse	Agent	shim	65	1
+b	warm	18	6	PreToolUse	Bash	shim	72	1
+b	warm	18	7	PreToolUse	Bash	shim	71	1
+b	warm	18	8	PreToolUse	Bash	shim	70	1
+b	warm	18	9	PreToolUse	Bash	shim	79	1
+b	warm	19	1	SessionStart	startup	shim	108	1
+b	warm	19	2	PreToolUse	Agent	shim	74	1
+b	warm	19	3	SubagentStart	general-purpose	shim	82	1
+b	warm	19	4	PostToolUse	Agent	shim	104	1
+b	warm	19	5	PreToolUse	Bash	shim	94	1
+b	warm	19	6	PreToolUse	Bash	shim	109	1
+b	warm	19	7	PreToolUse	Bash	shim	103	1
+b	warm	19	8	PreToolUse	Bash	shim	98	1
+b	warm	19	9	SubagentStop		shim	85	1
+b	warm	20	1	SessionStart	startup	shim	97	1
+b	warm	20	2	PreToolUse	Agent	shim	160	1
+b	warm	20	3	SubagentStart	general-purpose	shim	87	1
+b	warm	20	4	SubagentStop		shim	104	1
+b	warm	20	5	PostToolUse	Agent	shim	82	1
+b	warm	20	6	PreToolUse	Bash	shim	97	1
+b	warm	20	7	PreToolUse	Bash	shim	82	1
+b	warm	20	8	PreToolUse	Bash	shim	102	1
+b	warm	20	9	PreToolUse	Bash	shim	80	1
+b	warm	21	1	SessionStart	startup	shim	98	1
+b	warm	21	2	PreToolUse	Agent	shim	68	1
+b	warm	21	3	SubagentStart	general-purpose	shim	70	1
+b	warm	21	4	SubagentStop		shim	71	1
+b	warm	21	5	PostToolUse	Agent	shim	72	1
+b	warm	21	6	PreToolUse	Bash	shim	81	1
+b	warm	21	7	PreToolUse	Bash	shim	70	1
+b	warm	21	8	PreToolUse	Bash	shim	67	1
+b	warm	21	9	PreToolUse	Bash	shim	85	1
+b	warm	22	1	SessionStart	startup	shim	92	1
+b	warm	22	2	PreToolUse	Agent	shim	77	1
+b	warm	22	3	SubagentStart	general-purpose	shim	85	1
+b	warm	22	4	SubagentStop		shim	84	1
+b	warm	22	5	PostToolUse	Agent	shim	173	1
+b	warm	22	6	PreToolUse	Bash	shim	107	1
+b	warm	22	7	PreToolUse	Bash	shim	110	1
+b	warm	22	8	PreToolUse	Bash	shim	91	1
+b	warm	22	9	PreToolUse	Bash	shim	123	1
+b	warm	23	1	SessionStart	startup	shim	125	1
+b	warm	23	2	PreToolUse	Agent	shim	100	1
+b	warm	23	3	SubagentStart	general-purpose	shim	101	1
+b	warm	23	4	SubagentStop		shim	85	1
+b	warm	23	5	PostToolUse	Agent	shim	81	1
+b	warm	23	6	PreToolUse	Bash	shim	82	1
+b	warm	23	7	PreToolUse	Bash	shim	87	1
+b	warm	23	8	PreToolUse	Bash	shim	94	1
+b	warm	23	9	PreToolUse	Bash	shim	95	1
+b	warm	24	1	SessionStart	startup	shim	127	1
+b	warm	24	2	PreToolUse	Agent	shim	104	1
+b	warm	24	3	SubagentStart	general-purpose	shim	94	1
+b	warm	24	4	SubagentStop		shim	97	1
+b	warm	24	5	PostToolUse	Agent	shim	101	1
+b	warm	24	6	PreToolUse	Bash	shim	111	1
+b	warm	24	7	PreToolUse	Bash	shim	134	1
+b	warm	24	8	PreToolUse	Bash	shim	108	1
+b	warm	24	9	PreToolUse	Bash	shim	103	1
+b	warm	25	1	SessionStart	startup	shim	137	1
+b	warm	25	2	PreToolUse	Agent	shim	87	1
+b	warm	25	3	SubagentStart	general-purpose	shim	77	1
+b	warm	25	4	SubagentStop		shim	74	1
+b	warm	25	5	PostToolUse	Agent	shim	70	1
+b	warm	25	6	PreToolUse	Bash	shim	109	1
+b	warm	25	7	PreToolUse	Bash	shim	113	1
+b	warm	25	8	PreToolUse	Bash	shim	74	1
+b	warm	25	9	PreToolUse	Bash	shim	89	1
+b	warm	26	1	SessionStart	startup	shim	99	1
+b	warm	26	2	PreToolUse	Agent	shim	77	1
+b	warm	26	3	SubagentStart	general-purpose	shim	73	1
+b	warm	26	4	PreToolUse	Bash	shim	76	1
+b	warm	26	5	PreToolUse	Bash	shim	69	1
+b	warm	26	6	PreToolUse	Bash	shim	79	1
+b	warm	26	7	PreToolUse	Bash	shim	75	1
+b	warm	26	8	SubagentStop		shim	67	1
+b	warm	26	9	PostToolUse	Agent	shim	80	1
+b	warm	27	1	SessionStart	startup	shim	95	1
+b	warm	27	2	PreToolUse	Agent	shim	73	1
+b	warm	27	3	SubagentStart	general-purpose	shim	68	1
+b	warm	27	4	PreToolUse	Bash	shim	70	1
+b	warm	27	5	PreToolUse	Bash	shim	65	1
+b	warm	27	6	PreToolUse	Bash	shim	65	1
+b	warm	27	7	PreToolUse	Bash	shim	66	1
+b	warm	27	8	SubagentStop		shim	66	1
+b	warm	27	9	PostToolUse	Agent	shim	83	1
+b	warm	28	1	SessionStart	startup	shim	86	1
+b	warm	28	2	PreToolUse	Agent	shim	74	1
+b	warm	28	3	SubagentStart	general-purpose	shim	69	1
+b	warm	28	4	SubagentStop		shim	76	1
+b	warm	28	5	PostToolUse	Agent	shim	80	1
+b	warm	28	6	PreToolUse	Bash	shim	62	1
+b	warm	28	7	PreToolUse	Bash	shim	79	1
+b	warm	28	8	PreToolUse	Bash	shim	64	1
+b	warm	28	9	PreToolUse	Bash	shim	65	1
+b	warm	29	1	SessionStart	startup	shim	110	1
+b	warm	29	2	PreToolUse	Agent	shim	87	1
+b	warm	29	3	SubagentStart	general-purpose	shim	89	1
+b	warm	29	4	SubagentStop		shim	75	1
+b	warm	29	5	PostToolUse	Agent	shim	75	1
+b	warm	29	6	PreToolUse	Bash	shim	72	1
+b	warm	29	7	PreToolUse	Bash	shim	68	1
+b	warm	29	8	PreToolUse	Bash	shim	70	1
+b	warm	29	9	PreToolUse	Bash	shim	83	1
+b	warm	30	1	SessionStart	startup	shim	86	1
+b	warm	30	2	PreToolUse	Agent	shim	96	1
+b	warm	30	3	SubagentStart	general-purpose	shim	70	1
+b	warm	30	4	SubagentStop		shim	78	1
+b	warm	30	5	PostToolUse	Agent	shim	87	1
+b	warm	30	6	PreToolUse	Bash	shim	80	1
+b	warm	30	7	PreToolUse	Bash	shim	70	1
+b	warm	30	8	PreToolUse	Bash	shim	70	1
+b	warm	30	9	PreToolUse	Bash	shim	68	1
+b	warm	31	1	SessionStart	startup	shim	93	1
+b	warm	31	2	PreToolUse	Agent	shim	74	1
+b	warm	31	3	SubagentStart	general-purpose	shim	70	1
+b	warm	31	4	SubagentStop		shim	73	1
+b	warm	31	5	PostToolUse	Agent	shim	95	1
+b	warm	31	6	PreToolUse	Bash	shim	69	1
+b	warm	31	7	PreToolUse	Bash	shim	73	1
+b	warm	31	8	PreToolUse	Bash	shim	67	1
+b	warm	31	9	PreToolUse	Bash	shim	78	1
+b	warm	32	1	SessionStart	startup	shim	92	1
+b	warm	32	2	PreToolUse	Agent	shim	75	1
+b	warm	32	3	SubagentStart	general-purpose	shim	77	1
+b	warm	32	4	SubagentStop		shim	69	1
+b	warm	32	5	PostToolUse	Agent	shim	73	1
+b	warm	32	6	PreToolUse	Bash	shim	69	1
+b	warm	32	7	PreToolUse	Bash	shim	73	1
+b	warm	32	8	PreToolUse	Bash	shim	86	1
+b	warm	32	9	PreToolUse	Bash	shim	67	1
+b	warm	33	1	SessionStart	startup	shim	123	1
+b	warm	33	2	PreToolUse	Agent	shim	106	1
+b	warm	33	3	PostToolUse	Agent	shim	86	1
+b	warm	33	4	SubagentStart	general-purpose	shim	120	1
+b	warm	33	5	SubagentStop		shim	94	1
+b	warm	33	6	PreToolUse	Bash	shim	77	1
+b	warm	33	7	PreToolUse	Bash	shim	85	1
+b	warm	33	8	PreToolUse	Bash	shim	86	1
+b	warm	33	9	PreToolUse	Bash	shim	98	1
+b	warm	34	1	SessionStart	startup	shim	131	1
+b	warm	34	2	PreToolUse	Agent	shim	83	1
+b	warm	34	3	SubagentStart	general-purpose	shim	78	1
+b	warm	34	4	PreToolUse	Bash	shim	66	1
+b	warm	34	5	PreToolUse	Bash	shim	64	1
+b	warm	34	6	PreToolUse	Bash	shim	87	1
+b	warm	34	7	PreToolUse	Bash	shim	73	1
+b	warm	34	8	SubagentStop		shim	64	1
+b	warm	34	9	PostToolUse	Agent	shim	69	1
+b	warm	35	1	SessionStart	startup	shim	127	1
+b	warm	35	2	PreToolUse	Agent	shim	100	1
+b	warm	35	3	SubagentStart	general-purpose	shim	83	1
+b	warm	35	4	SubagentStop		shim	107	1
+b	warm	35	5	PostToolUse	Agent	shim	93	1
+b	warm	35	6	PreToolUse	Bash	shim	79	1
+b	warm	35	7	PreToolUse	Bash	shim	68	1
+b	warm	35	8	PreToolUse	Bash	shim	87	1
+b	warm	35	9	PreToolUse	Bash	shim	70	1
+b	warm	36	1	SessionStart	startup	shim	85	1
+b	warm	36	2	PreToolUse	Agent	shim	94	1
+b	warm	36	3	SubagentStart	general-purpose	shim	88	1
+b	warm	36	4	SubagentStop		shim	75	1
+b	warm	36	5	PostToolUse	Agent	shim	75	1
+b	warm	36	6	PreToolUse	Bash	shim	88	1
+b	warm	36	7	PreToolUse	Bash	shim	94	1
+b	warm	36	8	PreToolUse	Bash	shim	101	1
+b	warm	36	9	PreToolUse	Bash	shim	90	1
+b	warm	37	1	SessionStart	startup	shim	186	1
+b	warm	37	2	PreToolUse	Agent	shim	91	1
+b	warm	37	3	SubagentStart	general-purpose	shim	70	1
+b	warm	37	4	SubagentStop		shim	74	1
+b	warm	37	5	PostToolUse	Agent	shim	85	1
+b	warm	37	6	PreToolUse	Bash	shim	87	1
+b	warm	37	7	PreToolUse	Bash	shim	98	1
+b	warm	37	8	PreToolUse	Bash	shim	107	1
+b	warm	37	9	PreToolUse	Bash	shim	86	1
+b	warm	38	1	SessionStart	startup	shim	109	1
+b	warm	38	2	PreToolUse	Agent	shim	106	1
+b	warm	38	3	SubagentStart	general-purpose	shim	100	1
+b	warm	38	4	SubagentStop		shim	102	1
+b	warm	38	5	PostToolUse	Agent	shim	142	1
+b	warm	38	6	PreToolUse	Bash	shim	98	1
+b	warm	38	7	PreToolUse	Bash	shim	112	1
+b	warm	38	8	PreToolUse	Bash	shim	99	1
+b	warm	38	9	PreToolUse	Bash	shim	124	1
+b	warm	39	1	SessionStart	startup	shim	119	1
+b	warm	39	2	PreToolUse	Agent	shim	81	1
+b	warm	39	3	SubagentStart	general-purpose	shim	85	1
+b	warm	39	4	SubagentStop		shim	73	1
+b	warm	39	5	PostToolUse	Agent	shim	68	1
+b	warm	39	6	PreToolUse	Bash	shim	70	1
+b	warm	39	7	PreToolUse	Bash	shim	69	1
+b	warm	39	8	PreToolUse	Bash	shim	79	1
+b	warm	39	9	PreToolUse	Bash	shim	72	1
+b	warm	40	1	SessionStart	startup	shim	138	1
+b	warm	40	2	PreToolUse	Agent	shim	77	1
+b	warm	40	3	SubagentStart	general-purpose	shim	79	1
+b	warm	40	4	PreToolUse	Bash	shim	68	1
+b	warm	40	5	PreToolUse	Bash	shim	76	1
+b	warm	40	6	PreToolUse	Bash	shim	98	1
+b	warm	40	7	PreToolUse	Bash	shim	86	1
+b	warm	40	8	SubagentStop		shim	81	1
+b	warm	40	9	PostToolUse	Agent	shim	86	1
+b	warmup	00	1	SessionStart	startup	shim	205	1
+b	warmup	00	2	PreToolUse	Agent	shim	80	1
+b	warmup	00	3	SubagentStart	general-purpose	shim	71	1
+b	warmup	00	4	SubagentStop		shim	80	1
+b	warmup	00	5	PostToolUse	Agent	shim	73	1
+b	warmup	00	6	PreToolUse	Bash	shim	64	1
+b	warmup	00	7	PreToolUse	Bash	shim	74	1
+b	warmup	00	8	PreToolUse	Bash	shim	73	1
+b	warmup	00	9	PreToolUse	Bash	shim	76	1
