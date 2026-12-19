@@ -103,6 +103,9 @@ test:unit:
     - kubernetes
   needs: []
   script:
+    # systemd-socket-activate: the agent activation e2e tests hand the agent inherited sockets (G13, contract C8)
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd >/dev/null
+    - command -v systemd-socket-activate
     - npm install -g bun@1.4.4
     - bun install --frozen-lockfile
     - bun run build
