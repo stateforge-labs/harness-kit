@@ -59,4 +59,4 @@ export * as codexEnums from "./adapters/codex/enums.ts";
 export * as opencodeEnums from "./adapters/opencode/enums.ts";
 export { toolInputs as claudeToolInputs, anyToolInput, checkToolInput } from "./adapters/claude/tool-input.ts";
 export { CheckedVersion, PLATFORMS, binaryPath, type Platform } from "./capabilities/constants.ts";
-export { MATRIX, choose, compareVersions, matrixSha256, platformOf, Transport, type CapabilityRow, type Choice, type Chosen, type ChooseInput } from "./capabilities/matrix.ts";
+export { Activation, MATRIX, choose, chooseActivation, compareVersions, matrixSha256, platformOf, Transport, type CapabilityRow, type Choice, type Chosen, type ChooseInput } from "./capabilities/matrix.ts";

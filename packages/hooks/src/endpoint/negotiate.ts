@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { binaryPath, HarnessName, Transport, VERSION_MAX_CHARS, VERSION_PATTERN } from "../capabilities/constants.ts";
-import { choose, matrixSha256, platformOf, type Chosen } from "../capabilities/matrix.ts";
+import { choose, chooseActivation, matrixSha256, platformOf, type Chosen } from "../capabilities/matrix.ts";
 import { Header, InstallReply, Status } from "./constants.ts";
 import { installHeaders, matches, type InstallBundle, type InstallFile, type InstallNegotiation } from "./install.ts";
 
@@ -89,7 +89,7 @@ const jsonFile = (path: string, f: InstallFile) => ({
 
 function textOf(bundle: InstallBundle, platform: string | null, matrix: string, chosen: Record<string, Chosen>, files: [string, InstallFile][]): string {
   const { meta } = bundle;
-  const lines = ["schema 2", `version ${meta.version}`, `serial ${meta.serial}`, `platform ${platform ?? PLATFORM_NONE}`, `matrix ${matrix}`];
+  const lines = ["schema 2", `version ${meta.version}`, `serial ${meta.serial}`, `platform ${platform ?? PLATFORM_NONE}`, `activation ${chooseActivation(platform)}`, `matrix ${matrix}`];
   for (const [harness, { events }] of Object.entries(chosen)) {
     for (const [event, c] of Object.entries(events)) lines.push(`choice ${harness} ${event} ${c.transport} ${c.row}`);
   }
@@ -119,6 +119,7 @@ export function serveNegotiated(bundle: InstallBundle, rest: string, req: Reques
         commit: bundle.meta.commit,
         built_at: bundle.meta.builtAt,
         platform,
+        activation: chooseActivation(platform),
         matrix,
         harnesses: chosen,
         files: files.map(([path, f]) => jsonFile(path, f)),
