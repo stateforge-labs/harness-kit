@@ -289,6 +289,7 @@ describe("e2e: install.sh --uninstall (C10)", () => {
       `systemctl --user disable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`,
       `systemctl --user stop ${AGENT_SERVICE}`,
       "systemctl --user daemon-reload",
+      `systemctl --user reset-failed ${AGENT_SOCKET} ${RELAY_SOCKET} ${AGENT_SERVICE}`,
     ]);
     expect(readdirSync(unitDir(m))).toEqual([]);
     expect(existsSync(m.stateDir)).toBe(false);

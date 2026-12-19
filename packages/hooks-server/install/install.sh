@@ -985,7 +985,12 @@ remove_units() {
   fi
   for ru_n in $(unit_files); do rm -f "$(systemd_dir)"/"${ru_n:?}"; done
   rm -f "$(launchd_dir)"/"${LAUNCHD_LABEL:?}".plist
-  if [ "$ACT" = systemd ]; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
+  if [ "$ACT" = systemd ]; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    # A unit that ended failed stays listed after its file is gone until its state is reset.
+    # shellcheck disable=SC2046
+    systemctl --user reset-failed $(unit_files) >/dev/null 2>&1 || true
+  fi
   say "units: removed"
 }
 
