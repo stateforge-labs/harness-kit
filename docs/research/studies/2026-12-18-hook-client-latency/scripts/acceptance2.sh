@@ -231,7 +231,7 @@ record_facts() { # the user manager after the reboot, the keyring, versions
     echo "loginctl show-user: $(loginctl show-user "$(id -un)" -p Linger -p State 2>&1 | tr '\n' ' ')"
     echo "systemctl --user is-system-running: $(svc is-system-running 2>&1)"
     echo "secret service on the session bus: $(busctl --user list 2>/dev/null | grep -c -i -E 'org.freedesktop.secrets|kwallet') names; secret-tool: $(command -v secret-tool || echo absent)"
-    echo "DBUS_SESSION_BUS_ADDRESS set: $([ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && echo yes || echo no)"
+    echo "DBUS in the user manager: $(svc show-environment 2>&1 | grep '^DBUS_SESSION_BUS_ADDRESS=' | sed 's#=.*#=<set>#' | head -1)"
     echo "token store used by install.sh: $(grep -c 'no working keyring' "$WORK/logs/install-a.log") 'no working keyring' line(s) in the install log (file fallback)"
     echo "claude: $("$WORK/bin/claude" --version)"; echo "codex: $("$WORK/bin/codex" --version)"
     echo "refresh-token file: $(stat -c '%a' "$WORK/sb-a/home/.config/harness-hooks/refresh-token" 2>&1)"

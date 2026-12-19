@@ -32,7 +32,7 @@ loads = {(r["variant"], r["phase"], r["run"].zfill(2)): float(r["load1_at_end"])
 out = []
 
 def ss(variant, phase, event="SessionStart", transport=None, matcher=None, ok=True):
-    return [float(r["ms"]) for r in claude if r["variant"] == variant and r["phase"] == phase and r["event"] == event
+    return [float(r["ms"]) for r in claude if r["variant"] == variant and r["phase"] == phase and r["run"] != "00" and r["event"] == event
             and (transport is None or r["transport"] == transport) and (matcher is None or r["matcher"] == matcher) and (not ok or r["ok"] == "1")]
 
 out += ["#### 1. Claude Code SessionStart: exec form against shell form (Claude's own `(N ms)`, one hook per session)", "",
@@ -51,7 +51,7 @@ if res.get("fexec") and res.get("texec"):
 out += ["", "Warm samples split by the load average at the end of the run (below / at or above 4):", "", "| Form | load | n | p50 | p95 | max |", "| --- | --- | ---: | ---: | ---: | ---: |"]
 for label, ph in forms[:4]:
     for name, test in [("low", lambda x: x < 4), ("high", lambda x: x >= 4)]:
-        xs = [float(r["ms"]) for r in claude if r["variant"] == "a" and r["phase"] == ph and r["event"] == "SessionStart" and r["ok"] == "1" and test(loads.get(("a", ph, r["run"].zfill(2)), float("nan")))]
+        xs = [float(r["ms"]) for r in claude if r["variant"] == "a" and r["phase"] == ph and r["event"] == "SessionStart" and r["ok"] == "1" and r["run"] != "00" and test(loads.get(("a", ph, r["run"].zfill(2)), float("nan")))]
         if xs:
             n, p50, p95, mx = stat(xs)
             out.append(f"| {ph} | {name} | {n} | {f1(p50)} | {f1(p95)} | {f1(mx)} |")
