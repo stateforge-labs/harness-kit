@@ -176,6 +176,28 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(clientEnv(m)).toMatch(/^HOOK_RUNTIME=\//m);
   });
 
+  test("the installed binary starts the daily refresh at SessionStart, which re-negotiates after a harness upgrade", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    expect((await install(front, m)).code).toBe(0);
+    expect(handler(m, "PreToolUse").type).toBe("http");
+    setVersion(m, "claude", OLD_CLAUDE_VERSION);
+    const bin = join(stateOf(m), "current", "bin", "harness-hooks");
+    const run = (event: string) => {
+      const p = Bun.spawnSync([bin, "hook", "claude", event], { env: m.env, stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: `refresh-${event}` })), stdout: "pipe", stderr: "pipe" });
+      expect(p.exitCode).toBe(0);
+    };
+    run("PreToolUse");
+    await Bun.sleep(1_000);
+    expect(existsSync(join(stateOf(m), "refresh.attempt"))).toBe(false);
+    run("SessionStart");
+    const negotiated = join(stateOf(m), "negotiated");
+    for (let i = 0; i < 300 && !read(negotiated).includes(`claude=${OLD_CLAUDE_VERSION}`); i++) await Bun.sleep(100);
+    expect(read(negotiated)).toContain(`claude=${OLD_CLAUDE_VERSION}`);
+    for (let i = 0; i < 100 && handler(m, "PreToolUse").type !== "command"; i++) await Bun.sleep(100);
+    expect(handler(m, "PreToolUse")).toMatchObject({ type: "command", command: "sh" });
+  }, 60_000);
+
   test("a platform with no binary gets the shim for everything, with HOOK_RUNTIME and no HOOK_BIN", async () => {
     const front = await startFront();
     const m = await machineFor(front);

@@ -2,17 +2,20 @@
 // when they run. Compile: bun build --compile --bytecode --format esm --minify ... (packages/hooks-server/scripts/build-install.ts).
 import { clientVersion } from "../../src/env.ts";
 import { runHook } from "./hook.ts";
-import { CLI_COMMANDS, Command, EXIT_OK, EXIT_USAGE, HARNESS_PATTERN, PRODUCT, USAGE } from "./constants.ts";
+import { CLI_COMMANDS, Command, EXIT_OK, EXIT_USAGE, HARNESS_PATTERN, PRODUCT, SESSION_START, USAGE } from "./constants.ts";
 
 const [command = "", ...rest] = process.argv.slice(2);
 
 if (command === Command.Hook) {
-  const [harness = ""] = rest;
+  const [harness = "", event] = rest;
   if (!HARNESS_PATTERN.test(harness)) {
     await Bun.write(Bun.stderr, `${USAGE}\n`);
     process.exit(EXIT_USAGE);
   }
   await Bun.write(Bun.stdout, `${await runHook(harness)}\n`);
+  // As run-shim.sh does: at SessionStart, after the answer, the daily `install.sh --refresh` (detached; it re-negotiates when a harness
+  // was upgraded). Only on that event, so the other hooks load nothing more.
+  if (event === SESSION_START) (await import("../opencode/refresh.ts")).startRefresh();
   process.exit(EXIT_OK);
 } else if (command === Command.Version || command === "--version") {
   await Bun.write(Bun.stdout, `${PRODUCT} ${clientVersion()}\n`);
