@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { binaryPath, HarnessName, Transport, VERSION_MAX_CHARS, VERSION_PATTERN } from "../capabilities/constants.ts";
+import { Activation, binaryPath, HarnessName, Transport, VERSION_MAX_CHARS, VERSION_PATTERN } from "../capabilities/constants.ts";
 import { choose, chooseActivation, matrixSha256, platformOf, type Chosen } from "../capabilities/matrix.ts";
 import { Header, InstallReply, Status } from "./constants.ts";
 import { installHeaders, matches, type InstallBundle, type InstallFile, type InstallNegotiation } from "./install.ts";
@@ -12,7 +12,8 @@ const JSON_TYPE = "application/json";
 const TEXT_TYPE = "text/plain; charset=utf-8";
 const PLATFORM_NONE = "none";
 const OS_ARCH_PATTERN = /^[A-Za-z0-9_.-]{1,24}$/;
-const Query = { Os: "os", Arch: "arch" } as const;
+const Query = { Os: "os", Arch: "arch", Manager: "manager" } as const;
+const MANAGER_PATTERN = /^[a-z]{1,16}$/;
 
 const INSTALL_SH = "install.sh";
 // Without a client binary install.sh runs its JSON work with a runtime and this module (with one, `harness-hooks install-helper`).
@@ -29,6 +30,7 @@ export const isNegotiatePath = (rest: string): boolean => rest === NEGOTIATE_JSO
 
 interface Asked {
   platform: string | null;
+  activation: Activation;
   versions: Partial<Record<HarnessName, string>>;
 }
 
@@ -45,6 +47,8 @@ function parseQuery(url: URL, bundle: InstallBundle): Asked | string {
   const arch = one(Query.Arch, OS_ARCH_PATTERN, 24);
   if (os === null) return InstallReply.BadQuery(Query.Os);
   if (arch === null) return InstallReply.BadQuery(Query.Arch);
+  const manager = one(Query.Manager, MANAGER_PATTERN, 16);
+  if (manager === null) return InstallReply.BadQuery(Query.Manager);
   const versions: Partial<Record<HarnessName, string>> = {};
   for (const harness of Object.values(HarnessName)) {
     const value = one(harness, VERSION_PATTERN, VERSION_MAX_CHARS);
@@ -53,7 +57,8 @@ function parseQuery(url: URL, bundle: InstallBundle): Asked | string {
   }
   const platform = platformOf(os, arch);
   // A bundle built without that platform's binary serves the shim, as it does for an unknown platform.
-  return { platform: platform !== null && bundle.files.has(binaryPath(platform)) ? platform : null, versions };
+  const bundled = platform !== null && bundle.files.has(binaryPath(platform)) ? platform : null;
+  return { platform: bundled, activation: chooseActivation(bundled, manager), versions };
 }
 
 function pathsFor(bundle: InstallBundle, platform: string | null, chosen: Record<string, Chosen>): string[] {
@@ -87,9 +92,9 @@ const jsonFile = (path: string, f: InstallFile) => ({
   ...(f.unpackedSha256 === undefined ? {} : { unpacked_sha256: f.unpackedSha256, unpacked_size: f.unpackedSize }),
 });
 
-function textOf(bundle: InstallBundle, platform: string | null, matrix: string, chosen: Record<string, Chosen>, files: [string, InstallFile][]): string {
+function textOf(bundle: InstallBundle, platform: string | null, activation: Activation, matrix: string, chosen: Record<string, Chosen>, files: [string, InstallFile][]): string {
   const { meta } = bundle;
-  const lines = ["schema 2", `version ${meta.version}`, `serial ${meta.serial}`, `platform ${platform ?? PLATFORM_NONE}`, `activation ${chooseActivation(platform)}`, `matrix ${matrix}`];
+  const lines = ["schema 2", `version ${meta.version}`, `serial ${meta.serial}`, `platform ${platform ?? PLATFORM_NONE}`, `activation ${activation}`, `matrix ${matrix}`];
   for (const [harness, { events }] of Object.entries(chosen)) {
     for (const [event, c] of Object.entries(events)) lines.push(`choice ${harness} ${event} ${c.transport} ${c.row}`);
   }
@@ -104,13 +109,13 @@ function textOf(bundle: InstallBundle, platform: string | null, matrix: string, 
 export function serveNegotiated(bundle: InstallBundle, rest: string, req: Request): { response: Response; negotiation?: InstallNegotiation } {
   const query = parseQuery(new URL(req.url), bundle);
   if (typeof query === "string") return { response: new Response(query, { status: Status.BadRequest }) };
-  const { platform, versions } = query;
-  const chosen = choose({ platform, versions });
+  const { platform, activation, versions } = query;
+  const chosen = choose({ platform, activation, versions });
   const files = pathsFor(bundle, platform, chosen).map((path): [string, InstallFile] => [path, bundle.files.get(path)!]);
   const matrix = matrixSha256();
   const asText = rest === NEGOTIATE_TEXT;
   const body = asText
-    ? textOf(bundle, platform, matrix, chosen, files)
+    ? textOf(bundle, platform, activation, matrix, chosen, files)
     : `${JSON.stringify({
         schema: SCHEMA,
         name: bundle.meta.name,
@@ -119,7 +124,7 @@ export function serveNegotiated(bundle: InstallBundle, rest: string, req: Reques
         commit: bundle.meta.commit,
         built_at: bundle.meta.builtAt,
         platform,
-        activation: chooseActivation(platform),
+        activation,
         matrix,
         harnesses: chosen,
         files: files.map(([path, f]) => jsonFile(path, f)),

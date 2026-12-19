@@ -49,6 +49,8 @@ export interface Chosen {
 
 export interface ChooseInput {
   platform: string | null;
+  /** `http` hooks need the user manager to hold the relay port (contract C5); without it Claude's tool events use the binary. */
+  activation: Activation;
   versions: Partial<Record<HarnessName, string>>;
 }
 
@@ -76,6 +78,18 @@ export const MATRIX: readonly CapabilityRow[] = [
     token: "the agent adds it: Claude Code posts to the agent's loopback listener, which holds the token",
     failure: "non-blocking: the hook fails open under its own timeout",
     latency: derived(5, 12),
+  }),
+  row({
+    id: "claude-tools-aot",
+    harness: HarnessName.Claude,
+    events: claudeToolEvents,
+    transport: Transport.Aot,
+    minVersion: CheckedVersion.Claude,
+    checkedVersion: CheckedVersion.Claude,
+    source: "Claude",
+    token: "the agent adds it: the compiled client sends the payload over the agent's socket, as for SessionStart",
+    failure: "non-blocking: the hook fails open under its own timeout",
+    latency: derived(15, 21),
   }),
   row({
     id: "claude-sessionstart-aot",
@@ -190,20 +204,20 @@ export function choose(input: ChooseInput): Record<string, Chosen> {
     const events: Record<string, Choice> = {};
     for (const event of EVENTS[harness]) {
       const found = MATRIX.find(
-        (r) => r.harness === harness && r.events.includes(event) && compareVersions(version, r.minVersion) >= 0 && (input.platform !== null || !NEEDS_BINARY.has(r.transport)),
+        (r) => r.harness === harness && r.events.includes(event) && compareVersions(version, r.minVersion) >= 0 && (input.platform !== null || !NEEDS_BINARY.has(r.transport)) && (r.transport !== Transport.Http || input.activation === Activation.Systemd),
       );
       const preferred = MATRIX.find((r) => r.harness === harness && r.events.includes(event));
-      if (found !== undefined && preferred !== undefined) events[event] = { transport: found.transport, row: found.id, reason: reasonOf(found, preferred, version, input.platform) };
+      if (found !== undefined && preferred !== undefined) events[event] = { transport: found.transport, row: found.id, reason: reasonOf(found, preferred, version, input.platform, input.activation) };
     }
     out[harness] = { version, events };
   }
   return out;
 }
 
-function reasonOf(found: CapabilityRow, preferred: CapabilityRow, version: string, platform: string | null): string {
+function reasonOf(found: CapabilityRow, preferred: CapabilityRow, version: string, platform: string | null, activation: Activation): string {
   const base = `${found.id}, checked on ${found.checkedVersion}, ${found.source.url} (${found.source.accessed})`;
   if (found === preferred) return `${version} >= ${found.minVersion}; ${base}`;
-  const why = compareVersions(version, preferred.minVersion) < 0 ? `${version} is older than ${preferred.id} (${preferred.minVersion})` : `no client binary for platform ${platform ?? "none"}`;
+  const why = compareVersions(version, preferred.minVersion) < 0 ? `${version} is older than ${preferred.id} (${preferred.minVersion})` : platform === null ? `no client binary for platform ${platform ?? "none"}` : `${preferred.id} needs the user manager to hold the relay port (activation ${activation})`;
   return `${why}; ${base}`;
 }
 
@@ -215,9 +229,9 @@ export function matrixSha256(): string {
 }
 
 /**
- * The agent's start for a platform (contract C11): systemd socket activation on Linux with a client binary; on demand everywhere else.
- * macOS stays on demand until the launchd path is tested on a Mac.
+ * The agent's start (contract C11): systemd socket activation on Linux with a client binary and a user manager the client detected;
+ * on demand everywhere else. macOS stays on demand until the launchd path is tested on a Mac.
  */
-export function chooseActivation(platform: string | null): Activation {
-  return platform !== null && platform.startsWith(`${PLATFORM_OS.linux}-`) ? Activation.Systemd : Activation.None;
+export function chooseActivation(platform: string | null, manager: string | undefined): Activation {
+  return platform !== null && platform.startsWith(`${PLATFORM_OS.linux}-`) && manager === Activation.Systemd ? Activation.Systemd : Activation.None;
 }
