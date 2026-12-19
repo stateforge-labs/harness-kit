@@ -1,0 +1,7 @@
+codex codex-cli 0.179.0; prompt: Spawn one subagent with your agent-spawning tool; its whole task is to reply with the word ok. Wait for it to finish, then say done.
+feature flags: multi_agent deprecated true
+tool calls seen in the last run (item types):
+      2 "type":"agent_message"
+      4 "type":"collab_tool_call"
+      2 "type":"error"
+      6 "type":"tool_call"
