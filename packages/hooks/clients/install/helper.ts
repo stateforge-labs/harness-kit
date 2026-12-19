@@ -44,6 +44,11 @@ const PORT_MAX = 65_535;
 const PORT_TRIES_DEFAULT = 64;
 const PLUGIN_VERSION_HASH_CHARS = 12;
 const STATE_PLACEHOLDER = "@STATE@";
+const UNIT_PREFIX = /^[a-z0-9][a-z0-9-]{0,40}$/;
+const LAUNCHD_LABEL = /^[A-Za-z0-9][A-Za-z0-9.-]{0,80}$/;
+const DEFAULT_UNIT_PREFIX = "harness-hooks";
+const DEFAULT_LAUNCHD_LABEL = "dev.harness-hooks.agent";
+const SOCKET_MODE_DECIMAL = 384;
 const Transport = { Http: "http", Aot: "aot", Shim: "shim" } as const;
 
 class HelperError extends Error {
@@ -490,6 +495,100 @@ async function freePort(first: string, tries: string | undefined): Promise<void>
   fail(`no free port in ${start}-${Math.min(start + count - 1, PORT_MAX)}`);
 }
 
+// units-render <state> <binary> <port|-> <out dir> [<unit prefix>]: the systemd user units (contract C10), files 0600, in <out dir> (made 0700).
+// Without a relay port there is no relay socket unit.
+function unitsRender(a: string[]): void {
+  const [state, binary, port, outDir, prefix = DEFAULT_UNIT_PREFIX] = a;
+  if (!state || !binary || !port || !outDir) return fail("units-render needs <state> <binary> <port|-> <out dir>");
+  if (!UNIT_PREFIX.test(prefix)) return fail("units-render: bad unit prefix");
+  for (const p of [state, binary]) if (!SAFE_PATH.test(p) || !p.startsWith("/")) return fail("units-render: the paths must be absolute and plain");
+  const relay = port === "-" ? undefined : validPort(port);
+  const service = `${prefix}-agent.service`;
+  const socketUnit = (description: string, listen: string, extra: string[]): string =>
+    ["[Unit]", `Description=${description}`, "", "[Socket]", `ListenStream=${listen}`, ...extra, `Service=${service}`, "", "[Install]", "WantedBy=sockets.target", ""].join("\n");
+  const files: Record<string, string> = {
+    [`${prefix}-agent.socket`]: socketUnit("harness-hooks agent socket", `%t/${prefix}/${SOCKET_NAME}`, ["SocketMode=0600", "DirectoryMode=0700", "FileDescriptorName=agent"]),
+    [service]: ["[Unit]", "Description=harness-hooks agent (holds the login, relays hooks)", "", "[Service]", `ExecStart=${binary} agent`, ""].join("\n"),
+  };
+  if (relay !== undefined) files[`${prefix}-relay.socket`] = socketUnit("harness-hooks relay socket (loopback)", `${LOOPBACK}:${relay}`, ["FileDescriptorName=relay"]);
+  mkdirSync(outDir, { recursive: true, mode: DIR_MODE });
+  for (const [name, body] of Object.entries(files)) {
+    writeFileSync(join(outDir, name), body, { mode: FILE_MODE });
+    chmodSync(join(outDir, name), FILE_MODE);
+  }
+}
+
+const xml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// launchd-render <binary> <port|-> <socket path> <out file> [<label>]: the launchd agent plist (contract C10): no RunAtLoad, no KeepAlive.
+function launchdRender(a: string[]): void {
+  const [binary, port, socketPath, outFile, label = DEFAULT_LAUNCHD_LABEL] = a;
+  if (!binary || !port || !socketPath || !outFile) return fail("launchd-render needs <binary> <port|-> <socket path> <out file>");
+  if (!LAUNCHD_LABEL.test(label)) return fail("launchd-render: bad label");
+  for (const p of [binary, socketPath]) if (!SAFE_PATH.test(p) || !p.startsWith("/")) return fail("launchd-render: the paths must be absolute and plain");
+  const relay = port === "-" ? undefined : validPort(port);
+  const str = (indent: string, key: string, value: string): string[] => [`${indent}<key>${key}</key>`, `${indent}<string>${xml(value)}</string>`];
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    "<dict>",
+    ...str("  ", "Label", label),
+    "  <key>ProgramArguments</key>",
+    "  <array>",
+    `    <string>${xml(binary)}</string>`,
+    "    <string>agent</string>",
+    "  </array>",
+    "  <key>Sockets</key>",
+    "  <dict>",
+    "    <key>Agent</key>",
+    "    <dict>",
+    ...str("      ", "SockPathName", socketPath),
+    "      <key>SockPathMode</key>",
+    `      <integer>${SOCKET_MODE_DECIMAL}</integer>`,
+    "    </dict>",
+    ...(relay === undefined ? [] : ["    <key>Relay</key>", "    <dict>", ...str("      ", "SockNodeName", LOOPBACK), ...str("      ", "SockServiceName", String(relay)), "    </dict>"]),
+    "  </dict>",
+    "</dict>",
+    "</plist>",
+    "",
+  ];
+  writeFileSync(outFile, lines.join("\n"), { mode: FILE_MODE });
+  chmodSync(outFile, FILE_MODE);
+}
+
+// claude-unmerge <settings.json> <marketplace path> <earlier marketplace path|-> [check]: removed | unchanged | differs. Removes the two keys only
+// when they are exactly what claude-merge wrote (for either path); anything else is left. With `check` nothing is written.
+function claudeUnmerge(file: string, marketplace: string, earlier: string | undefined, dry: boolean): void {
+  if (!existsSync(file)) return out("unchanged");
+  let cur: unknown;
+  try {
+    cur = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return out("differs");
+  }
+  if (!isObject(cur)) return out("differs");
+  const mk = cur.extraKnownMarketplaces;
+  const ep = cur.enabledPlugins;
+  for (const x of [mk, ep]) if (x !== undefined && !isObject(x)) return out("differs");
+  const hasM = mk !== undefined && Object.hasOwn(mk as Json, NAME);
+  const hasP = ep !== undefined && Object.hasOwn(ep as Json, PLUGIN_KEY);
+  if (!hasM && !hasP) return out("unchanged");
+  const entryIs = (path: string): boolean => hasM && hasP && JSON.stringify((mk as Json)[NAME]) === JSON.stringify(desired(path).extraKnownMarketplaces[NAME]) && (ep as Json)[PLUGIN_KEY] === true;
+  if (!entryIs(marketplace) && !(earlier && entryIs(earlier))) return out("differs");
+  const { [NAME]: _m, ...mkRest } = mk as Json;
+  const { [PLUGIN_KEY]: _p, ...epRest } = ep as Json;
+  const { extraKnownMarketplaces: _a, enabledPlugins: _b, ...rest } = cur;
+  const next: Json = { ...rest, ...(Object.keys(mkRest).length > 0 ? { extraKnownMarketplaces: mkRest } : {}), ...(Object.keys(epRest).length > 0 ? { enabledPlugins: epRest } : {}) };
+  if (dry) return out("removed");
+  const mode = lstatSync(file).mode & 0o777;
+  const tmp = join(dirname(file), `.settings.json.tmp.${process.pid}`);
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode });
+  chmodSync(tmp, mode);
+  renameSync(tmp, file);
+  out("removed");
+}
+
 export async function runInstallHelper(argv: string[]): Promise<number> {
   const [cmd, ...a] = argv;
   try {
@@ -504,6 +603,9 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "claude-render": claudeRender(a); break;
       case "codex-render": codexRender(a); break;
       case "relay-key": relayKey(a[0] ?? ""); break;
+      case "units-render": unitsRender(a); break;
+      case "launchd-render": launchdRender(a); break;
+      case "claude-unmerge": claudeUnmerge(a[0] ?? "", a[1] ?? "", a[2] === "-" ? undefined : a[2], a[3] === "check"); break;
       case "free-port": await freePort(a[0] ?? "", a[1]); break;
       default: fail("unknown install-helper command");
     }
