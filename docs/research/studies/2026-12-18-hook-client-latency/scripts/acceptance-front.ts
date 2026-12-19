@@ -25,6 +25,16 @@ const front = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/__mint") return Response.json(authentik.mint());
+    // controls for round 2 (loopback only): the token endpoint's delay for refresh grants, a refused refresh token, the refresh grants seen
+    if (url.pathname === "/__delay") {
+      authentik.refreshDelayMs = Number(url.searchParams.get("ms") ?? 0);
+      return new Response("ok");
+    }
+    if (url.pathname === "/__kill") {
+      authentik.killRefreshTokens();
+      return new Response("ok");
+    }
+    if (url.pathname === "/__refreshes") return Response.json(authentik.grants("refresh_token").map((r) => r.at));
     if (!url.pathname.startsWith(`${PREFIX}/`)) return new Response("no route", { status: 404 });
     const headers = new Headers();
     for (const [name, value] of req.headers) if (!HOP.has(name) && !IDENTITY_HEADERS.includes(name as never)) headers.set(name, value);

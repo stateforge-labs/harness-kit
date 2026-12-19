@@ -6,7 +6,7 @@
 # Nothing here prints or keeps a token: the sandbox login comes from a fake Authentik, the Codex auth copy is removed by the codex phase.
 set -euo pipefail
 
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 STUDY=$(dirname "$HERE")
 REPO=$(cd "$STUDY/../../../.." && pwd)
 EV=$STUDY/evidence
@@ -20,7 +20,7 @@ CLAUDE_COLD_PROMPT='Run the shell command true with the Bash tool once, then say
 CODEX_PROMPT='Run the shell command true exactly 3 times, one separate tool call each, then say done.'
 CODEX_COLD_PROMPT='Reply with the single word ok.'
 
-[ -n "${ACCEPT_WORK:-}" ] || { [ "${1:-}" = setup ] || [ "${1:-}" = all ] || { echo "ACCEPT_WORK is not set" >&2; exit 2; }; }
+[ "${BASH_SOURCE[0]}" != "$0" ] || [ -n "${ACCEPT_WORK:-}" ] || { [ "${1:-}" = setup ] || [ "${1:-}" = all ] || { echo "ACCEPT_WORK is not set" >&2; exit 2; }; }
 
 find_real() { # a real harness binary: skip the agent-slices and rm-guard wrapper directories
   local IFS=: d
@@ -85,12 +85,15 @@ ISSUER=$ISSUER
 FRONT=$FRONT
 ENV
   install_sb a "$WORK/bin"
-  install_sb b "$WORK/binb"
+  [ -n "${ACCEPT_ONLY_A:-}" ] || install_sb b "$WORK/binb"
   local s; s=$(state_of a)
   grep -q '^HOOK_BIN=' "$WORK/sb-a/home/.config/harness-hooks/client.env" || { echo "sandbox a is not on the binary path" >&2; exit 1; }
-  grep -q '^HOOK_RUNTIME=' "$WORK/sb-b/home/.config/harness-hooks/client.env" || { echo "sandbox b is not on the shim path" >&2; exit 1; }
-  echo "negotiated a: $(cat "$s/negotiated")"; echo "negotiated b: $(cat "$(state_of b)/negotiated")"
-  : >"$WORK/runs.tsv"; cp "$(state_of b)/negotiated" "$WORK/negotiated-b.first"
+  echo "negotiated a: $(cat "$s/negotiated")"
+  : >"$WORK/runs.tsv"
+  if [ -z "${ACCEPT_ONLY_A:-}" ]; then
+    grep -q '^HOOK_RUNTIME=' "$WORK/sb-b/home/.config/harness-hooks/client.env" || { echo "sandbox b is not on the shim path" >&2; exit 1; }
+    echo "negotiated b: $(cat "$(state_of b)/negotiated")"; cp "$(state_of b)/negotiated" "$WORK/negotiated-b.first"
+  fi
   host_snapshot start
 }
 
@@ -346,6 +349,7 @@ phase_teardown() {
   rm -rf "${WORK:?}"
 }
 
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 case ${1:-} in
   setup) setup ;;
   all)
@@ -359,3 +363,4 @@ case ${1:-} in
       *) echo "usage: acceptance.sh all|setup|claude|codex|cold|down|collect|teardown" >&2; exit 2 ;;
     esac ;;
 esac
+fi
