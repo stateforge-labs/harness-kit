@@ -76,4 +76,5 @@ export const InstallReply = {
   Mismatch: (path: string) => `install bundle: ${path} differs from manifest.json`,
   NotRegular: (path: string) => `install bundle: ${path} is not a regular file`,
   TooLarge: (path: string) => `install bundle: ${path} is too large`,
+  BadQuery: (name: string) => `bad query: ${name}`,
 } as const;

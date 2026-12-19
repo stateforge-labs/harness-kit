@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Kind, mergeReplies, type Deny, type HookContext, type Identity, type Middleware, type Next, type NeutralReply } from "@stateforge-labs/harness-hooks";
+import { notePolicyLookup } from "@stateforge-labs/harness-hooks/endpoint";
 import { DecisionKind, type Decision, type DecisionKindName, type DecisionLog } from "../decision.ts";
 import {
   DEFAULT_SUBAGENT_TYPE,
@@ -244,7 +245,10 @@ export function createPolicyMiddleware(options: PolicyMiddlewareOptions): Middle
       agentType: isAgent ? agentTypeKey(subagentTypeOf(inputOf(ctx.raw))) : kind === Kind.SubagentStart ? agentTypeKey(textOf(ctx.raw[NativeField.AgentType])) : null,
       locale: identity.locale,
     };
-    const policy = await provider.get(key, identity);
+    const looked = performance.now();
+    let hit = false;
+    const policy = await provider.get(key, identity, (fromCache) => (hit = fromCache));
+    notePolicyLookup(hit, performance.now() - looked);
     if (policy === null) return next({ ...ctx, rules: {} });
 
     if (isSession) {
