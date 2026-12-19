@@ -1,6 +1,6 @@
 # G13: fast hooks: plan
 
-Status: proposed, waiting for the owner's answer before any build.
+Status: approved by the owner 2026-12-18 (decisions below); interfaces in `contract.md`.
 Evidence: study R-2026-12-18-03, `docs/research/studies/2026-12-18-hook-client-latency/README.md` (step timing, the capability matrix F10,
 captures from Claude Code 2.1.353 and Codex 0.177.4).
 
@@ -86,14 +86,11 @@ with `allowedEnvVars`; an empty value is treated as absent.
 - The matrix is a typed module in `packages/hooks` (one row per harness x event x transport, with source URL, access date, checked
   version, token path, failure behaviour, study reference); docs render from it.
 
-### D5. Server AOT
+### D5. Server
 
-- Build a compiled hooks-server and a glibc distroless image beside today's image (cold start 123 -> 38 ms; per request ~0.2 ms either
-  way, F7).
-- External `HOOK_MIDDLEWARE` modules that import `@stateforge-labs/harness-hooks` do not load in the compiled server: document it;
-  phase 21 does not use it.
+- No compiled server (owner decision 2026-12-18): the server's share is ~0.2 ms per request (study F7). Today's image stays; it gains
+  the four client binaries (`bin/<platform>/harness-hooks.gz`).
 - Add `Server-Timing` (`total`, `policy;desc=hit|miss`) to hook answers, so the gateway path can be measured per request.
-- Do not switch phase 21 to the compiled image until the memory growth (217-308 MB after load vs 60 MB) is explained.
 
 ## Tests (e2e only, through the real server)
 
@@ -110,14 +107,11 @@ with `allowedEnvVars`; an empty value is treated as absent.
 ## Delivery
 
 One harness-kit MR (parallel agents by area: agent relay + loopback; AOT binary + CI matrix build; manifest negotiation + install.sh;
-server AOT + Server-Timing), two Sonnet reviews, before/after numbers in the MR. A k3s MR only to pin the new image.
+Server-Timing), two Sonnet reviews, before/after numbers in the MR. A k3s MR only to pin the new image.
 
-## Decisions for the owner
+## Owner decisions (2026-12-18)
 
-1. Codex: the AOT command for every event (recommended; meets the target with margin), or `mcp_tool` through the agent later for ~10 ms
-   less per hook (costs: `SessionStart` stays a command, no env claims, a field list per event and version, the hook tool visible to
-   the model).
-2. OpenCode: keep the in-process plugin with its own connection (recommended, measured 0.9 ms), not through the agent.
-3. Where the four client binaries live (~42-53 MB gzip each): inside the hooks-server image (simple, +~190 MB compressed) or in a
-   registry the server streams from.
-4. Server AOT: build now, deploy after the memory question (recommended), or deploy now.
+1. Codex: the AOT command for every event.
+2. OpenCode: the in-process plugin, unchanged.
+3. The client binaries live in the hooks-server image; the install endpoint serves only the client's platform, with sha256 and size.
+4. Server AOT: skipped; keep today's server; keep the `Server-Timing` header.
