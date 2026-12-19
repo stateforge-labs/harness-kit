@@ -148,7 +148,7 @@ the files this client needs, each with sha256 and size (the binary is gzip, with
 
 | Harness | Events | Transport | Warm p50 / p95 |
 | --- | --- | --- | --- |
-| Claude Code | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http`: Claude posts to the agent's loopback listener | ~5 / ~12 ms (derived) |
+| Claude Code | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http`: Claude posts to the agent's loopback listener, only when a systemd user manager holds the port; else `aot` | ~5 / ~12 ms, `aot` ~15 / ~21 ms (derived) |
 | Claude Code | `SessionStart` | `aot`: the compiled client as a command (http hooks do not run at `SessionStart`) | ~16 / ~22 ms (derived) |
 | Codex | every event | `aot` | ~15 / ~21 ms (derived) |
 | OpenCode | its plugin hooks | `plugin`: the in-process plugin, unchanged | ~4 / ~8 ms (derived) |
@@ -163,7 +163,7 @@ re-negotiates: a changed harness version, a new matrix or a new serial gives new
 - `$STATE/rendered/claude-marketplace/` (directory 0700, files 0600): the Claude plugin, built per user for the transports chosen. It holds the relay key, so it
   is not part of the bundle. Its version is `<bundle version>-<12 hex of the hooks file's sha256>`, so Claude reloads it when the hooks change.
 - `$CONF/relay.key` (0600, made once, never printed), and in `client.env` `HOOK_BIN` (the installed binary) and `HOOK_RELAY_PORT`. The port is the first free
-  one from `41000 + (uid % 2000) * 8` upward, kept on later runs.
+  one from `20000 + (uid % 1000) * 8` upward (at most 8 ports, always below 28000), kept on later runs.
 - `$CODEX_HOME/hooks.json` for Codex, and the unchanged OpenCode plugin.
 
 A Claude settings entry that points at `$STATE/current/claude-marketplace` (what an install before G13 wrote) is moved to the rendered marketplace on the next

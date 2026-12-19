@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { EnvDefault, EnvVar, installDataHome, processEnv, type EnvSource } from "../../src/env.ts";
 
@@ -47,5 +47,15 @@ export function refreshDue(source: EnvSource = processEnv()): RefreshPlan | unde
     return { script, attempt };
   } catch {
     return undefined;
+  }
+}
+
+/** Makes the next `refreshDue` answer yes: the stamps are removed. Never throws. */
+export function forceRefresh(source: EnvSource = processEnv()): void {
+  try {
+    const state = join(installDataHome(source), STATE_NAME);
+    for (const name of [STAMP, ATTEMPT]) rmSync(join(state, name), { force: true });
+  } catch {
+    return;
   }
 }

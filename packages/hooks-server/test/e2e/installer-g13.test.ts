@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion, sha } from "./installer-binary-kit.ts";
-import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install, makeMachine, serialOf, sh, startFront, temp, type Front, type Machine } from "./installer-kit.ts";
+import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install, makeMachine, serialOf, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
 
 // G13 (contract C4, C6): install.sh negotiates with the server, installs the platform binary and renders the hook files per transport.
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
@@ -16,6 +16,8 @@ async function machineFor(front: Front, serial = 1, env: (m: Machine) => Record<
   setVersion(m, "claude", CLAUDE_VERSION);
   setVersion(m, "codex", CODEX_VERSION);
   await front.plug(bundleWithBinary(serial));
+  // A user manager that answers: the client reports `manager=systemd`, so the server may choose `http` hooks (F1).
+  workingUserManager(m);
   m.env = env(m);
   return m;
 }
@@ -188,6 +190,114 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const { access, refresh } = m.issued();
     for (const secret of [...access, ...refresh]) expect(r.stdout + r.stderr).not.toContain(secret);
     expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
+  });
+});
+
+describe("e2e: the relay port must be held by this user's units before an http hook is rendered (F1)", () => {
+  const squatter = (port = 0) => Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {}, open() {} } });
+  const aotTools = (m: Machine) => {
+    for (const event of ["SubagentStart", "PreToolUse", "PostToolUse", "SubagentStop"]) {
+      expect(handler(m, event)).toEqual({ type: "command", command: `${stateOf(m)}/current/bin/harness-hooks`, args: ["hook", "claude", event], timeout: 10 });
+    }
+  };
+
+  test("a client without a reachable user manager gets the binary for the tool events and no relay key", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    writeFileSync(join(m.bin, "systemctl"), "#!/bin/sh\nexit 1\n");
+    const r = await install(front, m);
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(read(join(stateOf(m), "negotiated"))).toContain("&manager=none");
+    aotTools(m);
+    expect(existsSync(keyFile(m))).toBe(false);
+    expect(clientEnv(m)).not.toContain("HOOK_RELAY_HTTP");
+  });
+
+  test("another process already holds the port before the install: the install falls to the binary, says why, and registers no http hook", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    const held = squatter();
+    try {
+      writeFileSync(join(m.confDir, "client.env"), `HOOK_RELAY_PORT=${held.port}\n`, { mode: 0o600 });
+      const r = await install(front, m);
+      expect(r.code).toBe(0);
+      expect(r.stderr).toContain(`the relay port ${held.port} is already held by another process`);
+      expect(r.stderr).toContain("the Claude tool hooks cannot use http");
+      expect(read(join(stateOf(m), "negotiated"))).toContain("&manager=systemd");
+      aotTools(m);
+      expect(read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json"))).not.toContain("x-harness-hooks-key");
+      expect(clientEnv(m)).not.toContain("HOOK_RELAY_HTTP");
+    } finally {
+      held.stop(true);
+    }
+  });
+
+  test("a failing `enable` also leaves the Claude tool hooks on the binary, and the re-negotiation sends manager=none", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    writeFileSync(join(m.bin, "systemctl"), '#!/bin/sh\ncase $2 in show-environment) echo ok ;; enable) exit 1 ;; esac\nexit 0\n');
+    const r = await install(front, m);
+    expect(r.code).toBe(0);
+    expect(front.queries.map((q) => /manager=(\w+)/.exec(q)?.[1])).toEqual(["systemd", "none"]);
+    aotTools(m);
+  });
+
+  test("a second process takes the port after the units went down: the next SessionStart shows one notice, replaces the key, records the state, and the refresh switches to the binary", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    expect((await install(front, m)).code).toBe(0);
+    expect(handler(m, "PreToolUse").type).toBe("http");
+    expect(clientEnv(m)).toContain("HOOK_RELAY_HTTP=1\n");
+    const port = clientEnv(m).match(/^HOOK_RELAY_PORT=(\d+)$/m)![1]!;
+    const before = read(keyFile(m));
+    // The port is taken by a listener of another uid: the table the check reads says so (a second uid is not available here).
+    const procNet = temp("proc-net");
+    const row = `   0: 0100007F:${Number(port).toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 12345        0 1 1 0 100 0 0 10 0\n`;
+    const head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+    writeFileSync(join(procNet, "tcp"), head + row);
+    writeFileSync(join(procNet, "tcp6"), head);
+    const env = { ...m.env, HOOK_PROC_NET_DIR: procNet };
+    const bin = join(stateOf(m), "current", "bin", "harness-hooks");
+    const run = (session: string) => Bun.spawnSync([bin, "hook", "claude", "SessionStart"], { env, stdin: Buffer.from(JSON.stringify({ hook_event_name: "SessionStart", session_id: session })), stdout: "pipe", stderr: "pipe" });
+    const first = run("relay-a");
+    expect(first.exitCode).toBe(0);
+    expect(JSON.parse(first.stdout.toString()).systemMessage).toContain(`the loopback port ${port} belongs to another user`);
+    expect(read(keyFile(m))).not.toBe(before);
+    expect(modeOf(keyFile(m))).toBe(0o600);
+    const state = join(m.home, ".local", "state", "harness-hooks", "relay-untrusted");
+    expect(read(state)).toMatch(/^listener_other_uid /);
+    expect(JSON.parse(run("relay-a").stdout.toString()).systemMessage ?? "").not.toContain("loopback port");
+    for (let i = 0; i < 300 && handler(m, "PreToolUse").type !== "command"; i++) await Bun.sleep(100);
+    aotTools(m);
+    expect(read(join(stateOf(m), "negotiated"))).toContain("&manager=none");
+  }, 60_000);
+
+  test("nobody listens on the port at SessionStart (the units are down): the same notice, and a tool-only session is untouched", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    expect((await install(front, m)).code).toBe(0);
+    const bin = join(stateOf(m), "current", "bin", "harness-hooks");
+    const run = (event: string) => Bun.spawnSync([bin, "hook", "claude", event], { env: m.env, stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: `down-${event}` })), stdout: "pipe", stderr: "pipe" });
+    const tool = run("PreToolUse");
+    expect(tool.exitCode).toBe(0);
+    expect(existsSync(join(m.home, ".local", "state", "harness-hooks", "relay-untrusted"))).toBe(false);
+    const start = run("SessionStart");
+    expect(JSON.parse(start.stdout.toString()).systemMessage).toContain("is not held by your harness-hooks socket unit");
+    expect(read(join(m.home, ".local", "state", "harness-hooks", "relay-untrusted"))).toMatch(/^listener_missing /);
+    for (let i = 0; i < 300 && handler(m, "PreToolUse").type !== "command"; i++) await Bun.sleep(100);
+    aotTools(m);
+  }, 60_000);
+
+  test("while the state file exists, a refresh asks for manager=none and the tool events stay on the binary", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    expect((await install(front, m)).code).toBe(0);
+    mkdirSync(join(m.home, ".local", "state", "harness-hooks"), { recursive: true });
+    writeFileSync(join(m.home, ".local", "state", "harness-hooks", "relay-untrusted"), "listener_missing 2026-12-19T00:00:00.000Z\n");
+    const r = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
+    expect(r.code).toBe(0);
+    expect(read(join(stateOf(m), "negotiated"))).toContain("&manager=none");
+    aotTools(m);
   });
 });
 

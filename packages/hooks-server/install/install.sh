@@ -36,9 +36,10 @@ DEFAULT_ENV_HEADERS='ENG_PROJECT=project,ENG_AGENT_ROLE=role'
 LOCK_WAIT_STEPS=300
 STALE_LOCK_MINUTES=5
 VERSION_TIMEOUT_S=5
-RELAY_PORT_BASE=41000
+# Below the Linux ephemeral range (32768+): 1000 user slots of 8 ports, so every port is below 28000.
+RELAY_PORT_BASE=20000
 RELAY_PORT_SPAN=8
-RELAY_PORT_USERS=2000
+RELAY_PORT_USERS=1000
 RELAY_PORT_MIN=1024
 RELAY_PORT_MAX=65535
 HTTP_NOT_FOUND=404
@@ -71,6 +72,9 @@ M_SERIAL=
 M_VERSION=
 M_PLATFORM=none
 M_ACTIVATION=none
+MANAGER=none
+FORCE_NO_MANAGER=0
+RELAY_WHY=
 RELAY_PORT=
 SHIM_NEEDED=1
 
@@ -185,9 +189,21 @@ safe_env_file() {
   return 0
 }
 
+# http://127.0.0.1 or http://localhost, then nothing, a path, or :<digits> and then nothing or a path (no userinfo, no query).
 is_loopback_url() {
   case $1 in
-    http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) return 0 ;;
+    http://127.0.0.1*) il_rest=${1#http://127.0.0.1} ;;
+    http://localhost*) il_rest=${1#http://localhost} ;;
+    *) return 1 ;;
+  esac
+  case $il_rest in
+    '' | /*) return 0 ;;
+    :*)
+      il_port=${il_rest#:}
+      il_port=${il_port%%/*}
+      case $il_port in '' | *[!0-9]*) return 1 ;; esac
+      [ "${#il_port}" -le 5 ]
+      return ;;
   esac
   return 1
 }
@@ -457,7 +473,26 @@ harness_version() {
   return 0
 }
 
-# QUERY=os=..&arch=..&claude=..: the selected harnesses with their versions, 0 for one whose version cannot be read (the server then chooses the shim).
+# The file the binary writes at SessionStart when the relay port is not held by this user's units (contract C11): the client then asks
+# for no `http` hook until someone removes it.
+relay_state_file() { printf '%s/harness-hooks/relay-untrusted' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+
+# MANAGER=systemd only when this is Linux, a user manager answers (detected, never typed), the relay port was not found taken, and no
+# earlier try with systemd failed. The server chooses `http` hooks only for systemd (F1).
+detect_manager() {
+  MANAGER=none
+  [ "$P_OS" = linux ] || return 0
+  if [ -e "$(relay_state_file)" ]; then
+    say "relay: $(relay_state_file) exists (the loopback port was not held by your units); the Claude tool hooks use the binary"
+    return 0
+  fi
+  if [ "$FORCE_NO_MANAGER" = 1 ]; then return 0; fi
+  detect_activation
+  if [ "$ACT" = systemd ]; then MANAGER=systemd; fi
+  return 0
+}
+
+# QUERY=os=..&arch=..&claude=..&manager=..: the selected harnesses with their versions, 0 for one whose version cannot be read (the server then chooses the shim).
 build_query() {
   QUERY="os=$P_OS&arch=$P_ARCH"
   for bq_h in claude codex opencode; do
@@ -465,6 +500,8 @@ build_query() {
     bq_v=$(harness_version "$bq_h")
     QUERY="$QUERY&$bq_h=${bq_v:-0}"
   done
+  detect_manager
+  QUERY="$QUERY&manager=$MANAGER"
 }
 
 private_tmp() {
@@ -693,7 +730,7 @@ prepare_relay() {
   js relay-key "$(relay_key_file)" >/dev/null || die "cannot make the relay key $(relay_key_file)"
   if [ -z "$RELAY_PORT" ]; then
     pr_start=$((RELAY_PORT_BASE + ($(id -u) % RELAY_PORT_USERS) * RELAY_PORT_SPAN))
-    RELAY_PORT=$(js free-port "$pr_start") || die "no free port from $pr_start for the relay"
+    RELAY_PORT=$(js free-port "$pr_start" "$RELAY_PORT_SPAN") || die "no free port from $pr_start for the relay"
   fi
 }
 
@@ -806,10 +843,11 @@ write_client_env() {
     if [ "$SHIM_NEEDED" = 1 ]; then printf 'HOOK_RUNTIME=%s\n' "$RT"; fi
     if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
     if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
+    if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\n'; fi
     if [ -f "$CLIENT_ENV" ]; then
       while IFS= read -r we_line || [ -n "$we_line" ]; do
         case $we_line in
-          HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | HOOK_BIN=* | HOOK_RELAY_PORT=* | '# written by harness-hooks'*) ;;
+          HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | HOOK_BIN=* | HOOK_RELAY_PORT=* | HOOK_RELAY_HTTP=* | '# written by harness-hooks'*) ;;
           *) printf '%s\n' "$we_line" ;;
         esac
       done <"$CLIENT_ENV"
@@ -851,6 +889,9 @@ render_all() {
   if wants claude; then render_claude; fi
   write_client_env
 }
+
+# Whether the installed manifest gives a Claude event the `http` transport (a hook that posts the relay key to the loopback port).
+claude_uses_http() { grep -q '^choice claude [A-Za-z]* http ' "$(current_manifest)"; }
 
 # Whether this bundle's hooks need the runtime: a platform without a binary, or an event that stays on the shim.
 shim_needed() { # <manifest.txt>
@@ -946,8 +987,13 @@ apply_units() { # <systemd|launchd>
       # shellcheck disable=SC2046
       systemctl --user stop $(unit_sockets) "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
     fi
+    if [ -f "$TMP/units/$UNIT_PREFIX-relay.socket" ] && [ -n "$RELAY_PORT" ] && [ "$(js port-owner "$RELAY_PORT" 2>/dev/null)" != none ]; then
+      warn "the relay port $RELAY_PORT is already held by another process"
+      au_ok=0
+    fi
     mkdir -p "$(systemd_dir)"
     for au_n in $(unit_files); do
+      [ "$au_ok" = 1 ] || break
       if [ -f "$TMP/units/$au_n" ]; then put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0; else rm -f "$(systemd_dir)"/"${au_n:?}"; fi
     done
     if [ "$au_ok" = 1 ]; then systemctl --user daemon-reload >/dev/null 2>&1 || au_ok=0; fi
@@ -970,6 +1016,17 @@ apply_units() { # <systemd|launchd>
   fi
   warn "could not enable the $1 units; the agent starts on demand"
   remove_units
+}
+
+# 0 when this user's socket unit holds the relay port and no other user owns it. RELAY_WHY says why not. Only the units' own listener may
+# receive the key an `http` hook sends: Claude Code does not authenticate the server (F1).
+relay_ready() {
+  RELAY_WHY=
+  if [ "$M_ACTIVATION" != systemd ] || [ -z "$RELAY_PORT" ]; then RELAY_WHY="no user manager holds the relay port"; return 1; fi
+  if [ ! -f "$(systemd_dir)/$UNIT_PREFIX-relay.socket" ]; then RELAY_WHY="the relay socket unit is not installed"; return 1; fi
+  if ! systemctl --user is-active --quiet "$UNIT_PREFIX-relay.socket" >/dev/null 2>&1; then RELAY_WHY="the relay socket unit is not active"; return 1; fi
+  if [ "$(js port-owner "$RELAY_PORT" 2>/dev/null)" = other ]; then RELAY_WHY="the relay port $RELAY_PORT belongs to another user"; return 1; fi
+  return 0
 }
 
 # After the files of a run are written: the units follow the installed binary and the relay port. Nothing changed, nothing called.
@@ -1070,61 +1127,8 @@ stage_files() {
 
 # ---------------------------------------------------------------- install, refresh
 
-do_install() {
-  if [ "$REFRESH" = 1 ]; then
-    if ! installed_serial >/dev/null; then say "refresh: nothing is installed; skipped"; exit 0; fi
-    safe_env_file "$CLIENT_ENV" || [ -n "${HOOK_URL:-}" ] || { say "refresh: no safe client.env; skipped"; exit 0; }
-    if safe_env_file "$CLIENT_ENV"; then
-      [ -n "${HOOK_URL:-}" ] || URL=$(env_file_get HOOK_URL "$CLIENT_ENV")
-    fi
-    [ -n "$URL" ] || URL=${HOOK_URL:-}
-    [ -n "$URL" ] || { say "refresh: HOOK_URL is not set; skipped"; exit 0; }
-    ISSUER=$(env_file_get HOOK_AUTH_ISSUER "$CLIENT_ENV")
-    CLIENT_ID=$(env_file_get HOOK_AUTH_CLIENT_ID "$CLIENT_ENV")
-    [ -n "$CLIENT_ID" ] || CLIENT_ID=$DEFAULT_CLIENT_ID
-  else
-    [ -n "$URL" ] || die "--url is required"
-    [ -n "$ISSUER" ] || die "--issuer is required (the OIDC issuer URL, for example https://<authentik>/application/o/mcp-gateway/)"
-    [ -n "$CLIENT_ID" ] || CLIENT_ID=$DEFAULT_CLIENT_ID
-    case $ISSUER$CLIENT_ID in *[!A-Za-z0-9._~:/%+@-]*) die "--issuer and --client-id have characters this script does not accept" ;; esac
-    case $ISSUER in
-      https://*) ;;
-      *) is_loopback_url "$ISSUER" || die "--issuer must be https (http is only for 127.0.0.1 and localhost)" ;;
-    esac
-    case $ISSUER in */) ;; *) ISSUER=$ISSUER/ ;; esac
-  fi
-  URL=${URL%/}
-  case $URL in
-    *[!A-Za-z0-9._~:/%+-]*) die "the URL has characters this script does not accept" ;;
-    https://*) ;;
-    *) is_loopback_url "$URL" || die "the URL must be https (http is only for 127.0.0.1 and localhost)" ;;
-  esac
-
-  missing=
-  command -v curl >/dev/null 2>&1 || missing="$missing curl"
-  have_sha256 || missing="$missing sha256sum"
-  [ -z "$missing" ] || die "missing:$missing. Nothing was written."
-
-  private_tmp
-  select_harnesses
-  [ -n "$SEL" ] || die "no harness found on PATH and none given with --harness"
-  detect_platform
-
-  get_token
-  negotiate
-  CUR=$(installed_serial) || CUR=
-  if [ -n "$CUR" ] && [ "$M_SERIAL" -lt "$CUR" ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
-    die "the manifest serial $M_SERIAL is lower than the installed serial $CUR (use --allow-downgrade). Nothing was written."
-  fi
-
-  if [ "$APPLY" != 1 ]; then
-    say "checked: harness-hooks $M_VERSION serial $M_SERIAL ($M_PLATFORM)"
-    say "would install $(wc -l <"$TMP/files.txt" | tr -d ' ') files into $STATE/versions/$M_SERIAL and point $STATE/current at it"
-    say "would write $CLIENT_ENV (HOOK_URL, HOOK_AUTH_ISSUER${RT:+, HOOK_RUNTIME=$RT}), link ~/.local/bin/harness-hooks and wire: $SEL"
-    say "re-run with --apply to do it"
-    return 0
-  fi
-
+# Stage, swap, render, wire and set up the units for the manifest that was negotiated.
+install_pass() {
   # Everything is verified in a private temporary directory first; state is written only after it all checks out.
   st_rc=0
   stage_files || st_rc=$?
@@ -1197,6 +1201,77 @@ do_install() {
   lock_release
   if [ "$SWAPPED" = 1 ]; then stop_agent; fi
   manage_units
+}
+
+do_install() {
+  if [ "$REFRESH" = 1 ]; then
+    if ! installed_serial >/dev/null; then say "refresh: nothing is installed; skipped"; exit 0; fi
+    safe_env_file "$CLIENT_ENV" || [ -n "${HOOK_URL:-}" ] || { say "refresh: no safe client.env; skipped"; exit 0; }
+    if safe_env_file "$CLIENT_ENV"; then
+      [ -n "${HOOK_URL:-}" ] || URL=$(env_file_get HOOK_URL "$CLIENT_ENV")
+    fi
+    [ -n "$URL" ] || URL=${HOOK_URL:-}
+    [ -n "$URL" ] || { say "refresh: HOOK_URL is not set; skipped"; exit 0; }
+    ISSUER=$(env_file_get HOOK_AUTH_ISSUER "$CLIENT_ENV")
+    CLIENT_ID=$(env_file_get HOOK_AUTH_CLIENT_ID "$CLIENT_ENV")
+    [ -n "$CLIENT_ID" ] || CLIENT_ID=$DEFAULT_CLIENT_ID
+  else
+    [ -n "$URL" ] || die "--url is required"
+    [ -n "$ISSUER" ] || die "--issuer is required (the OIDC issuer URL, for example https://<authentik>/application/o/mcp-gateway/)"
+    [ -n "$CLIENT_ID" ] || CLIENT_ID=$DEFAULT_CLIENT_ID
+    case $ISSUER$CLIENT_ID in *[!A-Za-z0-9._~:/%+-]*) die "--issuer and --client-id have characters this script does not accept" ;; esac
+    case $ISSUER in
+      https://*) ;;
+      *) is_loopback_url "$ISSUER" || die "--issuer must be https (http is only for 127.0.0.1 and localhost)" ;;
+    esac
+    case $ISSUER in */) ;; *) ISSUER=$ISSUER/ ;; esac
+  fi
+  URL=${URL%/}
+  case $URL in
+    *[!A-Za-z0-9._~:/%+-]*) die "the URL has characters this script does not accept" ;;
+    https://*) ;;
+    *) is_loopback_url "$URL" || die "the URL must be https (http is only for 127.0.0.1 and localhost)" ;;
+  esac
+
+  missing=
+  command -v curl >/dev/null 2>&1 || missing="$missing curl"
+  have_sha256 || missing="$missing sha256sum"
+  [ -z "$missing" ] || die "missing:$missing. Nothing was written."
+
+  private_tmp
+  select_harnesses
+  [ -n "$SEL" ] || die "no harness found on PATH and none given with --harness"
+  detect_platform
+
+  get_token
+  negotiate
+  CUR=$(installed_serial) || CUR=
+  if [ -n "$CUR" ] && [ "$M_SERIAL" -lt "$CUR" ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
+    die "the manifest serial $M_SERIAL is lower than the installed serial $CUR (use --allow-downgrade). Nothing was written."
+  fi
+
+  if [ "$APPLY" != 1 ]; then
+    say "checked: harness-hooks $M_VERSION serial $M_SERIAL ($M_PLATFORM)"
+    say "would install $(wc -l <"$TMP/files.txt" | tr -d ' ') files into $STATE/versions/$M_SERIAL and point $STATE/current at it"
+    say "would write $CLIENT_ENV (HOOK_URL, HOOK_AUTH_ISSUER${RT:+, HOOK_RUNTIME=$RT}), link ~/.local/bin/harness-hooks and wire: $SEL"
+    say "re-run with --apply to do it"
+    return 0
+  fi
+
+  install_pass
+  # `http` hooks post the relay key to a loopback port: only the units' own listener may hold it. Otherwise ask again without a user manager
+  # (the tool events then use the binary) and render again.
+  if wants claude && claude_uses_http && ! relay_ready; then
+    warn "the Claude tool hooks cannot use http: $RELAY_WHY; using the binary for them"
+    p1_swapped=$SWAPPED; p1_cur=$CUR
+    FORCE_NO_MANAGER=1
+    rm -rf "${TMP:?}/stage"
+    negotiate
+    install_pass
+    if claude_uses_http; then warn "the server chose http again; the hooks stay as rendered"; fi
+    if [ "$p1_swapped" = 1 ]; then SWAPPED=1; fi
+    CUR=$p1_cur
+  fi
   if [ "$REFRESH" != 1 ]; then
     link_cli
     import_login

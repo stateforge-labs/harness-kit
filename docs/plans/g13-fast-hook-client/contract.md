@@ -134,13 +134,13 @@ export interface CapabilityRow {
   latency: { p50Ms: number; p95Ms: number; kind: "measured" | "derived"; study: string };
 }
 export const MATRIX: readonly CapabilityRow[];
-export function choose(input: { platform: string | null; versions: Partial<Record<"claude" | "codex" | "opencode", string>> }):
+export function choose(input: { platform: string | null; activation: "systemd" | "none"; versions: Partial<Record<"claude" | "codex" | "opencode", string>> }):
   Record<string, { version: string; events: Record<string, { transport: Transport; row: string; reason: string }> }>;
 ```
 
 Rows are in order of preference; the first row whose harness, event and `minVersion` match and whose transport is possible wins
 (`http` and `aot` need a platform binary; `shim` is always possible; `plugin` is OpenCode only). Rows for the eng event set (study
-F10): Claude `SubagentStart|PreToolUse|PostToolUse|SubagentStop` -> `http`, Claude `SessionStart` -> `aot`, Codex all eng events ->
+F10): Claude `SubagentStart|PreToolUse|PostToolUse|SubagentStop` -> `http` (only with activation `systemd`), then `claude-tools-aot` (the binary in exec form, as SessionStart; latency derived from the Codex aot numbers), Claude `SessionStart` -> `aot`, Codex all eng events ->
 `aot`, OpenCode -> `plugin`, and `shim` rows for every harness and event as the last resort. `minVersion` = the checked version until
 an older one is checked.
 
@@ -157,7 +157,7 @@ an older one is checked.
 - Codex: `$CODEX_HOME/hooks.json` with `aot` -> `"<STATE>/current/bin/harness-hooks hook codex <Event>"`, `shim` -> today's command.
 - OpenCode: unchanged.
 - Key: made once with the binary's `install-helper relay-key` (or `/dev/urandom` + `od` when no binary) if missing; never printed.
-- Port: `HOOK_RELAY_PORT` kept if set; else the first free port from `41000 + (uid % 2000) * 8` upward, checked with
+- Port: `HOOK_RELAY_PORT` kept if set; else the first free port from `20000 + (uid % 1000) * 8` (at most 8 tries, every port below 28000, under the Linux ephemeral range), checked with
   `install-helper free-port` (binary path only).
 - Records `$STATE/negotiated` (the query string sent). `--refresh` detects versions again; a changed query or a new serial applies.
 - After a swap the agent is stopped (as today), so the next hook starts the new binary's agent. The shim and the OpenCode plugin start
@@ -260,3 +260,17 @@ inside the 150 ms cold budget.
   and the login-needed state are the same. The agent bundle run by node (the shim path on a Node runtime) keeps a `node:net` listener
   (`listen-node.ts`) because node cannot take an inherited fd; the compiled binary and Bun use `Bun.listen` only. An inherited op-socket
   fd that fails validation makes the agent exit 1 with the reason on stderr (the service manager logs it; hooks fail open).
+
+### C12. Review fix F1: `http` hooks need a listener that is ours (2026-12-19)
+
+- The text and JSON manifest query gain `manager=systemd|none`. `install.sh` sends what it detected (`systemctl --user show-environment` answers, Linux),
+  never a typed value; a missing value is `none`. `chooseActivation(platform, manager)` is `systemd` only for a `linux-*` platform with a binary and
+  `manager=systemd`. `choose()` takes the activation; the `claude-tools-http` row fits only then; `claude-tools-aot` follows it.
+- After the units are written, `install.sh` renders an `http` hook only when the relay socket unit is installed and active and the owner of the port in
+  `/proc/net/tcp(6)` is this user (`install-helper port-owner`). A port that another process already holds fails the units; any failure ends in a new negotiation
+  with `manager=none` and a printed reason, never in an `http` hook.
+- `client.env` gains `HOOK_RELAY_HTTP=1` when a Claude event uses `http`. At every Claude `SessionStart` the binary reads the TCP tables; a missing or foreign
+  listener gives one notice per session (the once-per-session stamp), replaces the relay key, writes `$XDG_STATE_HOME/harness-hooks/relay-untrusted` (0600,
+  reason and time) and removes the refresh stamps. While that file exists `install.sh` sends `manager=none`. The file is removed by hand.
+- Open gap: while the socket unit is down and a Claude session of the same user still posts to the port, another user can bind it until the next `SessionStart`.
+  A listener of the same uid is not detected. The relay key file is replaced by a rename, so the agent that reads it at start sees the new key at its next start.

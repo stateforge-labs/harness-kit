@@ -17,7 +17,6 @@ export const OP_FORGET = "forget";
 export const HARNESS_PATTERN = /^[a-z0-9-]{1,32}$/;
 export const EMPTY_ANSWER = "{}";
 export const EXIT_OK = 0;
-export const EXIT_USAGE = 1;
 export const USAGE = `usage: ${PRODUCT} hook <harness> [<Event>]`;
 /** Bun marks the files inside a compiled executable with this path prefix. */
 export const COMPILED_PREFIX = "/$bunfs/";

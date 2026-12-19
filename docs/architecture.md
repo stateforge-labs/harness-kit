@@ -553,7 +553,7 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   It also renders what depends on the transports and the key, outside the bundle: `$STATE/rendered/claude-marketplace/` (directory 0700, files
   0600; plugin version `<bundle version>-<12 hex of the sha256 of hooks.json>`), `$CODEX_HOME/hooks.json` and the OpenCode files. It makes
   `$CONF/relay.key` once (64 hex characters, 0600, never printed), picks `HOOK_RELAY_PORT` (kept if set, else the first free port from
-  `41000 + (uid % 2000) * 8` upward) and records the query it sent in `$STATE/negotiated`. A Claude settings entry that is exactly what a pre-G13
+  `20000 + (uid % 1000) * 8` upward, at most 8 ports, always below the Linux ephemeral range) and records the query it sent in `$STATE/negotiated`. A Claude settings entry that is exactly what a pre-G13
   install wrote (`$STATE/current/claude-marketplace`) moves to the rendered marketplace; any other `harness-hooks` entry is left alone and the block is printed.
 - **Client config** (`$CONF/client.env`, `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks/`, override `HOOK_CLIENT_ENV`): lines `KEY=value`,
   never sourced and never shell-expanded. The keys read are `HOOK_URL`, `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`, `HOOK_AUTH_SCOPE`,
@@ -591,17 +591,28 @@ work into one long-lived agent and one compiled client (study `docs/research/stu
 **The matrix** (`packages/hooks/src/capabilities/matrix.ts`, exported as `MATRIX` and `choose`) is the one place for harness facts. A row is one harness, a set of
 events and a transport, with its minimum and checked version, its doc source and access date, how the token gets in, what the harness does on failure and the
 measured or derived latency. `choose` takes the platform and the harness versions and, per event, returns the first row (in order of preference) whose version fits and whose
-transport is possible: `http` and `aot` need a binary for the platform, `shim` always works, `plugin` is OpenCode's.
+transport is possible: `http` and `aot` need a binary for the platform, `http` also needs the client to report a systemd user manager (`manager=systemd` in the
+query, detected by `install.sh`), `shim` always works, `plugin` is OpenCode's. Claude Code does not authenticate an http hook's server, so the key header may
+go only to a port that the user's own socket unit holds; macOS and a Linux client without a user manager get `aot` (`claude-tools-aot`) for the tool events.
 
 | Harness | Events | Transport | Failure |
 | --- | --- | --- | --- |
-| Claude Code (2.1.353 checked) | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http` to the agent's loopback listener, `timeout` 5 | non-blocking, fails open |
+| Claude Code (2.1.353 checked) | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http` to the agent's loopback listener, `timeout` 5 (only with a systemd user manager) | non-blocking, fails open |
+| Claude Code | the same four events without a user manager | `aot`, as `SessionStart` | exit 0 with `{}` |
 | Claude Code | `SessionStart` | `aot`: `harness-hooks hook claude SessionStart` (exec form, no shell) | exit 0 with `{}` |
 | Codex (0.177.4 checked) | every eng event | `aot` | exit 0 with `{}` |
 | OpenCode (1.18.30 checked) | plugin hooks | `plugin`, in process, unchanged | the plugin returns null |
 | every harness | every event | `shim`: the last resort for an unknown platform or a version older than the rows | `{}`, or fail-closed with `HOOK_SHIM_FAIL=closed` |
 
-**The route.** `GET /install/manifest?os=<linux|darwin>&arch=<x64|arm64>&claude=<v>&codex=<v>&opencode=<v>` (JSON, `schema: 2`) and `GET /install/manifest.txt?...`
+**Who may hold the relay port.** `install.sh` renders an `http` hook only when the relay socket unit is active and the owner uid of the port in
+`/proc/net/tcp` and `tcp6` is this user (else it asks again with `manager=none` and says why). At every Claude `SessionStart` the binary reads the same tables
+(started with the hook, awaited after it); a missing listener or another uid's listener gives one notice per session, replaces the relay key, writes
+`$XDG_STATE_HOME/harness-hooks/relay-untrusted` and makes the refresh due, which then negotiates `manager=none` (the file stays until it is removed).
+**The gap that remains:** the socket unit is down (a logout without linger, or before the user manager starts) while a Claude session of the same user
+still posts to the port. Until the next `SessionStart` any other user can then bind it and read the key and the payloads of those hooks. A same-uid process is not
+detected at all (it can read the key file anyway).
+
+**The route.** `GET /install/manifest?os=<linux|darwin>&arch=<x64|arm64>&manager=<systemd|none>&claude=<v>&codex=<v>&opencode=<v>` (JSON, `schema: 2`) and `GET /install/manifest.txt?...`
 (the same query; one record per line, which `install.sh` parses with `case` patterns, so it needs no JSON parser). A harness that is absent is left out. A version
 must match `^[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.]+)?$` and be at most 40 characters, and a repeated or bad value gives 400. An unknown OS or CPU, or a bundle built
 without that platform's binary, gives `platform: null` (`platform none`): the shim for everything. The answer holds the platform, a sha256 of the matrix rows used, a

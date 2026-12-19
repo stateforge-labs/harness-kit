@@ -3,17 +3,18 @@
 import { clientVersion } from "../../src/env.ts";
 import { runHook } from "./hook.ts";
 import { refreshDue } from "../opencode/refresh-due.ts";
-import { CLI_COMMANDS, Command, EXIT_OK, EXIT_USAGE, HARNESS_PATTERN, PRODUCT, SESSION_START, USAGE } from "./constants.ts";
+import { CLI_COMMANDS, Command, EMPTY_ANSWER, EXIT_OK, HARNESS_PATTERN, PRODUCT, SESSION_START, USAGE } from "./constants.ts";
 
 const [command = "", ...rest] = process.argv.slice(2);
 
 if (command === Command.Hook) {
   const [harness = "", event] = rest;
-  if (!HARNESS_PATTERN.test(harness)) {
-    await Bun.write(Bun.stderr, `${USAGE}\n`);
-    process.exit(EXIT_USAGE);
-  }
-  await Bun.write(Bun.stdout, `${await runHook(harness)}\n`);
+  // Exit 0 on every hook path (a harness reads another code as a hook error, or for 2 as a block): a bad name only gets the usage line.
+  const valid = HARNESS_PATTERN.test(harness);
+  if (!valid) await Bun.write(Bun.stderr, `${USAGE}\n`).catch(() => undefined);
+  const answer = valid ? await runHook(harness, event) : EMPTY_ANSWER;
+  // A closed stdout (EPIPE) must not turn into a stack trace and a non-zero exit.
+  await Bun.write(Bun.stdout, `${answer}\n`).catch(() => undefined);
   // As run-shim.sh does: at SessionStart, after the answer, the daily `install.sh --refresh` (detached; it re-negotiates when a harness
   // was upgraded). Only on that event, so the other hooks load nothing more.
   if (event === SESSION_START) {

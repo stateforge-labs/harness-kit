@@ -5,6 +5,7 @@ import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { emitter } from "../agent/emitter.ts";
+import { portOwner, readTcpTables } from "../agent/listener.ts";
 
 // The JSON work of install.sh, as commands: `harness-hooks install-helper <command> ...` (the binary) or `<node|bun> helper.mjs <command> ...`
 // (the runtime path). Output goes to stdout only where the command says so; a token or the relay key is never printed.
@@ -496,6 +497,13 @@ async function freePort(first: string, tries: string | undefined): Promise<void>
   fail(`no free port in ${start}-${Math.min(start + count - 1, PORT_MAX)}`);
 }
 
+// port-owner <port>: `none` when nobody listens on 127.0.0.1:<port>, `self` when only this user does, `other` when another uid does
+// (Linux: the TCP tables; elsewhere `none`).
+async function portOwnerCommand(port: string): Promise<void> {
+  const tables = process.platform === "linux" ? await readTcpTables() : [];
+  out(portOwner(tables, validPort(port)));
+}
+
 // units-render <state> <binary> <port|-> <out dir> [<unit prefix>]: the systemd user units (contract C10), files 0600, in <out dir> (made 0700).
 // Without a relay port there is no relay socket unit.
 function unitsRender(a: string[]): void {
@@ -607,6 +615,7 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "units-render": unitsRender(a); break;
       case "launchd-render": launchdRender(a); break;
       case "claude-unmerge": claudeUnmerge(a[0] ?? "", a[1] ?? "", a[2] === "-" ? undefined : a[2], a[3] === "check"); break;
+      case "port-owner": await portOwnerCommand(a[0] ?? ""); break;
       case "free-port": await freePort(a[0] ?? "", a[1]); break;
       default: fail("unknown install-helper command");
     }
