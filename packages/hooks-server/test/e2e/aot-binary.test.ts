@@ -23,7 +23,6 @@ const FAKE_AGENT_PROGRAM = join(import.meta.dir, "fake-hook-agent.ts");
 const TARGET = `bun-${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 const CLAIMS = "ENG_PROJECT=project,ENG_AGENT_ROLE=role";
 // The real agent answers op `hook` once item A (g13/relay) is merged; until then the binary's direct call serves the same hooks.
-const agentRelays = readdirSync(join(REPO, "packages", "hooks", "clients", "agent")).some((f) => /\bcase "hook"|op === "hook"|OP_HOOK/.test(readFileSync(join(REPO, "packages", "hooks", "clients", "agent", f), "utf8")));
 
 const root = mkdtempSync(join(tmpdir(), "hh-aot-"));
 const binary = join(root, "harness-hooks");
@@ -189,7 +188,7 @@ describe("e2e: the AOT binary, agent down", () => {
     expect(await box.agentUp()).toBe(true);
   });
 
-  test.skipIf(!agentRelays)("the real agent relays op hook: the hook process renews nothing itself", async () => {
+  test("the real agent relays op hook: the hook process renews nothing itself", async () => {
     const { fake, box, env } = await machine();
     await loginByBinary(fake, box, env);
     const before = fake.grants(REFRESH_GRANT).length;
