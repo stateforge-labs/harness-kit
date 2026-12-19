@@ -6,7 +6,7 @@
 | our binary, shell form (`command` = `<bin> hook claude SessionStart`) | 40 | 28.0 | 50.0 | 57.0 | PASS | PASS |
 | `/bin/true`, exec form (args []) | 40 | 13.0 | 19.0 | 20.0 | PASS | PASS |
 | `/bin/true`, shell form | 40 | 14.0 | 18.0 | 22.0 | PASS | PASS |
-| our binary, exec form, daily refresh due (stamps deleted) | 10 | 29.0 | 35.0 | 35.0 | PASS | PASS |
+| our binary, exec form, daily refresh due (stamps moved aside; n = 10: the p95 column is the max of 10) | 10 | 29.0 | 35.0 | 35.0 | PASS | PASS |
 
 Over the no-op baseline of the same form (p50 / p95): exec 14.0 / 40.0 ms; shell 14.0 / 32.0 ms. Exec against shell: p50 -1.0 ms, p95 9.0 ms.
 
@@ -21,7 +21,7 @@ Warm samples split by the load average at the end of the run (below / at or abov
 
 #### 3a. First hook after the agent exited (service stopped, both sockets listening, refresh token good)
 
-| Measure | n | p50 | p95 | max | cold verdict (<= 150 ms, p50 / max) |
+| Measure | n | p50 | max of 10 | max | cold verdict (<= 150 ms, p50 / max) |
 | --- | ---: | ---: | ---: | ---: | --- |
 | binary, SessionStart, the activating hook (direct timer) | 10 | 87.9 | 103.9 | 103.9 | PASS / PASS |
 | binary, PreToolUse, 0.5 s later (agent warm) | 10 | 14.9 | 19.1 | 19.1 | PASS / PASS |
@@ -33,7 +33,7 @@ Warm samples split by the load average at the end of the run (below / at or abov
 
 Binary SessionStart as the first hook, then a PreToolUse 0.6 s later; `server rows` = hook requests that reached hooks-server since the sample began.
 
-| Measure | n | p50 | p95 | max | verdict |
+| Measure | n | p50 | max of 10 | max | verdict |
 | --- | ---: | ---: | ---: | ---: | --- |
 | first hook (answered `{}` while the refresh runs) | 10 | 173.4 | 187.5 | 187.5 | limit 100 ms + overhead 50: FAIL |
 | second hook (token ready) | 10 | 14.0 | 17.7 | 17.7 | PASS p50 |
