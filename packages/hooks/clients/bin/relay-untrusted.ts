@@ -55,7 +55,9 @@ function startUnitOnce(source: EnvSource): void {
   const unit = source[EnvVar.RelayUnit] ?? "";
   if (!UNIT_PATTERN.test(unit)) return;
   try {
-    spawn("systemctl", ["--user", "start", unit], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
+    const child = spawn("systemctl", ["--user", "start", unit], { stdio: "ignore", detached: true }) as unknown as { on(event: string, fn: () => void): void; unref(): void };
+    child.on("error", () => undefined);
+    child.unref();
   } catch {
     // no systemctl: nothing to start
   }
