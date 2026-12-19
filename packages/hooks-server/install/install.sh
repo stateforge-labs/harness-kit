@@ -328,7 +328,7 @@ load_manifest() { # <manifest.txt>
       choice)
         [ "$#" = 5 ] || { warn "the manifest has a malformed choice line"; return 1; }
         case $2 in claude | codex | opencode) ;; *) warn "the manifest names an unknown harness: $2"; return 1 ;; esac
-        case $3 in '' | *[!A-Za-z]*) warn "the manifest has an event name this script does not accept"; return 1 ;; esac
+        case $3 in '' | .* | *. | *..* | *[!A-Za-z.]*) warn "the manifest has an event name this script does not accept"; return 1 ;; esac
         case $4 in http | aot | plugin | shim) ;; *) warn "the manifest names an unknown transport: $4"; return 1 ;; esac
         case $5 in '' | *[!A-Za-z0-9._-]*) warn "the manifest has a row id this script does not accept"; return 1 ;; esac
         printf '%s\n' "$lm_line" >>"$TMP/choices.txt" ;;
