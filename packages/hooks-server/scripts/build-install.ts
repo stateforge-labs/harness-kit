@@ -30,6 +30,7 @@ const sources = {
   runShim: join(kit, "install", "run-shim.sh"),
   wrapper: join(kit, "install", "harness-hooks"),
   agent: join(repo, "packages", "hooks", "clients", "agent", "cli.ts"),
+  installHelper: join(repo, "packages", "hooks", "clients", "install", "cli.ts"),
   shim: join(repo, "packages", "hooks", "clients", "shim", "hook-shim.ts"),
   opencode: join(repo, "packages", "hooks", "clients", "opencode", "plugin.ts"),
   loader: join(repo, "packages", "hooks", "clients", "opencode", "loader.js"),
@@ -121,6 +122,7 @@ await copy("opencode/loader.js", sources.loader);
 await copy("bin/harness-hooks", sources.wrapper);
 if (!existsSync(sources.agent)) fail(`${sources.agent} is missing`);
 add("agent/harness-hooks.mjs", await bundle(sources.agent));
+add("install/helper.mjs", await bundle(sources.installHelper));
 
 if (!existsSync(BINARY_ENTRY)) fail(`${BINARY_ENTRY} is missing`);
 const platformArg = option(Flag.Platforms);

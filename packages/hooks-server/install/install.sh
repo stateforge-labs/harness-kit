@@ -3,14 +3,25 @@
 #
 #   sh install.sh --url https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/ [--login-file <f>] [--apply]
 #
-# What it does, in order: gets the access token (from --login-file, else from the login agent), fetches manifest.json,
-# refuses a lower serial, downloads every listed file and checks its sha256 and size, then writes versions/<serial>/,
-# swaps the `current` link and wires the harnesses it finds. The gateway authenticates every request (Authentik JWT); the
-# sha256 values in the manifest only guard against a corrupt or truncated download. The bundle is not signed.
+# What it does, in order: gets the access token (from --login-file, else from the login agent), detects the platform (uname) and the
+# versions of the harnesses it finds (`claude --version`, `codex --version`, `opencode --version`), asks the server which transport
+# each hook event should use (GET /install/manifest.txt?os=&arch=&claude=&codex=&opencode=, a text manifest this script parses in sh),
+# refuses a lower serial, downloads only the files listed and checks their sha256 and size, then writes versions/<serial>/, swaps the
+# `current` link, renders the hook files per transport and wires the harnesses it finds. The gateway authenticates every request
+# (Authentik JWT); the sha256 values in the manifest only guard against a corrupt or truncated download. The bundle is not signed.
 # With --login-file it then runs `harness-hooks login --import <file>`, which stores the refresh token and deletes the file.
+#
+# Needs sh, curl, gzip and one of sha256sum, shasum or openssl when the server has a binary for the platform: the JSON work then runs
+# in `harness-hooks install-helper`. On a platform without a binary (or a server without /install/manifest.txt) it needs node 22+ or bun
+# and runs install/helper.mjs from the bundle; the old shim then handles every hook.
+#
+# The login file (--login-file): a 0600 file with the one line {"access_token":"..","refresh_token":"..","expires_in":N}, as the
+# bootstrap writes it. This script reads the access token from that exact form in sh (strict patterns, anything else is refused
+# there), so a first install needs no JSON parser; any other JSON layout is read by the helper once one is installed.
 #
 # Never written: a token, a JWT, ~/.claude/settings.json (unless --claude-config-dir is given). The access token is in a
 # header file in the private temporary directory while the files are fetched, and the directory is removed when the script ends.
+# The relay key (config dir, relay.key, mode 0600) is made once and is never printed.
 set -eu
 umask 022
 
@@ -20,6 +31,13 @@ DEFAULT_CLIENT_ID=mcp-gateway
 DEFAULT_ENV_HEADERS='ENG_PROJECT=project,ENG_AGENT_ROLE=role'
 LOCK_WAIT_STEPS=300
 STALE_LOCK_MINUTES=5
+VERSION_TIMEOUT_S=5
+RELAY_PORT_BASE=41000
+RELAY_PORT_SPAN=8
+RELAY_PORT_USERS=2000
+RELAY_PORT_MIN=1024
+RELAY_PORT_MAX=65535
+HTTP_NOT_FOUND=404
 
 URL=
 ISSUER=
@@ -38,19 +56,29 @@ TMP=
 LOCKED=0
 STAGE_DIR=
 RT=
+HBIN=
+HJS=
 REACHED=0
+P_OS=
+P_ARCH=
+QUERY=
+M_SERIAL=
+M_VERSION=
+M_PLATFORM=none
+RELAY_PORT=
+SHIM_NEEDED=1
 
 say() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
 warn() { printf '%s: %s\n' "$PROG" "$*" >&2; }
 die() { warn "$*"; exit 1; }
 
 cleanup() {
-  if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then rm -rf "$STAGE_DIR"; fi
-  if [ "$LOCKED" = 1 ]; then rm -rf "$STATE/lock"; LOCKED=0; fi
+  if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then rm -rf "${STAGE_DIR:?}"; fi
+  if [ "$LOCKED" = 1 ]; then rm -rf "${STATE:?}"/lock; LOCKED=0; fi
   # A refresh that got an answer from the server counts for the day; one that did not leaves the stamp alone, and the
   # session trigger retries after HOOK_REFRESH_RETRY_S.
   if [ "$REFRESH" = 1 ] && [ "$APPLY" = 1 ] && [ "$REACHED" = 1 ] && [ -d "$STATE" ]; then : >"$STATE/refresh.stamp" 2>/dev/null || true; fi
-  if [ -n "$TMP" ] && [ -d "$TMP" ]; then rm -rf "$TMP"; fi
+  if [ -n "$TMP" ] && [ -d "$TMP" ]; then rm -rf "${TMP:?}"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -172,196 +200,27 @@ runtime_ok() {
   esac
 }
 
-# The JSON work runs in the runtime, from a script written to the private temp directory.
-write_js() {
-  cat >"$TMP/j.mjs" <<'EOF'
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { spawn } from "node:child_process";
-import { createConnection } from "node:net";
-
-const [cmd, ...a] = process.argv.slice(2);
-const out = (s) => process.stdout.write(s + "\n");
-const fail = (m) => { process.stderr.write(m + "\n"); process.exit(1); };
-const NAME = "harness-hooks";
-const KEY = "harness-hooks@harness-hooks";
-const SEGMENT = /^[A-Za-z0-9._@+-]+$/;
-const TOKEN_CHARS = /^[A-Za-z0-9._~+\/=-]+$/;
-function writeHeader(outFile, token) {
-  const fd = openSync(outFile, "w", 0o600);
-  try { writeFileSync(fd, "authorization: Bearer " + token + "\n"); } finally { closeSync(fd); }
-  chmodSync(outFile, 0o600);
+# The JSON work runs in the install helper: the compiled `harness-hooks install-helper` (binary path), else install/helper.mjs in the
+# runtime. HBIN or HJS names the one in use; none is set until a verified bundle (or an installed one) provides it.
+is_binary() { # a compiled file, not the sh wrapper of the shim path
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && [ "$(head -c 2 "$1")" != '#!' ]
 }
 
-if (cmd === "manifest") {
-  let m;
-  try { m = JSON.parse(readFileSync(a[0], "utf8")); } catch { fail("manifest.json is not JSON"); }
-  if (!m || typeof m !== "object" || m.schema !== 1) fail("manifest schema is not 1");
-  if (m.name !== NAME) fail("manifest name is not " + NAME);
-  if (!Number.isSafeInteger(m.serial) || m.serial < 0) fail("manifest serial is not a non-negative integer");
-  if (typeof m.version !== "string" || !/^[0-9A-Za-z.+-]+$/.test(m.version)) fail("manifest version is invalid");
-  if (!Array.isArray(m.files) || m.files.length === 0) fail("manifest lists no files");
-  const seen = new Set();
-  const lines = [];
-  for (const f of m.files) {
-    const p = f && f.path;
-    if (typeof p !== "string" || p === "" || p.startsWith("/")) fail("manifest has an invalid path");
-    for (const seg of p.split("/")) if (seg === "." || seg === ".." || !SEGMENT.test(seg)) fail("manifest path is not accepted: " + p);
-    if (p === "manifest.json") fail("manifest lists itself");
-    if (seen.has(p)) fail("manifest lists a path twice: " + p);
-    seen.add(p);
-    if (typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256)) fail("manifest sha256 is invalid for " + p);
-    if (!Number.isSafeInteger(f.size) || f.size < 0) fail("manifest size is invalid for " + p);
-    lines.push(`file ${f.sha256} ${f.size} ${p}`);
-  }
-  out(`serial ${m.serial}`);
-  out(`version ${m.version}`);
-  for (const l of lines) out(l);
-} else if (cmd === "login-headers") {
-  // login-headers <login file> <out file>: the curl header file (0600) for the access token in a bootstrap's login file. Never prints a value.
-  const [file, outFile] = a;
-  let st;
-  try { st = lstatSync(file); } catch { fail("the login file does not exist"); }
-  if (!st.isFile() || (typeof process.getuid === "function" && st.uid !== process.getuid()) || (st.mode & 0o077) !== 0) fail("the login file must be a regular file of yours with mode 600");
-  let t;
-  try { t = JSON.parse(readFileSync(file, "utf8")); } catch { fail("the login file is not JSON"); }
-  if (!t || typeof t.access_token !== "string" || !TOKEN_CHARS.test(t.access_token)) fail("the login file has no access_token");
-  writeHeader(outFile, t.access_token);
-} else if (cmd === "agent-headers") {
-  // agent-headers <socket dir> <out file> <wrapper> <runtime>: asks the login agent for the access token (starting it when it is not
-  // running) and writes the curl header file (0600). Never prints a value. Exit 3: not logged in.
-  const [dir, outFile, wrapper, runtime] = a;
-  const sock = join(dir, "agent.sock");
-  const deadline = Date.now() + 15000;
-  const dirOk = () => {
-    try { mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== "EEXIST") return false; }
-    const st = lstatSync(dir);
-    return st.isDirectory() && (typeof process.getuid !== "function" || st.uid === process.getuid()) && (st.mode & 0o077) === 0;
-  };
-  if (!dirOk()) fail("the agent socket directory is not yours or is open to others: " + dir);
-  const ask = (request) => new Promise((resolve) => {
-    const left = deadline - Date.now();
-    if (left <= 0) return resolve({ status: "late" });
-    let connected = false, done = false, buf = "";
-    const c = createConnection(sock);
-    const end = (r) => { if (done) return; done = true; clearTimeout(timer); c.destroy(); resolve(r); };
-    const timer = setTimeout(() => end({ status: "late" }), left);
-    c.setEncoding("utf8");
-    c.on("connect", () => { connected = true; c.write(JSON.stringify(request) + "\n"); });
-    c.on("data", (d) => {
-      buf += d;
-      const nl = buf.indexOf("\n");
-      if (nl < 0 && buf.length < 16384) return;
-      try { end({ status: "reply", value: JSON.parse(buf.slice(0, nl < 0 ? undefined : nl)) }); } catch { end({ status: "broken" }); }
-    });
-    c.on("error", () => end({ status: connected ? "broken" : "down" }));
-    c.on("close", () => end({ status: connected ? "broken" : "down" }));
-  });
-  let r = await ask({ op: "token" });
-  if (r.status === "down" && wrapper && existsSync(wrapper)) {
-    const lock = join(dir, "start.lock");
-    let mine = false;
-    try { mkdirSync(lock, { mode: 0o700 }); mine = true; } catch {
-      // A stale lock is taken over with one rename (only one racer moves it); what was moved must itself be stale.
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > 10000) {
-          const grave = lock + ".stale-" + process.pid;
-          renameSync(lock, grave);
-          if (Date.now() - statSync(grave).mtimeMs > 10000) { rmSync(grave, { recursive: true, force: true }); mkdirSync(lock, { mode: 0o700 }); mine = true; }
-          else { try { renameSync(grave, lock); } catch { rmSync(grave, { recursive: true, force: true }); } }
-        }
-      } catch {}
-    }
-    try {
-      if (mine) {
-        const child = spawn("sh", [wrapper, "agent"], { detached: true, stdio: "ignore", env: { ...process.env, HOOK_RUNTIME: runtime } });
-        child.on("error", () => {});
-        child.unref();
-      }
-      for (;;) {
-        r = await ask({ op: "token" });
-        if (r.status !== "down" || Date.now() >= deadline) break;
-        await new Promise((res) => setTimeout(res, 50));
-      }
-    } finally { if (mine) rmSync(lock, { recursive: true, force: true }); }
-  }
-  const v = r.status === "reply" ? r.value : undefined;
-  if (!v || v.ok !== true || typeof v.authorization !== "string" || !v.authorization.startsWith("Bearer ") || !TOKEN_CHARS.test(v.authorization.slice(7))) {
-    process.stderr.write("not logged in" + (v && typeof v.reason === "string" ? " (" + v.reason + ")" : r.status === "reply" ? "" : " (the login agent did not answer)") + "\n");
-    process.exit(3);
-  }
-  writeHeader(outFile, v.authorization.slice(7));
-} else if (cmd === "agent-stop") {
-  // agent-stop <socket dir>: tells a running login agent to stop and waits (up to 30 s) until its socket stops answering. The next hook
-  // starts an agent from the bundle that is current then. Never fails and never prints.
-  const sock = join(a[0], "agent.sock");
-  const up = () => new Promise((resolve) => {
-    const c = createConnection(sock);
-    const timer = setTimeout(() => { c.destroy(); resolve(true); }, 2000);
-    c.on("connect", () => { clearTimeout(timer); c.destroy(); resolve(true); });
-    c.on("error", () => { clearTimeout(timer); resolve(false); });
-  });
-  if (await up()) {
-    await new Promise((resolve) => {
-      const c = createConnection(sock);
-      c.on("connect", () => c.write('{"op":"stop"}\n'));
-      c.on("data", () => c.destroy());
-      c.on("close", resolve);
-      c.on("error", resolve);
-      setTimeout(() => { c.destroy(); resolve(); }, 3000);
-    });
-    const end = Date.now() + 30000;
-    while (Date.now() < end && (await up())) await new Promise((r) => setTimeout(r, 50));
-  }
-} else if (cmd === "claude-block") {
-  out(JSON.stringify(desired(a[0]), null, 2));
-} else if (cmd === "claude-merge") {
-  // claude-merge <settings.json> <marketplace path>: wrote | unchanged | differs
-  const [file, mp] = a;
-  const want = desired(mp);
-  let cur = {};
-  let mode = 0o600;
-  if (existsSync(file)) {
-    mode = lstatSync(file).mode & 0o777;
-    try { cur = JSON.parse(readFileSync(file, "utf8")); } catch { out("differs"); process.exit(0); }
-    if (!cur || typeof cur !== "object" || Array.isArray(cur)) { out("differs"); process.exit(0); }
-  }
-  const mk = cur.extraKnownMarketplaces;
-  const ep = cur.enabledPlugins;
-  for (const x of [mk, ep]) if (x !== undefined && (x === null || typeof x !== "object" || Array.isArray(x))) { out("differs"); process.exit(0); }
-  const hasM = mk !== undefined && Object.hasOwn(mk, NAME);
-  const hasP = ep !== undefined && Object.hasOwn(ep, KEY);
-  if (hasM || hasP) {
-    const same = hasM && hasP && JSON.stringify(mk[NAME]) === JSON.stringify(want.extraKnownMarketplaces[NAME]) && ep[KEY] === true;
-    out(same ? "unchanged" : "differs");
-    process.exit(0);
-  }
-  const next = { ...cur, extraKnownMarketplaces: { ...(mk ?? {}), ...want.extraKnownMarketplaces }, enabledPlugins: { ...(ep ?? {}), ...want.enabledPlugins } };
-  const tmp = join(dirname(file), `.settings.json.tmp.${process.pid}`);
-  writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode });
-  chmodSync(tmp, mode);
-  renameSync(tmp, file);
-  out("wrote");
-} else if (cmd === "plugin-versions") {
-  // plugin-versions <installed_plugins.json>: prints the versions recorded for the plugin, one per line
-  let d;
-  try { d = JSON.parse(readFileSync(a[0], "utf8")); } catch { process.exit(2); }
-  const e = d && d.plugins && d.plugins[KEY];
-  for (const x of Array.isArray(e) ? e : e ? [e] : []) if (x && typeof x.version === "string") out(x.version);
-} else {
-  fail("unknown js command");
+js() {
+  if [ -n "$HBIN" ]; then "$HBIN" install-helper "$@"; else "$RT" "$HJS" "$@"; fi
 }
 
-function desired(mp) {
-  return {
-    extraKnownMarketplaces: { [NAME]: { source: { source: "directory", path: mp } } },
-    enabledPlugins: { [KEY]: true },
-  };
-}
-EOF
-}
+have_helper() { [ -n "$HBIN" ] || [ -n "$HJS" ]; }
 
-js() { "$RT" "$TMP/j.mjs" "$@"; }
+# The helper of the installed bundle, by its real directory (so a swap of `current` does not change it mid-run).
+use_installed_helper() {
+  HBIN=; HJS=
+  uh_serial=$(installed_serial) || return 1
+  uh_dir=$STATE/versions/$uh_serial
+  if is_binary "$uh_dir/bin/harness-hooks"; then HBIN=$uh_dir/bin/harness-hooks; return 0; fi
+  if [ -f "$uh_dir/install/helper.mjs" ] && { [ -n "$RT" ] || find_runtime; }; then HJS=$uh_dir/install/helper.mjs; return 0; fi
+  return 1
+}
 
 fetch() { # <relative path> <out file>
   if is_loopback_url "$URL"; then
@@ -369,6 +228,17 @@ fetch() { # <relative path> <out file>
   else
     curl -sS -f --max-redirs 0 --connect-timeout 10 --max-time 120 --proto =https -H "@$TMP/headers" -o "$2" "$URL/install/$1" 2>/dev/null
   fi
+}
+
+# Like fetch, but never fails on an HTTP status: prints the status (000 when curl could not connect).
+fetch_code() { # <relative path> <out file>
+  fc_code=
+  if is_loopback_url "$URL"; then
+    fc_code=$(curl -sS --max-redirs 0 --connect-timeout 10 --max-time 120 --proto =http --noproxy '*' -H "@$TMP/headers" -o "$2" -w '%{http_code}' "$URL/install/$1" 2>/dev/null) || fc_code=000
+  else
+    fc_code=$(curl -sS --max-redirs 0 --connect-timeout 10 --max-time 120 --proto =https -H "@$TMP/headers" -o "$2" -w '%{http_code}' "$URL/install/$1" 2>/dev/null) || fc_code=000
+  fi
+  printf '%s' "$fc_code"
 }
 
 installed_serial() {
@@ -379,34 +249,203 @@ installed_serial() {
   printf '%s' "$is_serial"
 }
 
-# Compares an installed version directory with a files list (sha size path per line) and, when given, with the
-# manifest bytes.
-tree_matches() { # <dir> <files list> [<manifest>]
+# Compares an installed version directory with a list of installed files (sha size path per line) and, when given, with
+# the manifest bytes.
+tree_matches() { # <dir> <tree list> [<manifest>]
   while read -r tm_sha _ tm_path; do
     [ -f "$1/$tm_path" ] && [ ! -L "$1/$tm_path" ] || return 1
     [ "$(sha256_of "$1/$tm_path")" = "$tm_sha" ] || return 1
   done <"$2"
   if [ -n "${3:-}" ]; then
-    cmp -s "$3" "$1/manifest.json" || return 1
+    cmp -s "$3" "$1/manifest.txt" || return 1
   fi
   return 0
 }
 
-load_manifest() { # <manifest> -> M_SERIAL M_VERSION, $TMP/files.txt
-  js manifest "$1" >"$TMP/manifest.txt" || return 1
-  M_SERIAL=; M_VERSION=
-  : >"$TMP/files.txt"
-  while read -r lm_kind lm_a lm_b lm_c; do
-    case $lm_kind in
-      serial) M_SERIAL=$lm_a ;;
-      version) M_VERSION=$lm_a ;;
-      file) printf '%s %s %s\n' "$lm_a" "$lm_b" "$lm_c" >>"$TMP/files.txt" ;;
+is_hex64() {
+  case $1 in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#1}" = 64 ]
+}
+
+is_count() { # a whole number of at most 12 digits
+  case $1 in '' | *[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 12 ]
+}
+
+safe_rel_path() {
+  case $1 in
+    '' | /* | */ | *//* | . | .. | ./* | */./* | */. | ../* | */../* | */..) return 1 ;;
+    *[!A-Za-z0-9._@+/-]*) return 1 ;;
+  esac
+  return 0
+}
+
+# The path a downloaded file has in the installed tree: the platform binary bin/<platform>/harness-hooks.gz becomes bin/harness-hooks.
+installed_path() {
+  case $1 in
+    bin/*/*.gz) ip_base=${1##*/}; printf 'bin/%s' "${ip_base%.gz}" ;;
+    *.gz) printf '%s' "${1%.gz}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# Parses a text manifest (contract C4) with strict patterns; anything it does not know is refused. Sets M_SERIAL, M_VERSION,
+# M_PLATFORM and writes $TMP/files.txt (downloaded files: sha size path), $TMP/unpacked.txt, $TMP/tree.txt (installed files) and
+# $TMP/choices.txt (the choice lines).
+load_manifest() { # <manifest.txt>
+  lm_src=$1
+  M_SERIAL=; M_VERSION=; M_PLATFORM=
+  lm_schema=0
+  : >"$TMP/files.txt"; : >"$TMP/unpacked.txt"; : >"$TMP/tree.txt"; : >"$TMP/choices.txt"
+  while IFS= read -r lm_line || [ -n "$lm_line" ]; do
+    set -f
+    # shellcheck disable=SC2086
+    set -- $lm_line
+    set +f
+    if [ "$lm_line" != "$*" ]; then warn "the manifest has a line with odd spacing"; return 1; fi
+    case ${1:-} in
+      schema)
+        if [ "$#" != 2 ] || [ "$2" != 2 ]; then warn "the manifest schema is not 2"; return 1; fi
+        lm_schema=1 ;;
+      version)
+        [ "$#" = 2 ] || return 1
+        case $2 in '' | *[!0-9A-Za-z.+-]*) warn "the manifest version is not accepted"; return 1 ;; esac
+        M_VERSION=$2 ;;
+      serial)
+        if [ "$#" != 2 ] || ! is_count "$2"; then warn "the manifest serial is not a number"; return 1; fi
+        M_SERIAL=$2 ;;
+      platform)
+        [ "$#" = 2 ] || return 1
+        case $2 in
+          none) ;;
+          *[!a-z0-9-]*) warn "the manifest platform is not accepted"; return 1 ;;
+          *-*-*) warn "the manifest platform is not accepted"; return 1 ;;
+          ?*-?*) ;;
+          *) warn "the manifest platform is not accepted"; return 1 ;;
+        esac
+        M_PLATFORM=$2 ;;
+      matrix) if [ "$#" != 2 ] || ! is_hex64 "$2"; then warn "the manifest matrix is not a sha256"; return 1; fi ;;
+      choice)
+        [ "$#" = 5 ] || { warn "the manifest has a malformed choice line"; return 1; }
+        case $2 in claude | codex | opencode) ;; *) warn "the manifest names an unknown harness: $2"; return 1 ;; esac
+        case $3 in '' | *[!A-Za-z]*) warn "the manifest has an event name this script does not accept"; return 1 ;; esac
+        case $4 in http | aot | plugin | shim) ;; *) warn "the manifest names an unknown transport: $4"; return 1 ;; esac
+        case $5 in '' | *[!A-Za-z0-9._-]*) warn "the manifest has a row id this script does not accept"; return 1 ;; esac
+        printf '%s\n' "$lm_line" >>"$TMP/choices.txt" ;;
+      file | unpacked)
+        if [ "$#" != 4 ] || ! is_hex64 "$2" || ! is_count "$3" || ! safe_rel_path "$4"; then warn "the manifest has a malformed $1 line"; return 1; fi
+        case $4 in manifest.txt | manifest.json) warn "the manifest lists itself"; return 1 ;; esac
+        if [ "$1" = file ]; then
+          if grep -q " $4\$" "$TMP/files.txt"; then warn "the manifest lists a path twice: $4"; return 1; fi
+          printf '%s %s %s\n' "$2" "$3" "$4" >>"$TMP/files.txt"
+        else
+          case $4 in *.gz) ;; *) warn "the manifest unpacks a file that is not .gz: $4"; return 1 ;; esac
+          printf '%s %s %s\n' "$2" "$3" "$4" >>"$TMP/unpacked.txt"
+        fi ;;
+      *) warn "the manifest has a line this script does not know"; return 1 ;;
     esac
-  done <"$TMP/manifest.txt"
-  [ -n "$M_SERIAL" ] && [ -n "$M_VERSION" ]
+  done <"$lm_src"
+  if [ "$lm_schema" != 1 ] || [ -z "$M_SERIAL" ] || [ -z "$M_VERSION" ] || [ -z "$M_PLATFORM" ]; then warn "the manifest lacks schema, version, serial or platform"; return 1; fi
+  [ -s "$TMP/files.txt" ] || { warn "the manifest lists no files"; return 1; }
+  while read -r lm_sha lm_size lm_path; do
+    case $lm_path in
+      *.gz)
+        lm_u=$(grep " $lm_path\$" "$TMP/unpacked.txt") || { warn "the manifest has no unpacked row for $lm_path"; return 1; }
+        [ "$(printf '%s\n' "$lm_u" | wc -l | tr -d ' ')" = 1 ] || { warn "the manifest has two unpacked rows for $lm_path"; return 1; }
+        # shellcheck disable=SC2086
+        set -- $lm_u
+        lm_sha=$1; lm_size=$2 ;;
+    esac
+    lm_inst=$(installed_path "$lm_path")
+    if grep -q " $lm_inst\$" "$TMP/tree.txt"; then warn "the manifest installs a path twice: $lm_inst"; return 1; fi
+    printf '%s %s %s\n' "$lm_sha" "$lm_size" "$lm_inst" >>"$TMP/tree.txt"
+  done <"$TMP/files.txt"
+  return 0
+}
+
+# A manifest.json (G11/G12 bundles, and servers without /install/manifest.txt) becomes the same text form: platform none, no choices.
+json_to_text() { # <manifest.json> <out manifest.txt>
+  js manifest "$1" >"$TMP/manifest.lines" || return 1
+  {
+    printf 'schema 2\n'
+    while read -r jt_kind jt_a jt_b jt_c; do
+      case $jt_kind in
+        version | serial) printf '%s %s\n' "$jt_kind" "$jt_a" ;;
+        file) printf 'file %s %s %s\n' "$jt_a" "$jt_b" "$jt_c" ;;
+      esac
+    done <"$TMP/manifest.lines"
+    printf 'platform none\n'
+  } >"$2"
 }
 
 has_manifest_file() { grep -q " $1\$" "$TMP/files.txt"; }
+has_choice() { grep -q "^choice $1 [A-Za-z]* $2 " "$TMP/choices.txt"; }
+
+# ---------------------------------------------------------------- platform and harness versions
+
+detect_platform() {
+  P_OS=$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '_') || P_OS=
+  case $P_OS in linux | darwin) ;; '') P_OS=unknown ;; esac
+  P_ARCH=$(uname -m 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '_') || P_ARCH=
+  case $P_ARCH in
+    x86_64 | amd64) P_ARCH=x64 ;;
+    aarch64 | arm64) P_ARCH=arm64 ;;
+    '') P_ARCH=unknown ;;
+  esac
+}
+
+# <seconds> <command...>: stdin closed, stdout kept; killed after the time (with `timeout` when the system has it).
+run_limited() {
+  rl_s=$1; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$rl_s" "$@" </dev/null; return; fi
+  rl_rc=0
+  "$@" </dev/null &
+  rl_pid=$!
+  (sleep "$rl_s"; kill "$rl_pid" 2>/dev/null) >/dev/null 2>&1 &
+  rl_watch=$!
+  wait "$rl_pid" || rl_rc=$?
+  kill "$rl_watch" 2>/dev/null || true
+  return "$rl_rc"
+}
+
+# ^[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.]+)?$ and at most 40 characters.
+version_ok() {
+  [ "${#1}" -le 40 ] || return 1
+  vo_core=${1%%[-+]*}
+  vo_rest=${1#"$vo_core"}
+  case $vo_core in '' | .* | *. | *..* | *[!0-9.]*) return 1 ;; esac
+  [ "$(printf '%s' "$vo_core" | tr -cd '.' | wc -c | tr -d ' ')" -le 3 ] || return 1
+  case $vo_rest in
+    '') ;;
+    [-+]?*) case ${vo_rest#?} in *[!0-9A-Za-z.]*) return 1 ;; esac ;;
+    *) return 1 ;;
+  esac
+  return 0
+}
+
+# Prints the version a harness reports, or nothing: the first word of the first lines of `<harness> --version` that is a version.
+harness_version() {
+  command -v "$1" >/dev/null 2>&1 || return 0
+  hv_file=$TMP/version.$1
+  run_limited "$VERSION_TIMEOUT_S" "$1" --version >"$hv_file" 2>/dev/null || return 0
+  set -f
+  # shellcheck disable=SC2046
+  for hv_word in $(head -c 512 "$hv_file" | head -n 5); do
+    if version_ok "$hv_word"; then printf '%s' "$hv_word"; set +f; return 0; fi
+  done
+  set +f
+  return 0
+}
+
+# QUERY=os=..&arch=..&claude=..: the selected harnesses with their versions, 0 for one whose version cannot be read (the server then chooses the shim).
+build_query() {
+  QUERY="os=$P_OS&arch=$P_ARCH"
+  for bq_h in claude codex opencode; do
+    wants "$bq_h" || continue
+    bq_v=$(harness_version "$bq_h")
+    QUERY="$QUERY&$bq_h=${bq_v:-0}"
+  done
+}
 
 private_tmp() {
   TMP=$(mktemp -d "${TMPDIR:-/tmp}/harness-hooks-install.XXXXXX") || die "cannot make a temporary directory"
@@ -434,7 +473,7 @@ lock_acquire() { # <wait steps of 0.2 s>
         elif [ -z "$la_moved_pid" ] && [ -n "$(find "$la_moved" -prune -mmin "+$STALE_LOCK_MINUTES" -print 2>/dev/null)" ]; then
           la_dead=1
         fi
-        if [ "$la_dead" = 0 ] && [ ! -e "$STATE/lock" ]; then mv "$la_moved" "$STATE/lock" 2>/dev/null || rm -rf "$la_moved"; else rm -rf "$la_moved"; fi
+        if [ "$la_dead" = 0 ] && [ ! -e "$STATE/lock" ]; then mv "$la_moved" "$STATE/lock" 2>/dev/null || rm -rf "${la_moved:?}"; else rm -rf "${la_moved:?}"; fi
       fi
       continue
     fi
@@ -447,23 +486,23 @@ lock_acquire() { # <wait steps of 0.2 s>
 }
 
 lock_release() {
-  if [ "$LOCKED" = 1 ]; then rm -rf "$STATE/lock"; LOCKED=0; fi
+  if [ "$LOCKED" = 1 ]; then rm -rf "${STATE:?}"/lock; LOCKED=0; fi
 }
 
 put_file() { # <source> <destination> <mode>   (temp file in the same directory, then rename)
   pf_tmp=$2.tmp.$$
   if cp "$1" "$pf_tmp" && chmod "$3" "$pf_tmp" && mv -f "$pf_tmp" "$2"; then return 0; fi
-  rm -f "$pf_tmp"
+  rm -f "${pf_tmp:?}"
   return 1
 }
 
 link_swap() { # <name> <relative target>
   ls_new=$STATE/.$1.new.$$
-  rm -f "$ls_new"
+  rm -f "${ls_new:?}"
   ln -s "$2" "$ls_new"
   if ! mv -T "$ls_new" "$STATE/$1" 2>/dev/null; then
     ln -sfn "$2" "$STATE/$1"
-    rm -f "$ls_new"
+    rm -f "${ls_new:?}"
   fi
 }
 
@@ -481,14 +520,55 @@ stop_agent() {
   js agent-stop "$(agent_dir)" || true
 }
 
+# A regular file of this user that group and others cannot touch.
+private_file() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  [ -n "$(find "$1" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 1
+  [ -z "$(find "$1" -prune \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \) -print 2>/dev/null)" ] || return 1
+  return 0
+}
+
+# Writes $TMP/headers from a login file in the exact one-line form the bootstrap writes, with sh only (no JSON parser). Anything else
+# is refused here (returns 1). The token goes through printf, a builtin, so it is never in an argument list.
+login_headers_sh() { # <login file>
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  private_file "$1" || return 1
+  lh_line=; lh_more=
+  { IFS= read -r lh_line || [ -n "$lh_line" ]; IFS= read -r lh_more || true; } <"$1"
+  [ -z "$lh_more" ] || return 1
+  case $lh_line in
+    '{"access_token":"'*'","refresh_token":"'*'","expires_in":'*'}') ;;
+    *) return 1 ;;
+  esac
+  lh_rest=${lh_line#'{"access_token":"'}
+  lh_token=${lh_rest%%'"'*}
+  lh_rest=${lh_rest#"$lh_token"'","refresh_token":"'}
+  lh_refresh=${lh_rest%%'"'*}
+  lh_rest=${lh_rest#"$lh_refresh"'","expires_in":'}
+  lh_expires=${lh_rest%'}'}
+  case $lh_token in '' | *[!A-Za-z0-9._~+/=-]*) return 1 ;; esac
+  case $lh_refresh in '' | *[!A-Za-z0-9._~+/=-]*) return 1 ;; esac
+  case $lh_expires in '' | *[!0-9.]*) return 1 ;; esac
+  (umask 077; printf 'authorization: Bearer %s\n' "$lh_token" >"$TMP/headers")
+}
+
 # Writes $TMP/headers (a curl header file, mode 600) from the login file, else from the login agent. Never prints a token.
 get_token() {
   if [ -n "$LOGIN_FILE" ]; then
-    js login-headers "$LOGIN_FILE" "$TMP/headers" || die "cannot use the login file $LOGIN_FILE. Nothing was written."
-    return 0
+    if login_headers_sh "$LOGIN_FILE"; then return 0; fi
+    if have_helper || use_installed_helper; then
+      js login-headers "$LOGIN_FILE" "$TMP/headers" || die "cannot use the login file $LOGIN_FILE. Nothing was written."
+      return 0
+    fi
+    die "the login file $LOGIN_FILE must be a regular file of yours with mode 600, in the one-line form this script reads without node or bun. Nothing was written."
   fi
+  have_helper || use_installed_helper || {
+    if [ "$REFRESH" = 1 ]; then say "refresh: the installed bundle has no install helper; skipped"; exit 0; fi
+    die "not logged in (no login agent is installed yet). Run 'harness-hooks login' once it is, or the bootstrap, or pass --login-file. Nothing was written."
+  }
   gt_rc=0
-  js agent-headers "$(agent_dir)" "$TMP/headers" "$STATE/current/bin/harness-hooks" "$RT" || gt_rc=$?
+  if [ -n "$HBIN" ]; then gt_runtime=; else gt_runtime=$RT; fi
+  js agent-headers "$(agent_dir)" "$TMP/headers" "$STATE/current/bin/harness-hooks" "$gt_runtime" || gt_rc=$?
   [ "$gt_rc" = 0 ] && return 0
   if [ "$REFRESH" = 1 ]; then say "refresh: not logged in; skipped"; exit 0; fi
   if [ "$gt_rc" = 3 ]; then die "not logged in. Run 'harness-hooks login' (or pass --login-file). Nothing was written."; fi
@@ -516,13 +596,18 @@ link_cli() {
 import_login() {
   [ -n "$LOGIN_FILE" ] || return 0
   il_cmd=$STATE/current/bin/harness-hooks
-  if [ ! -f "$il_cmd" ] || [ ! -f "$STATE/current/agent/harness-hooks.mjs" ]; then
+  il_out=$TMP/import.out
+  il_rc=0
+  if [ -n "$HBIN" ]; then
+    HOOK_CLIENT_ENV=$CLIENT_ENV "$il_cmd" login --import "$LOGIN_FILE" >"$il_out" 2>&1 || il_rc=$?
+  elif [ ! -f "$il_cmd" ] || [ ! -f "$STATE/current/agent/harness-hooks.mjs" ]; then
     warn "login: the bundle has no login agent, so the login was not stored. Run 'harness-hooks login' once it is installed."
     IMPORT_FAILED=1
     return 0
+  else
+    HOOK_RUNTIME=$RT HOOK_CLIENT_ENV=$CLIENT_ENV sh "$il_cmd" login --import "$LOGIN_FILE" >"$il_out" 2>&1 || il_rc=$?
   fi
-  il_out=$TMP/import.out
-  if HOOK_RUNTIME=$RT HOOK_CLIENT_ENV=$CLIENT_ENV sh "$il_cmd" login --import "$LOGIN_FILE" >"$il_out" 2>&1; then
+  if [ "$il_rc" = 0 ]; then
     while IFS= read -r il_line || [ -n "$il_line" ]; do say "login: $il_line"; done <"$il_out"
   else
     warn "login: could not store the login: $(cat "$il_out"). Run 'harness-hooks login'."
@@ -557,32 +642,85 @@ select_harnesses() {
 
 wants() { case ",$SEL," in *",$1,"*) return 0 ;; esac; return 1; }
 
-# ---------------------------------------------------------------- wiring
+# ---------------------------------------------------------------- rendering and wiring
 
 codex_target() { printf '%s' "${CODEX_HOME:-$HOME/.codex}/hooks.json"; }
 opencode_target() { printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins/harness-hooks.js"; }
+rendered_dir() { printf '%s' "$STATE/rendered"; }
+claude_marketplace() { printf '%s' "$STATE/rendered/claude-marketplace"; }
+relay_key_file() {
+  if [ "${HOOK_TEST_SEAMS:-}" = 1 ] && [ -n "${HOOK_RELAY_KEY_FILE:-}" ]; then printf '%s' "$HOOK_RELAY_KEY_FILE"; else printf '%s' "$CONF/relay.key"; fi
+}
+
+# The manifest of the current bundle as text (an older bundle's manifest.json was converted to $TMP/installed-manifest.txt).
+current_manifest() {
+  if [ -f "$STATE/current/manifest.txt" ]; then printf '%s' "$STATE/current/manifest.txt"; else printf '%s' "$TMP/installed-manifest.txt"; fi
+}
+
+valid_port() {
+  case $1 in '' | *[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 5 ] && [ "$1" -ge "$RELAY_PORT_MIN" ] && [ "$1" -le "$RELAY_PORT_MAX" ]
+}
+
+# The relay key (made once, never printed) and the port: kept when client.env has one, else the first free port of the user's range.
+prepare_relay() {
+  RELAY_PORT=
+  pr_old=
+  if safe_env_file "$CLIENT_ENV"; then pr_old=$(env_file_get HOOK_RELAY_PORT "$CLIENT_ENV"); fi
+  if valid_port "$pr_old"; then RELAY_PORT=$pr_old; fi
+  grep -q '^choice [a-z]* [A-Za-z]* http ' "$(current_manifest)" || return 0
+  [ -n "$HBIN" ] || [ -n "$HJS" ] || die "the manifest chooses an http hook but no install helper is available. Nothing was changed."
+  js relay-key "$(relay_key_file)" >/dev/null || die "cannot make the relay key $(relay_key_file)"
+  if [ -z "$RELAY_PORT" ]; then
+    pr_start=$((RELAY_PORT_BASE + ($(id -u) % RELAY_PORT_USERS) * RELAY_PORT_SPAN))
+    RELAY_PORT=$(js free-port "$pr_start") || die "no free port from $pr_start for the relay"
+  fi
+}
+
+plugin_version_of() { # <marketplace dir> -> the version of its plugin.json (a file this script's helper wrote), or nothing
+  [ -f "$1/harness-hooks/.claude-plugin/plugin.json" ] || return 0
+  sed -n 's/^  "version": "\([^"]*\)",\{0,1\}$/\1/p' "$1/harness-hooks/.claude-plugin/plugin.json" | head -n 1
+}
+
+render_claude() { # -> CLAUDE_CHANGED
+  mkdir -p "$(rendered_dir)" && chmod 700 "$(rendered_dir)"
+  rc_old=$(plugin_version_of "$(claude_marketplace)")
+  rc_key=-
+  [ -n "$RELAY_PORT" ] && grep -q '^choice claude [A-Za-z]* http ' "$(current_manifest)" && rc_key=$(relay_key_file)
+  rc_new=$(js claude-render "$STATE/current/claude-marketplace" "$(claude_marketplace)" "$STATE" "$M_VERSION" "$(current_manifest)" "${RELAY_PORT:--}" "$rc_key" "$DEFAULT_ENV_HEADERS") || die "cannot render the Claude marketplace"
+  CLAUDE_CHANGED=0
+  [ "$rc_old" = "$rc_new" ] || CLAUDE_CHANGED=1
+}
 
 render_codex() { # -> $TMP/codex-hooks.json
   [ -f "$STATE/current/codex/hooks.json.tmpl" ] || return 1
-  sed "s|@STATE@|$STATE|g" "$STATE/current/codex/hooks.json.tmpl" >"$TMP/codex-hooks.json"
+  js codex-render "$STATE/current/codex/hooks.json.tmpl" "$TMP/codex-hooks.json" "$STATE" "$(current_manifest)"
 }
 
 wire_codex() {
-  render_codex || { warn "codex: the bundle has no codex/hooks.json.tmpl"; return 0; }
+  render_codex || { warn "codex: cannot render hooks.json from the bundle's template"; return 0; }
   wc_target=$(codex_target)
+  wc_kept=$(rendered_dir)/codex-hooks.json
   if [ -e "$wc_target" ] || [ -L "$wc_target" ]; then
     if [ ! -L "$wc_target" ] && cmp -s "$TMP/codex-hooks.json" "$wc_target"; then
       say "codex: unchanged $wc_target"
+    elif [ ! -L "$wc_target" ] && [ -f "$wc_kept" ] && cmp -s "$wc_kept" "$wc_target"; then
+      # The file is the one an earlier run wrote and nobody edited: it follows the new choice of transports.
+      put_file "$TMP/codex-hooks.json" "$wc_target" 644
+      say "codex: updated $wc_target"
     else
       say "codex: $wc_target exists with other content and is left alone. Merge this block into it by hand:"
       say "$(cat "$TMP/codex-hooks.json")"
+      return 0
     fi
-    return 0
+  else
+    mkdir -p "$(dirname "$wc_target")"
+    put_file "$TMP/codex-hooks.json" "$wc_target" 644
+    say "codex: wrote $wc_target"
+    say "codex: open Codex, run /hooks and approve the harness-hooks hooks once."
   fi
-  mkdir -p "$(dirname "$wc_target")"
-  put_file "$TMP/codex-hooks.json" "$wc_target" 644
-  say "codex: wrote $wc_target"
-  say "codex: open Codex, run /hooks and approve the harness-hooks hooks once."
+  mkdir -p "$(rendered_dir)" && chmod 700 "$(rendered_dir)"
+  cmp -s "$TMP/codex-hooks.json" "$wc_kept" || put_file "$TMP/codex-hooks.json" "$wc_kept" 600
 }
 
 wire_opencode() {
@@ -601,8 +739,6 @@ wire_opencode() {
   put_file "$wo_src" "$wo_target" 644
   say "opencode: wrote $wo_target (restart OpenCode so it loads the plugin)"
 }
-
-claude_marketplace() { printf '%s' "$STATE/current/claude-marketplace"; }
 
 print_claude_block() {
   say "claude: add this to your Claude settings (dotfiles, ~/.claude/settings.json, or /etc/claude-code/managed-settings.d/harness-hooks.json):"
@@ -629,6 +765,16 @@ wire_claude() {
   esac
 }
 
+# Fills URL, ISSUER and CLIENT_ID from client.env when this run was not given them (refresh and rollback).
+load_client_env() {
+  safe_env_file "$CLIENT_ENV" || return 0
+  [ -n "$URL" ] || URL=$(env_file_get HOOK_URL "$CLIENT_ENV")
+  [ -n "$ISSUER" ] || ISSUER=$(env_file_get HOOK_AUTH_ISSUER "$CLIENT_ENV")
+  [ -n "$CLIENT_ID" ] || CLIENT_ID=$(env_file_get HOOK_AUTH_CLIENT_ID "$CLIENT_ENV")
+  [ -n "$CLIENT_ID" ] || CLIENT_ID=$DEFAULT_CLIENT_ID
+}
+
+# HOOK_RUNTIME only when the shim runs (a platform without a binary, or an event the matrix leaves on the shim); HOOK_BIN only with a binary.
 write_client_env() {
   we_new=$TMP/client.env
   {
@@ -637,11 +783,13 @@ write_client_env() {
     printf 'HOOK_AUTH_ISSUER=%s\n' "$ISSUER"
     printf 'HOOK_AUTH_CLIENT_ID=%s\n' "$CLIENT_ID"
     printf 'HOOK_SHIM_ENV_HEADERS=%s\n' "$DEFAULT_ENV_HEADERS"
-    printf 'HOOK_RUNTIME=%s\n' "$RT"
+    if [ "$SHIM_NEEDED" = 1 ]; then printf 'HOOK_RUNTIME=%s\n' "$RT"; fi
+    if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
+    if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
     if [ -f "$CLIENT_ENV" ]; then
       while IFS= read -r we_line || [ -n "$we_line" ]; do
         case $we_line in
-          HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | '# written by harness-hooks'*) ;;
+          HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | HOOK_BIN=* | HOOK_RELAY_PORT=* | '# written by harness-hooks'*) ;;
           *) printf '%s\n' "$we_line" ;;
         esac
       done <"$CLIENT_ENV"
@@ -652,7 +800,7 @@ write_client_env() {
     safe_env_file "$CLIENT_ENV" || warn "client.env is in a directory or file that others can write, so the clients will ignore it: fix the permissions of $(dirname "$CLIENT_ENV")"
     return 0
   fi
-  if [ -L "$CLIENT_ENV" ]; then rm -f "$CLIENT_ENV"; fi
+  if [ -L "$CLIENT_ENV" ]; then rm -f "${CLIENT_ENV:?}"; fi
   [ -d "$(dirname "$CLIENT_ENV")" ] || { mkdir -p "$(dirname "$CLIENT_ENV")" && chmod 700 "$(dirname "$CLIENT_ENV")"; }
   put_file "$we_new" "$CLIENT_ENV" 600
   say "client.env: wrote $CLIENT_ENV"
@@ -677,6 +825,94 @@ claude_update() {
   fi
 }
 
+# Everything that follows from the installed bundle: the relay key and port, the rendered hook files, client.env.
+render_all() {
+  prepare_relay
+  if wants claude; then render_claude; fi
+  write_client_env
+}
+
+# Whether this bundle's hooks need the runtime: a platform without a binary, or an event that stays on the shim.
+shim_needed() { # <manifest.txt>
+  [ "$M_PLATFORM" = none ] && return 0
+  grep -q '^choice [a-z]* [A-Za-z]* shim ' "$1"
+}
+
+# ---------------------------------------------------------------- negotiation and staging
+
+# Asks the server for the manifest of this client and loads it (a server that only has manifest.json is handled too). Needs $TMP/headers.
+negotiate() {
+  build_query
+  ng_code=$(fetch_code "manifest.txt?$QUERY" "$TMP/manifest.txt")
+  case $ng_code in
+    200)
+      REACHED=1
+            load_manifest "$TMP/manifest.txt" || die "the manifest is not valid. Nothing was written." ;;
+    "$HTTP_NOT_FOUND" | 405)
+      # A server without /install/manifest.txt: manifest.json, the shim for every hook, and the runtime for the JSON work.
+      REACHED=1
+      find_runtime || die "missing: node(22+)-or-bun (this server has no binary for the platform). Nothing was written."
+      fetch manifest.json "$TMP/manifest.json" || die "cannot fetch $URL/install/manifest.json. Nothing was written."
+      fetch install/helper.mjs "$TMP/helper.mjs" || die "the server has no install/helper.mjs. Nothing was written."
+      HBIN=; HJS=$TMP/helper.mjs
+      json_to_text "$TMP/manifest.json" "$TMP/manifest.txt" || die "the manifest is not valid. Nothing was written."
+      load_manifest "$TMP/manifest.txt" || die "the manifest is not valid. Nothing was written."
+      has_manifest_file install/helper.mjs || die "the manifest does not list install/helper.mjs" ;;
+    *) die "cannot fetch $URL/install/manifest.txt (HTTP $ng_code). Nothing was written." ;;
+  esac
+  if [ "$M_PLATFORM" != none ] && [ "$M_PLATFORM" != "$P_OS-$P_ARCH" ]; then
+    die "the manifest is for $M_PLATFORM but this machine is $P_OS-$P_ARCH. Nothing was written."
+  fi
+  need=install.sh
+  if [ "$M_PLATFORM" != none ]; then need="$need bin/$M_PLATFORM/harness-hooks.gz"; else need="$need install/helper.mjs"; fi
+  if shim_needed "$TMP/manifest.txt"; then need="$need shim/run-shim.sh shim/hook-shim.mjs"; fi
+  if wants claude; then need="$need claude-marketplace/.claude-plugin/marketplace.json claude-marketplace/harness-hooks/.claude-plugin/plugin.json claude-marketplace/harness-hooks/hooks/hooks.json"; fi
+  if wants codex; then need="$need codex/hooks.json.tmpl"; fi
+  if wants opencode; then need="$need opencode/loader.js opencode/harness-hooks.js"; fi
+  for nd in $need; do
+    has_manifest_file "$nd" || die "the manifest does not list $nd"
+  done
+  if shim_needed "$TMP/manifest.txt"; then
+    SHIM_NEEDED=1
+    find_runtime || die "missing: node(22+)-or-bun (the shim runs on one). Nothing was written."
+  else
+    SHIM_NEEDED=0
+  fi
+}
+
+# Downloads every listed file into $TMP/stage, checks sha256 and size, unpacks the .gz files and checks the unpacked bytes. Returns 2 when the
+# unpacked binary does not run on this machine.
+stage_files() {
+  mkdir "$TMP/stage"
+  while read -r d_sha d_size d_path; do
+    mkdir -p "$TMP/stage/$(dirname "$d_path")"
+    fetch "$d_path" "$TMP/stage/$d_path" || { REACHED=0; die "cannot fetch $d_path. Nothing was written."; }
+    [ "$(sha256_of "$TMP/stage/$d_path")" = "$d_sha" ] || die "$d_path does not match the manifest sha256. Nothing was written."
+    [ "$(wc -c <"$TMP/stage/$d_path" | tr -d ' ')" = "$d_size" ] || die "$d_path does not match the manifest size. Nothing was written."
+    case $d_path in
+      *.gz)
+        command -v gzip >/dev/null 2>&1 || die "missing: gzip. Nothing was written."
+        st_unpacked=$(grep " $d_path\$" "$TMP/unpacked.txt")
+        # shellcheck disable=SC2086
+        set -- $st_unpacked
+        st_dest=$TMP/stage/$(installed_path "$d_path")
+        gzip -dc "$TMP/stage/$d_path" | head -c "$(($2 + 1))" >"$st_dest" || true
+        [ "$(wc -c <"$st_dest" | tr -d ' ')" = "$2" ] || die "$d_path does not match the manifest unpacked size. Nothing was written."
+        [ "$(sha256_of "$st_dest")" = "$1" ] || die "$d_path does not match the manifest unpacked sha256. Nothing was written."
+        rm -f "${TMP:?}/stage/$d_path"
+        rmdir "$(dirname "$TMP/stage/$d_path")" 2>/dev/null || true
+        chmod 755 "$st_dest" ;;
+    esac
+  done <"$TMP/files.txt"
+  cp "$TMP/manifest.txt" "$TMP/stage/manifest.txt"
+  chmod -R u=rwX,go=rX "$TMP/stage"
+  if [ -f "$TMP/stage/bin/harness-hooks" ] && [ "$M_PLATFORM" = none ]; then chmod 755 "$TMP/stage/bin/harness-hooks"; fi
+  if [ "$M_PLATFORM" != none ]; then
+    "$TMP/stage/bin/harness-hooks" version >/dev/null 2>&1 || return 2
+  fi
+  return 0
+}
+
 # ---------------------------------------------------------------- install, refresh
 
 do_install() {
@@ -688,6 +924,9 @@ do_install() {
     fi
     [ -n "$URL" ] || URL=${HOOK_URL:-}
     [ -n "$URL" ] || { say "refresh: HOOK_URL is not set; skipped"; exit 0; }
+    ISSUER=$(env_file_get HOOK_AUTH_ISSUER "$CLIENT_ENV")
+    CLIENT_ID=$(env_file_get HOOK_AUTH_CLIENT_ID "$CLIENT_ENV")
+    [ -n "$CLIENT_ID" ] || CLIENT_ID=$DEFAULT_CLIENT_ID
   else
     [ -n "$URL" ] || die "--url is required"
     [ -n "$ISSUER" ] || die "--issuer is required (the OIDC issuer URL, for example https://<authentik>/application/o/mcp-gateway/)"
@@ -709,57 +948,42 @@ do_install() {
   missing=
   command -v curl >/dev/null 2>&1 || missing="$missing curl"
   have_sha256 || missing="$missing sha256sum"
-  find_runtime || missing="$missing node(22+)-or-bun"
   [ -z "$missing" ] || die "missing:$missing. Nothing was written."
 
   private_tmp
-  write_js
   select_harnesses
   [ -n "$SEL" ] || die "no harness found on PATH and none given with --harness"
+  detect_platform
 
   get_token
-  fetch manifest.json "$TMP/manifest.json" || die "cannot fetch $URL/install/manifest.json. Nothing was written."
-  REACHED=1
-  load_manifest "$TMP/manifest.json" || die "the manifest is not valid. Nothing was written."
-  for need in install.sh shim/run-shim.sh shim/hook-shim.mjs; do
-    has_manifest_file "$need" || die "the manifest does not list $need"
-  done
-  if wants claude; then has_manifest_file claude-marketplace/.claude-plugin/marketplace.json || die "the manifest has no Claude marketplace"; fi
-  if wants codex; then has_manifest_file codex/hooks.json.tmpl || die "the manifest has no codex/hooks.json.tmpl"; fi
-  if wants opencode; then
-    has_manifest_file opencode/loader.js || die "the manifest has no opencode/loader.js"
-    has_manifest_file opencode/harness-hooks.js || die "the manifest has no opencode/harness-hooks.js"
-  fi
-
+  negotiate
   CUR=$(installed_serial) || CUR=
   if [ -n "$CUR" ] && [ "$M_SERIAL" -lt "$CUR" ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
     die "the manifest serial $M_SERIAL is lower than the installed serial $CUR (use --allow-downgrade). Nothing was written."
   fi
 
   if [ "$APPLY" != 1 ]; then
-    say "checked: harness-hooks $M_VERSION serial $M_SERIAL"
+    say "checked: harness-hooks $M_VERSION serial $M_SERIAL ($M_PLATFORM)"
     say "would install $(wc -l <"$TMP/files.txt" | tr -d ' ') files into $STATE/versions/$M_SERIAL and point $STATE/current at it"
-    say "would write $CLIENT_ENV (HOOK_URL, HOOK_AUTH_ISSUER, HOOK_RUNTIME=$RT), link ~/.local/bin/harness-hooks and wire: $SEL"
+    say "would write $CLIENT_ENV (HOOK_URL, HOOK_AUTH_ISSUER${RT:+, HOOK_RUNTIME=$RT}), link ~/.local/bin/harness-hooks and wire: $SEL"
     say "re-run with --apply to do it"
     return 0
   fi
 
   # Everything is verified in a private temporary directory first; state is written only after it all checks out.
-  mkdir "$TMP/stage"
-  : >"$TMP/stage.list"
-  while read -r d_sha d_size d_path; do
-    mkdir -p "$TMP/stage/$(dirname "$d_path")"
-    fetch "$d_path" "$TMP/stage/$d_path" || { REACHED=0; die "cannot fetch $d_path. Nothing was written."; }
-    [ "$(sha256_of "$TMP/stage/$d_path")" = "$d_sha" ] || die "$d_path does not match the manifest sha256. Nothing was written."
-    [ "$(wc -c <"$TMP/stage/$d_path" | tr -d ' ')" = "$d_size" ] || die "$d_path does not match the manifest size. Nothing was written."
-  done <"$TMP/files.txt"
-  cp "$TMP/manifest.json" "$TMP/stage/manifest.json"
-  chmod -R u=rwX,go=rX "$TMP/stage"
-  if [ -f "$TMP/stage/bin/harness-hooks" ]; then chmod 755 "$TMP/stage/bin/harness-hooks"; fi
+  st_rc=0
+  stage_files || st_rc=$?
+  if [ "$st_rc" = 2 ]; then
+    warn "the binary for $M_PLATFORM does not run on this machine; using the shim"
+    rm -rf "${TMP:?}/stage"
+    P_OS=unknown; P_ARCH=unknown
+    negotiate
+    stage_files || die "cannot stage the bundle. Nothing was written."
+  fi
 
   CUR=$(installed_serial) || CUR=
   SWAPPED=0
-  if [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$M_SERIAL" "$TMP/files.txt" "$TMP/manifest.json"; then
+  if [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$M_SERIAL" "$TMP/tree.txt" "$TMP/manifest.txt"; then
     # Nothing to write for the version itself: no lock, no directory touched.
     say "version $M_SERIAL: unchanged"
   else
@@ -774,10 +998,10 @@ do_install() {
     fi
 
     mkdir -p "$STATE/versions"
-    rm -rf "$STATE"/versions/.stage-*
+    rm -rf "${STATE:?}"/versions/.stage-*
     target=$STATE/versions/$M_SERIAL
     SWAPPED=0
-    if [ -d "$target" ] && tree_matches "$target" "$TMP/files.txt" "$TMP/manifest.json"; then
+    if [ -d "$target" ] && tree_matches "$target" "$TMP/tree.txt" "$TMP/manifest.txt"; then
       say "version $M_SERIAL: unchanged"
     else
       STAGE_DIR=$STATE/versions/.stage-$$
@@ -785,7 +1009,7 @@ do_install() {
       if [ -d "$target" ]; then mv "$target" "$STATE/versions/.old-$$"; fi
       mv "$STAGE_DIR" "$target"
       STAGE_DIR=
-      rm -rf "$STATE/versions/.old-$$"
+      rm -rf "${STATE:?}"/versions/.old-$$
       say "version $M_SERIAL: wrote $target"
     fi
     if [ "$CUR" != "$M_SERIAL" ]; then
@@ -799,14 +1023,18 @@ do_install() {
     keep_b=$(readlink "$STATE/previous" 2>/dev/null || true)
     for v in "$STATE"/versions/*; do
       [ -d "$v" ] || continue
-      case "versions/$(basename "$v")" in "$keep_a" | "$keep_b") ;; *) rm -rf "$v" ;; esac
+      case "versions/$(basename "$v")" in "$keep_a" | "$keep_b") ;; *) rm -rf "${v:?}" ;; esac
     done
 
   fi
-  if [ "$REFRESH" != 1 ]; then write_client_env; fi
+  # From here the installed bundle is the one that runs (its helper, its template, its manifest).
+  use_installed_helper || die "the installed bundle has no install helper"
+  CLAUDE_CHANGED=0
+  render_all
   record_file harnesses "$SEL"
+  record_file negotiated "$QUERY"
   if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
-  rm -f "$STATE/no-runtime"
+  rm -f "${STATE:?}"/no-runtime
 
   if wants codex; then wire_codex; fi
   if wants opencode; then wire_opencode; fi
@@ -819,8 +1047,8 @@ do_install() {
   fi
 
   if [ "$REFRESH" = 1 ]; then
-    if [ "$SWAPPED" = 1 ]; then claude_update; fi
-  elif [ "$SWAPPED" = 1 ] && [ -n "$CUR" ] && wants claude; then
+    if [ "$SWAPPED" = 1 ] || [ "$CLAUDE_CHANGED" = 1 ]; then claude_update; fi
+  elif { [ "$SWAPPED" = 1 ] || [ "$CLAUDE_CHANGED" = 1 ]; } && [ -n "$CUR" ] && wants claude; then
     say "claude: run 'claude plugin update $PLUGIN_KEY' (or start Claude Code) to pick up serial $M_SERIAL."
   fi
   say "done: harness-hooks $M_VERSION serial $M_SERIAL. Check with: sh $STATE/current/install.sh --check"
@@ -829,17 +1057,27 @@ do_install() {
 
 # ---------------------------------------------------------------- rollback
 
+# Loads the manifest of an installed version directory (manifest.txt, or the manifest.json of an older bundle).
+load_installed_manifest() { # <dir>
+  if [ -f "$1/manifest.txt" ]; then
+    load_manifest "$1/manifest.txt"
+  elif [ -f "$1/manifest.json" ]; then
+    json_to_text "$1/manifest.json" "$TMP/installed-manifest.txt" && load_manifest "$TMP/installed-manifest.txt"
+  else
+    return 1
+  fi
+}
+
 do_rollback() {
   missing=
   have_sha256 || missing="$missing sha256sum"
-  find_runtime || missing="$missing node(22+)-or-bun"
   [ -z "$missing" ] || die "missing:$missing. Nothing was changed."
   private_tmp
-  write_js
   prev=$(readlink "$STATE/previous" 2>/dev/null) || die "there is no previous version to roll back to"
   [ -d "$STATE/$prev" ] || die "the previous version $prev is missing"
-  load_manifest "$STATE/$prev/manifest.json" || die "the previous manifest is not valid"
-  tree_matches "$STATE/$prev" "$TMP/files.txt" || die "the previous version does not match its manifest. Nothing was changed."
+  use_installed_helper || die "the installed bundle has no usable install helper (a binary, or node 22+ or bun). Nothing was changed."
+  load_installed_manifest "$STATE/$prev" || die "the previous manifest is not valid"
+  tree_matches "$STATE/$prev" "$TMP/tree.txt" || die "the previous version does not match its manifest. Nothing was changed."
   CUR=$(installed_serial) || die "nothing is installed"
   if [ "$APPLY" != 1 ]; then
     say "would roll back: current serial $CUR -> $prev (serial $M_SERIAL). Re-run with --apply."
@@ -849,10 +1087,16 @@ do_rollback() {
   link_swap previous "versions/$CUR"
   link_swap current "$prev"
   lock_release
-  stop_agent
   say "rolled back: current is now serial $M_SERIAL; previous is serial $CUR."
   say "the next refresh installs the newer version again unless the server serves this one."
   select_harnesses
+  # The hook files follow the bundle that is current now (the helper of the bundle that was current before still runs them).
+  load_client_env
+  if shim_needed "$(current_manifest)"; then SHIM_NEEDED=1; else SHIM_NEEDED=0; fi
+  if [ "$SHIM_NEEDED" = 1 ] && [ -z "$RT" ]; then find_runtime || true; fi
+  render_all
+  if wants codex; then wire_codex; fi
+  stop_agent
   if wants claude; then say "claude: run 'claude plugin update $PLUGIN_KEY' to pick up the rolled back plugin."; fi
 }
 
@@ -866,10 +1110,8 @@ note() { printf 'note: %s\n' "$*"; }
 do_check() {
   missing=
   have_sha256 || missing="$missing sha256sum"
-  find_runtime || missing="$missing node(22+)-or-bun"
   [ -z "$missing" ] || { printf 'FAIL: missing:%s\n' "$missing"; exit 1; }
   private_tmp
-  write_js
   select_harnesses
   CUR=$(installed_serial) || CUR=
   if [ -f "$STATE/no-runtime" ]; then bad "a hook found no usable runtime ($STATE/no-runtime); install node 22+ or bun, then re-run install.sh"; fi
@@ -877,23 +1119,41 @@ do_check() {
     bad "harness-hooks is not installed ($STATE/current)"
     exit 1
   fi
+  if ! use_installed_helper; then
+    bad "the installed bundle has no usable install helper (a binary, or node 22+ or bun with install/helper.mjs)"
+    exit 1
+  fi
   vdir=$STATE/versions/$CUR
-  if load_manifest "$vdir/manifest.json"; then
-    if tree_matches "$vdir" "$TMP/files.txt"; then ok "all $(wc -l <"$TMP/files.txt" | tr -d ' ') files match the manifest"; else bad "an installed file differs from the manifest"; fi
+  if load_installed_manifest "$vdir"; then
+    if tree_matches "$vdir" "$TMP/tree.txt"; then ok "all $(wc -l <"$TMP/tree.txt" | tr -d ' ') files match the manifest"; else bad "an installed file differs from the manifest"; fi
   else
     bad "the installed manifest is not valid"
   fi
   client_url=
   rt_recorded=
+  bin_recorded=
+  relay_port=
   client_issuer=
   if safe_env_file "$CLIENT_ENV"; then
     client_issuer=$(env_file_get HOOK_AUTH_ISSUER "$CLIENT_ENV")
     client_url=$(env_file_get HOOK_URL "$CLIENT_ENV")
     rt_recorded=$(env_file_get HOOK_RUNTIME "$CLIENT_ENV")
+    bin_recorded=$(env_file_get HOOK_BIN "$CLIENT_ENV")
+    relay_port=$(env_file_get HOOK_RELAY_PORT "$CLIENT_ENV")
   fi
   if [ -n "$client_url" ]; then ok "client.env ($CLIENT_ENV)"; else bad "client.env missing, unsafe or without HOOK_URL: $CLIENT_ENV"; fi
   if [ -n "$client_issuer" ]; then ok "login issuer $client_issuer"; else bad "client.env has no HOOK_AUTH_ISSUER, so the hooks cannot log in: re-run install.sh with --issuer"; fi
-  if [ -n "$rt_recorded" ] && [ -x "$rt_recorded" ]; then ok "runtime $rt_recorded"; else bad "HOOK_RUNTIME is not set, not executable or in a client.env the clients ignore: ${rt_recorded:-<unset>}"; fi
+  if [ "$M_PLATFORM" != none ]; then
+    if [ -n "$bin_recorded" ] && [ -x "$bin_recorded" ]; then ok "binary $bin_recorded"; else bad "HOOK_BIN is not set or not executable in a client.env the clients read: ${bin_recorded:-<unset>}"; fi
+  fi
+  if shim_needed "$(current_manifest)"; then
+    if [ -n "$rt_recorded" ] && [ -x "$rt_recorded" ]; then ok "runtime $rt_recorded"; else bad "HOOK_RUNTIME is not set, not executable or in a client.env the clients ignore: ${rt_recorded:-<unset>}"; fi
+  fi
+  if grep -q '^choice [a-z]* [A-Za-z]* http ' "$TMP/choices.txt"; then
+    key=$(relay_key_file)
+    if private_file "$key"; then ok "relay key (mode 600)"; else bad "the relay key $key is missing or open to others"; fi
+    if valid_port "${relay_port:-}"; then ok "relay port $relay_port"; else bad "HOOK_RELAY_PORT is not set in client.env"; fi
+  fi
   if wants codex; then
     if render_codex && [ -f "$(codex_target)" ] && cmp -s "$TMP/codex-hooks.json" "$(codex_target)"; then ok "codex hooks.json"; else bad "codex: $(codex_target) is missing or differs from the bundle's template"; fi
   fi
@@ -902,20 +1162,21 @@ do_check() {
   fi
   if wants claude; then
     [ -n "$CLAUDE_DIR" ] || { [ -f "$STATE/claude-config-dir" ] && CLAUDE_DIR=$(cat "$STATE/claude-config-dir"); } || true
+    want_m=$(claude_marketplace)
+    want_v=$(plugin_version_of "$want_m")
+    if [ -n "$want_v" ]; then ok "rendered Claude marketplace $want_v"; else bad "claude: the rendered marketplace $want_m is missing (run: sh $STATE/current/install.sh --refresh --apply)"; fi
     if [ -n "$CLAUDE_DIR" ]; then
-      want_m=$(claude_marketplace)
       if grep -q "\"$PLUGIN_KEY\"" "$CLAUDE_DIR/settings.json" 2>/dev/null && grep -q "$want_m" "$CLAUDE_DIR/settings.json" 2>/dev/null; then ok "claude settings"; else bad "claude: $CLAUDE_DIR/settings.json does not enable $PLUGIN_KEY from $want_m"; fi
     fi
     plugin_file=${CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}/plugins/installed_plugins.json
     if [ -f "$plugin_file" ]; then
-      want_v="$M_VERSION+$M_SERIAL"
       have_v=$(js plugin-versions "$plugin_file" 2>/dev/null) || have_v=
       if [ -z "$have_v" ]; then
         note "claude: $PLUGIN_KEY is not installed in Claude yet (start Claude Code)"
       elif [ "$have_v" = "$want_v" ]; then
         ok "claude plugin version $want_v"
       else
-        bad "claude plugin version is $(printf '%s' "$have_v" | tr '\n' ' ')but the installed bundle is $want_v (run: claude plugin update $PLUGIN_KEY)"
+        bad "claude plugin version is $(printf '%s' "$have_v" | tr '\n' ' ')but the rendered marketplace is $want_v (run: claude plugin update $PLUGIN_KEY)"
       fi
     else
       note "claude: no $plugin_file yet (start Claude Code once)"
