@@ -20,5 +20,7 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "clients"]
+  // clients/bin is the Bun-compiled binary (Bun-native I/O); it is built by hooks-server/scripts/build-install.ts, not for Node.
+  "include": ["src", "clients"],
+  "exclude": ["clients/bin"]
 }

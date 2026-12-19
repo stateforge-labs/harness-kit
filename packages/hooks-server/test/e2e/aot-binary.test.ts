@@ -1,0 +1,382 @@
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { packageVersion, shimPath } from "@stateforge-labs/harness-hooks";
+import { makeSandbox, type Sandbox } from "./agent-kit.ts";
+import { startFakeAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
+import { startFakeHookAgent, type FakeHookAgent } from "./fake-hook-agent.ts";
+import { startServer, type RunningServer } from "./harness.ts";
+import { buildBundle } from "./install-kit.ts";
+import { fixture, variant } from "./kit.ts";
+import { compileBinary } from "../../scripts/lib/compile-binary.ts";
+
+// The compiled `harness-hooks` binary (contract C3 of docs/plans/g13-fast-hook-client/contract.md), built once with the contract's flags
+// for this machine's platform and run as the harness runs it: stdin payload in, answer on stdout, exit 0. The server is the real one.
+
+const NOTICE = "harness-hooks: not logged in; run 'harness-hooks login'";
+const REFRESH_GRANT = "refresh_token";
+const KILL_DEADLINE_MS = 25_000;
+const REPO = join(import.meta.dir, "..", "..", "..", "..");
+const FAKE_AGENT_PROGRAM = join(import.meta.dir, "fake-hook-agent.ts");
+const TARGET = `bun-${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
+const CLAIMS = "ENG_PROJECT=project,ENG_AGENT_ROLE=role";
+// The real agent answers op `hook` once item A (g13/relay) is merged; until then the binary's direct call serves the same hooks.
+const agentRelays = readdirSync(join(REPO, "packages", "hooks", "clients", "agent")).some((f) => /\bcase "hook"|op === "hook"|OP_HOOK/.test(readFileSync(join(REPO, "packages", "hooks", "clients", "agent", f), "utf8")));
+
+const root = mkdtempSync(join(tmpdir(), "hh-aot-"));
+const binary = join(root, "harness-hooks");
+let server: RunningServer;
+let front: ReturnType<typeof Bun.serve>;
+const seen: Array<{ authorization: string | null; headers: Record<string, string>; path: string }> = [];
+let frontDelayMs = 0;
+const boxes: Sandbox[] = [];
+const fakes: FakeAuthentik[] = [];
+const agents: FakeHookAgent[] = [];
+
+beforeAll(async () => {
+  await compileBinary(TARGET, binary, `${packageVersion()}+dev`);
+  server = await startServer();
+  front = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      seen.push({ authorization: req.headers.get("authorization"), headers: Object.fromEntries(req.headers), path: url.pathname });
+      if (frontDelayMs) await Bun.sleep(frontDelayMs);
+      return await fetch(`${server.base}${url.pathname}`, { method: req.method, headers: { "content-type": "application/json" }, body: await req.text() });
+    },
+  });
+}, 120_000);
+afterAll(async () => {
+  await server.stop();
+  await front.stop(true);
+  rmSync(root, { recursive: true, force: true });
+});
+afterEach(async () => {
+  seen.length = 0;
+  frontDelayMs = 0;
+  for (const a of agents.splice(0)) a.stop();
+  for (const f of fakes.splice(0)) await f.stop();
+  for (const b of boxes.splice(0)) await b.cleanup();
+});
+
+async function machine(): Promise<{ fake: FakeAuthentik; box: Sandbox; env: Record<string, string> }> {
+  const fake = startFakeAuthentik();
+  fakes.push(fake);
+  const box = await makeSandbox(fake);
+  boxes.push(box);
+  return { fake, box, env: { ...box.env, HOOK_URL: front.url.origin } };
+}
+
+const fakeAgent = (box: Sandbox, options: Omit<Parameters<typeof startFakeHookAgent>[0], "dir"> = { upstream: front.url.origin }): FakeHookAgent => {
+  const agent = startFakeHookAgent({ dir: box.socketDir, ...options });
+  agents.push(agent);
+  return agent;
+};
+
+interface Ran {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  ms: number;
+}
+
+async function run(args: string[], env: Record<string, string | undefined>, stdin: string, program: string[] = [binary]): Promise<Ran> {
+  const clean = Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
+  const started = performance.now();
+  const proc = Bun.spawn([...program, ...args], { env: clean, stdin: new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+  const timer = setTimeout(() => proc.kill(), KILL_DEADLINE_MS);
+  const code = await proc.exited;
+  clearTimeout(timer);
+  return { code: proc.signalCode ? null : code, stdout: await new Response(proc.stdout).text(), stderr: await new Response(proc.stderr).text(), ms: performance.now() - started };
+}
+
+const hook = (env: Record<string, string | undefined>, payload: unknown, harness = "claude"): Promise<Ran> => run(["hook", harness], env, typeof payload === "string" ? payload : JSON.stringify(payload));
+const sessionStart = (name: string) => variant(fixture("claude", "SessionStart"), {}, `${name}-${crypto.randomUUID()}`);
+const answered = (r: Ran) => JSON.parse(r.stdout) as { systemMessage?: string; hookSpecificOutput?: { hookEventName?: string; permissionDecision?: string } };
+const closedUrl = (): string => {
+  const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open() {}, data() {}, close() {}, error() {} } });
+  const port = l.port;
+  l.stop(true);
+  return `http://127.0.0.1:${port}`;
+};
+
+/** Logs in with the binary itself (`login --import`), which starts `<self> agent`. */
+async function loginByBinary(fake: FakeAuthentik, box: Sandbox, env: Record<string, string>): Promise<void> {
+  const file = join(root, `login-${crypto.randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(fake.mint()), { mode: 0o600 });
+  const r = await run(["login", "--import", file], env, "");
+  expect(r.code).toBe(0);
+  expect(r.stdout).toContain("logged in as alice");
+  expect(await box.agentUp()).toBe(true);
+}
+
+async function stopAgent(box: Sandbox): Promise<void> {
+  await box.ask({ op: "stop" }).catch(() => undefined);
+  for (let i = 0; i < 200 && (await box.agentUp()); i++) await Bun.sleep(25);
+  expect(await box.agentUp()).toBe(false);
+}
+
+describe("e2e: the AOT binary, hook through the agent socket", () => {
+  test("a hook goes through op hook with the claim headers and the real server's answer comes back, exit 0", async () => {
+    const { box, env } = await machine();
+    const agent = fakeAgent(box);
+    const payload = sessionStart("aot-agent");
+    const r = await hook({ ...env, HOOK_SHIM_ENV_HEADERS: CLAIMS, ENG_PROJECT: "demo", ENG_AGENT_ROLE: "dev" }, payload);
+    expect(r.code).toBe(0);
+    expect(answered(r).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(r.stdout.endsWith("\n")).toBe(true);
+    expect(agent.requests).toHaveLength(1);
+    expect(agent.requests[0]).toEqual({ op: "hook", harness: "claude", body: JSON.stringify(payload), headers: { "x-hook-project": "demo", "x-hook-role": "dev" } });
+    expect(seen[0]!.headers["x-hook-project"]).toBe("demo");
+  });
+
+  test("the claim headers are the shim's: same environment and client.env, same x-hook-* headers at the server", async () => {
+    const { box, env } = await machine();
+    // No issuer: both clients take the static token, so both talk to the server themselves.
+    const configDir = join(box.root, "config", "harness-hooks");
+    await mkdir(configDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(configDir, "client.env"), `HOOK_SHIM_ENV_HEADERS=${CLAIMS},ENG_DOMAIN=domain\n`, { mode: 0o600 });
+    const base = { ...env, HOOK_AUTH_ISSUER: undefined, HOOK_TOKEN: "static-token", ENG_PROJECT: "demo", ENG_AGENT_ROLE: "bad value!", ENG_DOMAIN: "eng.example.test" };
+    const payload = sessionStart("aot-claims");
+    const viaShim = await run(["--harness", "claude"], base, JSON.stringify(payload), [process.execPath, shimPath]);
+    const viaBinary = await hook(base, payload);
+    expect(JSON.parse(viaBinary.stdout)).toEqual(JSON.parse(viaShim.stdout));
+    expect(seen).toHaveLength(2);
+    const claims = (h: Record<string, string>) => Object.fromEntries(Object.entries(h).filter(([k]) => k.startsWith("x-hook-")));
+    expect(claims(seen[1]!.headers)).toEqual(claims(seen[0]!.headers));
+    expect(claims(seen[1]!.headers)).toMatchObject({ "x-hook-project": "demo", "x-hook-domain": "eng.example.test" });
+    expect(claims(seen[1]!.headers)["x-hook-role"]).toBeUndefined();
+    expect(seen[1]!.authorization).toBe("Bearer static-token");
+  });
+
+  test("warm latency guard: p50 of 20 runs through the agent socket is under 40 ms", async () => {
+    const { box, env } = await machine();
+    fakeAgent(box, { reply: { ok: true, status: 200, body: "{}" } });
+    const body = JSON.stringify(sessionStart("aot-latency"));
+    await hook(env, body);
+    const times: number[] = [];
+    for (let i = 0; i < 20; i++) times.push((await hook(env, body)).ms);
+    times.sort((a, b) => a - b);
+    console.log(`aot-binary warm hook: p50 ${times[10]!.toFixed(1)} ms, p95 ${times[18]!.toFixed(1)} ms`);
+    expect(times[10]!).toBeLessThan(40);
+  });
+});
+
+describe("e2e: the AOT binary, agent down", () => {
+  test("it starts the agent detached under the start lock and retries; the agent outlives the hook", async () => {
+    const { box, env } = await machine();
+    const log = join(box.root, "agent.log");
+    const r = await hook({ ...env, HOOK_AGENT_ENTRY: FAKE_AGENT_PROGRAM, HOOK_RUNTIME: process.execPath, FAKE_AGENT_UPSTREAM: front.url.origin, FAKE_AGENT_LOG: log }, sessionStart("aot-start"));
+    expect(r.code).toBe(0);
+    expect(answered(r).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["started", "hook"]);
+    expect(existsSync(join(box.socketDir, "start.lock"))).toBe(false);
+    expect(await box.agentUp()).toBe(true);
+  });
+
+  test("with no seam the binary starts itself (`<self> agent`) and the hook is answered", async () => {
+    const { fake, box, env } = await machine();
+    await loginByBinary(fake, box, env);
+    await stopAgent(box);
+    const r = await hook(env, sessionStart("aot-self"));
+    expect(r.code).toBe(0);
+    expect(answered(r).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(seen).toHaveLength(1);
+    expect(fake.issued.access).toContain(seen[0]!.authorization!.slice("Bearer ".length));
+    expect(await box.agentUp()).toBe(true);
+  });
+
+  test.skipIf(!agentRelays)("the real agent relays op hook: the hook process renews nothing itself", async () => {
+    const { fake, box, env } = await machine();
+    await loginByBinary(fake, box, env);
+    const before = fake.grants(REFRESH_GRANT).length;
+    const r = await hook(env, sessionStart("aot-real-agent"));
+    expect(answered(r).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(fake.grants(REFRESH_GRANT).length).toBe(before);
+    expect(fake.issued.access).toContain(seen[0]!.authorization!.slice("Bearer ".length));
+  });
+
+  test("the agent cannot start: one direct call with the stored login (renew, save the rotated token, post)", async () => {
+    const { fake, box, env } = await machine();
+    await loginByBinary(fake, box, env);
+    await stopAgent(box);
+    const noStart = { ...env, HOOK_AGENT_ENTRY: join(box.root, "missing-agent.js") };
+    const before = fake.grants(REFRESH_GRANT).length;
+    const r = await hook(noStart, sessionStart("aot-direct"));
+    expect(r.code).toBe(0);
+    expect(answered(r).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(fake.grants(REFRESH_GRANT).length).toBe(before + 1);
+    expect(fake.issued.access).toContain(seen[0]!.authorization!.slice("Bearer ".length));
+    expect(await box.agentUp()).toBe(false);
+    // The rotated refresh token is stored: the next direct call renews with it, not with the spent one.
+    expect((JSON.parse(await readFile(box.refreshFile, "utf8")) as { refresh_token: string }).refresh_token).toBe(fake.issued.refresh.at(-1)!);
+    expect(answered(await hook(noStart, sessionStart("aot-direct-2"))).hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(seen).toHaveLength(2);
+  });
+
+  test("the agent cannot start and nobody is logged in: {} with the notice once per session, and the server is not called", async () => {
+    const { box, env } = await machine();
+    const noStart = { ...env, HOOK_AGENT_ENTRY: join(box.root, "missing-agent.js") };
+    const session = sessionStart("aot-nologin");
+    expect(answered(await hook(noStart, session))).toEqual({ systemMessage: NOTICE });
+    expect(JSON.parse((await hook(noStart, session)).stdout)).toEqual({});
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe("e2e: the AOT binary, failures answer {} within the deadline", () => {
+  test("the server is down: {} fast, through the agent and through the direct call", async () => {
+    const { box, env } = await machine();
+    const down = { ...env, HOOK_URL: closedUrl() };
+    const agent = fakeAgent(box, { upstream: down.HOOK_URL });
+    const viaAgent = await hook(down, sessionStart("aot-down"));
+    expect(viaAgent.code).toBe(0);
+    expect(JSON.parse(viaAgent.stdout)).toEqual({});
+    expect(viaAgent.ms).toBeLessThan(1500);
+    expect(agent.requests).toHaveLength(1);
+    const direct = await hook({ ...down, HOOK_AUTH_ISSUER: undefined, HOOK_TOKEN: "static-token" }, sessionStart("aot-down-direct"));
+    expect(direct.code).toBe(0);
+    expect(JSON.parse(direct.stdout)).toEqual({});
+    expect(direct.ms).toBeLessThan(1500);
+  });
+
+  test("the agent never answers: {} at the deadline, not later", async () => {
+    const { box, env } = await machine();
+    fakeAgent(box, { delayMs: Infinity });
+    const r = await hook({ ...env, HOOK_SHIM_TIMEOUT_MS: "700" }, sessionStart("aot-timeout"));
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({});
+    expect(r.ms).toBeGreaterThanOrEqual(650);
+    expect(r.ms).toBeLessThan(2500);
+  });
+
+  test("the server answers too late for the direct call: {} at the deadline", async () => {
+    const { env } = await machine();
+    frontDelayMs = 5000;
+    const r = await hook({ ...env, HOOK_AUTH_ISSUER: undefined, HOOK_TOKEN: "static-token", HOOK_SHIM_TIMEOUT_MS: "700" }, sessionStart("aot-late"));
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({});
+    expect(r.ms).toBeLessThan(2500);
+  });
+
+  test("the exit code is 0 for an empty, a broken and a valid payload, with the server down", async () => {
+    const { env } = await machine();
+    const down = { ...env, HOOK_URL: closedUrl(), HOOK_AUTH_ISSUER: undefined, HOOK_TOKEN: "static-token" };
+    for (const input of ["", "not json", JSON.stringify(sessionStart("aot-exit"))]) {
+      const r = await hook(down, input);
+      expect(r.code).toBe(0);
+      expect(JSON.parse(r.stdout)).toEqual({});
+    }
+  });
+
+  test("a bad harness name is a usage error (exit 1), not a hook answer", async () => {
+    const r = await run(["hook", "Bad Name"], {}, "{}");
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("usage:");
+  });
+
+  test("HOOK_SHIM_FAIL=closed gives the shim's refusal for claude and codex", async () => {
+    const { env } = await machine();
+    const down = { ...env, HOOK_URL: closedUrl(), HOOK_AUTH_ISSUER: undefined, HOOK_TOKEN: "static-token", HOOK_SHIM_FAIL: "closed" };
+    for (const harness of ["claude", "codex"]) {
+      const input = JSON.stringify({ hook_event_name: "PreToolUse", session_id: `aot-closed-${harness}`, tool_name: "Bash", tool_input: { command: "ls" } });
+      const viaShim = await run(["--harness", harness], down, input, [process.execPath, shimPath]);
+      const viaBinary = await hook(down, input, harness);
+      expect(viaBinary.code).toBe(0);
+      expect(JSON.parse(viaBinary.stdout)).toEqual(JSON.parse(viaShim.stdout));
+      expect(answered(viaBinary).hookSpecificOutput?.permissionDecision).toBe("deny");
+    }
+  });
+});
+
+describe("e2e: the AOT binary, notices and secrets", () => {
+  test("not logged in: one notice per session for Claude (systemMessage), a new session gets its own", async () => {
+    const { box, env } = await machine();
+    fakeAgent(box, { notLoggedIn: true });
+    const session = sessionStart("aot-notice");
+    expect(answered(await hook(env, session))).toEqual({ systemMessage: NOTICE });
+    expect(JSON.parse((await hook(env, session)).stdout)).toEqual({});
+    expect(answered(await hook(env, sessionStart("aot-notice-other")))).toEqual({ systemMessage: NOTICE });
+  });
+
+  test("not logged in: Codex gets the notice on stderr at SessionStart only, once", async () => {
+    const { box, env } = await machine();
+    fakeAgent(box, { notLoggedIn: true });
+    const session = variant(fixture("codex", "SessionStart"), {}, `aot-notice-codex-${crypto.randomUUID()}`);
+    const first = await hook(env, session, "codex");
+    expect(first.stderr).toBe(`${NOTICE}\n`);
+    expect(JSON.parse(first.stdout)).toEqual({});
+    expect((await hook(env, session, "codex")).stderr).toBe("");
+  });
+
+  test("no token or login secret is in argv, environment or files of the hook, the agent it started, or the sandbox", async () => {
+    const { fake, box, env } = await machine();
+    await loginByBinary(fake, box, env);
+    await stopAgent(box);
+    const noStart = { ...env, HOOK_AGENT_ENTRY: join(box.root, "missing-agent.js") };
+    frontDelayMs = 2500;
+    const proc = Bun.spawn([binary, "hook", "claude"], { env: noStart, stdin: new TextEncoder().encode(JSON.stringify(sessionStart("aot-secrets"))), stdout: "pipe", stderr: "pipe" });
+    // Wait until the hook holds its token and the request is in flight at the server.
+    for (let i = 0; i < 400 && seen.length === 0; i++) await Bun.sleep(10);
+    expect(seen).toHaveLength(1);
+    const secrets = [...fake.issued.access, ...fake.issued.refresh];
+    const holders = processesWithEnv(box.runtimeDir);
+    expect(holders).toContain(proc.pid);
+    for (const pid of holders) {
+      const text = `${readFileSync(`/proc/${pid}/cmdline`, "latin1")}${readFileSync(`/proc/${pid}/environ`, "latin1")}`;
+      for (const secret of secrets) expect(text).not.toContain(secret);
+    }
+    const out = (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text());
+    await proc.exited;
+    for (const secret of secrets) expect(out).not.toContain(secret);
+    // The access token is nowhere on disk; the refresh token only in the 0600 store.
+    for (const file of await box.allFiles()) {
+      for (const access of fake.issued.access) expect(file.text).not.toContain(access);
+      if (file.path !== box.refreshFile) for (const refresh of fake.issued.refresh) expect(file.text).not.toContain(refresh);
+    }
+  });
+});
+
+/** The pids of processes whose environment holds this value (the hook, and an agent it started, share the sandbox's runtime dir). */
+function processesWithEnv(value: string): number[] {
+  const pids: number[] = [];
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
+    try {
+      if (readFileSync(`/proc/${name}/environ`, "latin1").includes(`XDG_RUNTIME_DIR=${value}`)) pids.push(Number(name));
+    } catch {
+      continue;
+    }
+  }
+  return pids;
+}
+
+describe("e2e: the bundle carries the binaries", () => {
+  test("the build gzips reproducibly, records platform and unpacked sha256/size, and the unpacked file runs", async () => {
+    const a = await buildBundle({ serial: 5, platforms: "linux-x64" });
+    const b = await buildBundle({ serial: 5, platforms: "linux-x64" });
+    try {
+      const path = join("bin", "linux-x64", "harness-hooks.gz");
+      const gz = await readFile(join(a.out, path));
+      expect(Buffer.compare(gz, await readFile(join(b.out, path)))).toBe(0);
+      expect(gz.subarray(0, 3)).toEqual(Buffer.from([0x1f, 0x8b, 0x08]));
+      expect(gz.readUInt32LE(4)).toBe(0);
+      const manifest = JSON.parse(await readFile(join(a.out, "manifest.json"), "utf8")) as { files: Record<string, unknown>[] };
+      const entry = manifest.files.find((f) => f.path === path)!;
+      const unpacked = Bun.gunzipSync(gz);
+      expect(entry).toMatchObject({ platform: "linux-x64", size: gz.length, unpacked_size: unpacked.length, unpacked_sha256: new Bun.CryptoHasher("sha256").update(unpacked).digest("hex") });
+      expect(manifest.files.filter((f) => "platform" in f)).toHaveLength(1);
+      const exe = join(a.root, "unpacked");
+      await Bun.write(exe, unpacked);
+      chmodSync(exe, 0o755);
+      const version = await run(["version"], {}, "", [exe]);
+      expect(version.stdout).toBe("harness-hooks 0.4.0+5\n");
+    } finally {
+      rmSync(a.root, { recursive: true, force: true });
+      rmSync(b.root, { recursive: true, force: true });
+    }
+  }, 120_000);
+});

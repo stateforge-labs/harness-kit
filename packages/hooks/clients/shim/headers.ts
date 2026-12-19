@@ -43,6 +43,8 @@ import {
   UTF8,
 } from "./headers-constants.ts";
 
+export { envClaimHeaders } from "./claims.ts";
+
 export type HeaderMap = Record<string, string>;
 
 export type HelperEnv = Pick<ShimEnv, "url" | "headersHelper" | "headersHelperTimeoutMs" | "headersCacheDir" | "envValues">;
@@ -236,13 +238,4 @@ export async function helperHeaders(env: HelperEnv, deadline: number): Promise<H
     else await forgetFile(file);
   }
   return headers;
-}
-
-export function envClaimHeaders(env: Pick<ShimEnv, "envHeaders" | "envValues">): HeaderMap {
-  const out: HeaderMap = {};
-  for (const [envName, claim] of Object.entries(env.envHeaders)) {
-    const value = env.envValues[envName];
-    if (value !== undefined && SHIM_ENV_VALUE_PATTERN.test(value)) out[`${EXTRA_HEADER_PREFIX}${claim}`] = value;
-  }
-  return out;
 }

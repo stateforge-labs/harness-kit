@@ -72,7 +72,7 @@ export function buildBundle(o: BundleOptions): string {
   const dir = temp("installer-bundle");
   rmSync(dir, { recursive: true });
   if (REAL_BUILD) {
-    run(["bun", BUILD_SCRIPT, "--out", dir, "--serial", String(o.serial), "--commit", "a".repeat(40)], { cwd: SERVER_DIR });
+    run(["bun", BUILD_SCRIPT, "--out", dir, "--serial", String(o.serial), "--commit", "a".repeat(40), "--platforms", "none"], { cwd: SERVER_DIR });
   } else {
     mkdirSync(dir, { recursive: true });
     const files: Record<string, string> = { "install.sh": readFileSync(INSTALL_SH, "utf8") };
