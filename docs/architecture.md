@@ -118,7 +118,8 @@ Each stage must give up before the one that called it, with a margin, or the cal
 | A layer's own work | 2000 ms | `LayerOptions.timeoutMs`, `PipelineOptions.timeoutMs`, `HOOK_MIDDLEWARE_TIMEOUT_MS` |
 | The service's pipeline (n `HOOK_MIDDLEWARE` layers + the built-in policy) | at most (n + 1) × `HOOK_MIDDLEWARE_TIMEOUT_MS`; with the defaults, n ≥ 2 already exceeds the shim's 5000 ms, so lower the layer timeout or raise the shim's | |
 | Shim (`HOOK_SHIM_TIMEOUT_MS`), plugin (`HOOK_PLUGIN_TIMEOUT_MS`) | 5000 ms | environment |
-| Install bundle's `run-shim.sh` (the entry point the Claude, Codex and OpenCode hooks run from the bundle) | No bound of its own: it reads `HOOK_RUNTIME` and `exec`s the shim, so the shim's timeout applies. With no usable runtime it prints `{}` and exits 0 at once. At `SessionStart` it starts the checksummed refresh fully detached (at most once a day once a refresh reached the server, and at most every 15 minutes while it does not) and does not wait for it, so the refresh adds no time to the hook | `client.env` (`HOOK_RUNTIME`), `HOOK_REFRESH_INTERVAL_S`, `HOOK_REFRESH_RETRY_S` |
+| Install bundle's compiled client (`harness-hooks hook`, the binary path) | The hook's own deadline (`HOOK_SHIM_TIMEOUT_MS`, 5000 ms): it asks the agent, starts it when down, falls back to one direct call, and always exits 0 with `{}` at worst. The agent's loopback relay (Claude http hooks) answers 200 `{}` on any upstream failure | |
+| Install bundle's `run-shim.sh` (the shim path: platforms without a binary, or events the matrix leaves on the shim) | No bound of its own: it reads `HOOK_RUNTIME` and `exec`s the shim, so the shim's timeout applies. With no usable runtime it prints `{}` and exits 0 at once. At `SessionStart` it starts the checksummed refresh fully detached (at most once a day once a refresh reached the server, and at most every 15 minutes while it does not) and does not wait for it, so the refresh adds no time to the hook | `client.env` (`HOOK_RUNTIME`), `HOOK_REFRESH_INTERVAL_S`, `HOOK_REFRESH_RETRY_S` |
 | Codex handler `timeout` | its own default | `hooks.json`; set it well above the shim's (a late Codex hook fails **open**) |
 | Claude Code | its own hook `timeout` (the installer writes 10 s); a non-2xx or unreachable http hook is non-blocking by default. PreToolUse goes over HTTP, not the shim, so `HOOK_SHIM_FAIL` does not cover it: fail-closed there is Claude's own `onFailure: "block"` (per its docs) | settings |
 | OpenCode | waits as long as the hook takes (75 s seen) | none; the plugin's timeout decides |
@@ -164,7 +165,7 @@ Each lives in `packages/hooks/src/adapters/<harness>/`: `adapter.ts`, `names.ts`
 
 | | Claude Code | Codex | OpenCode |
 | --- | --- | --- | --- |
-| Transport | HTTP hooks in settings; `packages/hooks/clients/shim` for SessionStart and Setup (cannot be http) | command hooks via `packages/hooks/clients/shim/hook-shim.ts --harness codex` | `packages/hooks/clients/opencode/plugin.ts` (in-process, POSTs) |
+| Transport | HTTP hooks in settings; `packages/hooks/clients/shim` for SessionStart and Setup (cannot be http). Installed clients: see [Transports](#transports-and-install-negotiation) | command hooks via `packages/hooks/clients/shim/hook-shim.ts --harness codex`. Installed clients: see [Transports](#transports-and-install-negotiation) | `packages/hooks/clients/opencode/plugin.ts` (in-process, POSTs) |
 | Events | 33 | 14 | 15 (6 hooks, 9 lifecycle events) |
 | Event name in the body | `hook_event_name` | `hook_event_name` | `hook_event_name` set by the plugin (`tool.execute.before`) |
 | Spawn tool | `Agent` (`subagent_type`, `model`) | `collaborationspawn_agent` (`message`; model unresolved) | `subagent` (`prompt`, optional `model`) |
@@ -452,7 +453,7 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
   listener on `127.0.0.1:<free port>/callback`. On success it stores the refresh token, starts the agent if it is not running, and prints
   `logged in` and the user name. It never prints a token. `harness-hooks status` reports the user and the minutes left, and
   `harness-hooks logout` deletes the refresh token and stops the agent. The bootstrap runs the first login itself, with no helper.
-- **Agent** (`harness-hooks agent`, in the foreground; the shim starts it detached): it holds the access token in memory only. It refreshes
+- **Agent** (`harness-hooks agent`, in the foreground; the shim or the binary's `hook` command starts it detached): it holds the access token in memory only. It refreshes
   when the token has under 120 s left, stores whatever refresh token comes back, and exits after `HOOK_AGENT_IDLE_S` (default 28800 s) with
   no request. It listens on `agent.sock` (mode 0600) in a socket directory that must be 0700, owned by the user:
   `$XDG_RUNTIME_DIR/harness-hooks/` when `XDG_RUNTIME_DIR` is set and absolute, else `${TMPDIR:-/tmp}/harness-hooks-<uid>/`. It refuses to start
@@ -463,7 +464,19 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
   `{"issuer","client_id","refresh_token"}`. `HOOK_TOKEN_STORE=file|keyring` forces one. On macOS the secret goes to `security -i` on stdin, never argv.
 - **Socket protocol** (one newline-delimited JSON request per connection): `token` returns `{"ok":true,"authorization":"Bearer <jwt>","exp"}`
   or `{"ok":false,"reason":"not_logged_in"|"refresh_failed"}`; `status` returns the user and `exp`; `set` takes the tokens from a login;
-  `forget` drops the access token, so the next `token` refreshes (the shim sends it after a 401 or 403); `stop` exits the agent.
+  `forget` drops the access token, so the next `token` refreshes (the shim sends it after a 401 or 403); `stop` exits the agent; `hook` (G13)
+  relays one hook: `{"op":"hook","harness","body","headers"}` goes in (one line up to 8 MiB; the other ops keep 64 KiB), the agent posts
+  `POST <HOOK_URL>/hook/<harness>` with the fresh token over one kept-alive connection, and `{"ok":true,"status","body"}` or
+  `{"ok":false,"reason"}` comes back. Only `x-hook-*` claim headers with a safe value are forwarded. The agent never sends the token to a URL
+  that is not https or loopback (`insecure_url`). A hook resets the idle timer.
+- **Relay listener** (G13): with `HOOK_RELAY_PORT` set and a regular 0600 key file of this user, the agent also listens on `127.0.0.1:<port>`
+  for Claude Code's http hooks. `POST /hook/<harness>` only (other methods 405, other paths 404, no CORS headers); a request is refused with 403
+  and no body unless the header `x-harness-hooks-key` equals the key (constant-time compare), `Host` is exactly `127.0.0.1:<port>`, and there is no
+  `Origin` header. On Linux the peer's uid is read once per connection from `/proc/net/tcp` and `/proc/net/tcp6`, and a connection from another
+  user is closed; other systems rely on the key. The body limit is 8 MiB. Whatever goes wrong upstream, the answer is 200 with the fallback
+  (`{}`, or fail-closed when configured), because a non-2xx would show as a hook error in Claude Code; the login notice goes out as `systemMessage`,
+  once per session. With no port, a bad key file or a port in use, there is no listener and `harness-hooks status` says why. The token never
+  reaches the hook file or the harness: the file holds the relay key, which is useless without a process running as the user on that host.
 - **Shim order**: `HOOK_HEADERS_HELPER` from the process environment if set (developer install only); else the agent; else a static
   `HOOK_TOKEN` only in the loopback developer setup. With no token the hook answers its fallback and shows one notice per harness session
   (`harness-hooks: not logged in; run 'harness-hooks login'`; `harness-hooks: login unavailable (<reason>)` when a login would not help), then never
@@ -471,7 +484,7 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
 - **Fail open**: the login, the agent and the refresh never block a hook. The access token goes to the gateway as `authorization: Bearer`
   and nowhere else; no token or identity is written to `client.env`, the plugin, the settings or the log.
 - **Install**: `install.sh` takes `--issuer <url>` (required) and `--client-id` (default `mcp-gateway`), writes `HOOK_AUTH_ISSUER` and
-  `HOOK_AUTH_CLIENT_ID` to `client.env`, and links `~/.local/bin/harness-hooks`. With `--login-file <f>` it runs
+  `HOOK_AUTH_CLIENT_ID` to `client.env`, and links `~/.local/bin/harness-hooks` (to the compiled binary, or the sh wrapper on the shim path). With `--login-file <f>` it runs
   `harness-hooks login --import <f>` after the swap; the file is the bootstrap's 0600 token response, and the import deletes it. A swap (and a
   rollback) stops a running agent, so the next hook starts the one of the new bundle.
 - **Test seams**: `HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE` and `HOOK_KEYRING_TOOL` work only with `HOOK_TEST_SEAMS=1`, from the process environment
@@ -497,8 +510,14 @@ Machines without a checkout get the eng hook set from the server. The bundle is 
 its rejected options are in [ADR 0006](decisions/0006-the-server-distributes-its-own-clients-and-authentik-authenticates-every-caller.md)
 and [plan G11](plans/g11-install-endpoint/plan.md).
 
-- **Build** (`packages/hooks-server/scripts/build-install.ts --out <dir> [--serial N] [--commit SHA]`) writes:
-  - `install.sh`, `shim/run-shim.sh` and `shim/hook-shim.mjs` (one bundled file, the same shim as the library's);
+- **Build** (`packages/hooks-server/scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--platforms <list>|none]`) writes:
+  - `install.sh`, `install/helper.mjs` (the install helper for a client without the binary), `shim/run-shim.sh` and `shim/hook-shim.mjs` (one bundled file, the same shim as the library's);
+  - `bin/<platform>/harness-hooks.gz` for `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64` (`--platforms` picks a subset, `none` skips them): the
+    multi-call client compiled by `scripts/lib/compile-binary.ts` with the pinned Bun, `bun build --compile --splitting --bytecode --format esm --minify
+    --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target bun-<os>-<arch>`, then `gzip -9`. The two darwin files get an ad-hoc code
+    signature (`scripts/lib/sign-darwin.ts`, the pinned `rcodesign`; no secret, no notarisation), because Apple Silicon refuses a binary whose signature
+    no longer matches its bytes. The four files make the bundle about 184 MB, so the image carries it and the server serves only the client's platform;
+  - `bin/harness-hooks` (the sh wrapper of the shim path) and `agent/harness-hooks.mjs` (the agent bundle the wrapper runs);
   - `opencode/harness-hooks.js` (the OpenCode plugin bundle) and `opencode/loader.js` (a fail-open loader that imports `current`'s bundle inside
     `try`, and registers nothing on any error);
   - `codex/hooks.json.tmpl`: the five eng events, each running `sh <STATE>/current/shim/run-shim.sh codex <Event>`, with `@STATE@` as the
@@ -516,32 +535,41 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   git when `CI_COMMIT_SHA` and `SOURCE_DATE_EPOCH` are set; the CI bun image has none. No zip: plain files, so nothing depends on an execute bit.
 - **No signature.** Nothing signs the bundle, and CI has no signing job and no signing key. Images from `main` and from tags carry the same
   bundle. The gateway's Authentik check covers every download, and the sha256 and size in the manifest catch a corrupt one (ADR 0006).
+- **Negotiate**: see [Transports and install negotiation](#transports-and-install-negotiation). `manifest.json` stays as it was for G11 clients, and
+  gains `platform` on binary entries and `unpacked_sha256` and `unpacked_size` on `.gz` entries.
 - **Serve**: with `HOOK_INSTALL_DIR` set (the image bakes the bundle at `/app/install`), hooks-server answers `GET` and `HEAD` on
   `/install/<path>` for the manifest's paths and the manifest. Unset, `/install` answers 404 and nothing else changes. It
   checks every file against the manifest at start; on a mismatch or a missing bundle it logs one error and answers 404 on `/install`, while
-  `/hook` keeps working. `ETag` is the sha256 (`If-None-Match` gets 304). Every file has `cache-control: private, no-cache`: the paths need the gateway's JWT and
+  `/hook` keeps working. The binaries are not held in memory: their sha256 is checked once at load, streamed, and they are served from disk. `ETag` is the sha256 (`If-None-Match` gets 304). Every file has `cache-control: private, no-cache`: the paths need the gateway's JWT and
   stay the same across serials, so no shared cache may keep them and every client revalidates. The server reads no credential on this route. Behind the gateway the route is `/hooks/install/`.
 - **Check** (`install.sh`, the bootstrap, the refresh and the tests): each file's sha256 and size must match the manifest; the bootstrap checks
   `install.sh` the same way before it runs it. A serial lower than the installed one is refused unless `--allow-downgrade`.
-- **Install** (`install.sh`, flags in plan G11.6) writes `$STATE/versions/<serial>/`, swaps `$STATE/current` and `$STATE/previous` with
+- **Install** (`install.sh`, flags in plan G11.6) detects the platform and harness versions, asks the server for its manifest (below), writes `$STATE/versions/<serial>/`, swaps `$STATE/current` and `$STATE/previous` with
   `ln -s` and `mv -T`, and writes `$CONF/client.env`. The swap is atomic only with `mv -T` (GNU coreutils). Where `mv` has no `-T` (macOS
   without coreutils) the script falls back to `ln -sfn`, which is not atomic: a hook that runs in that gap finds no `current` and answers
   `{}` (fail-open). Every write is a temp file plus a rename. A harness config that differs from what the
   installer would write is printed and left alone. It never writes `~/.claude/settings.json` unless `--claude-config-dir <dir>` names a
   directory, and then only when that file is absent or a regular file without the keys.
+  It also renders what depends on the transports and the key, outside the bundle: `$STATE/rendered/claude-marketplace/` (directory 0700, files
+  0600; plugin version `<bundle version>-<12 hex of the sha256 of hooks.json>`), `$CODEX_HOME/hooks.json` and the OpenCode files. It makes
+  `$CONF/relay.key` once (64 hex characters, 0600, never printed), picks `HOOK_RELAY_PORT` (kept if set, else the first free port from
+  `41000 + (uid % 2000) * 8` upward) and records the query it sent in `$STATE/negotiated`. A Claude settings entry that is exactly what a pre-G13
+  install wrote (`$STATE/current/claude-marketplace`) moves to the rendered marketplace; any other `harness-hooks` entry is left alone and the block is printed.
 - **Client config** (`$CONF/client.env`, `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks/`, override `HOOK_CLIENT_ENV`): lines `KEY=value`,
   never sourced and never shell-expanded. The keys read are `HOOK_URL`, `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`, `HOOK_AUTH_SCOPE`,
-  `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS`, `HOOK_PLUGIN_TIMEOUT_MS` and `HOOK_RUNTIME`. A file that is a symlink, not owned by the
+  `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS`, `HOOK_PLUGIN_TIMEOUT_MS`, `HOOK_RUNTIME` (shim path), and `HOOK_BIN` and `HOOK_RELAY_PORT` (binary path). A file that is a symlink, not owned by the
   user, or writable by a group or others (or in such a directory) is ignored. The process environment wins over the file. There is no token
   key and no identity key; `HOOK_HEADERS_HELPER` is ignored in the file ([Agent and login](#agent-and-login)).
 - **Client version**: `clientVersion()` in `packages/hooks/src/env.ts` returns the build-time `__HARNESS_HOOKS_VERSION__` (`<version>+<serial>`),
   else `<package version>+dev`. The shim and the plugin send it as `x-hook-client: harness-hooks/<clientVersion()>`. The server logs
   `client_version` and `client_skew` (true when the major or minor differs from the server's package version), both allowlisted.
-- **Shell entry points**: `run-shim.sh <harness> <Event>` reads `HOOK_RUNTIME` (environment first, then `client.env`, parsed with `sed` and
+- **Entry points.** On the binary path the harness runs `$STATE/current/bin/harness-hooks hook <harness> <Event>` (`HOOK_BIN` records it), or posts to the
+  loopback relay. On the shim path: `run-shim.sh <harness> <Event>` reads `HOOK_RUNTIME` (environment first, then `client.env`, parsed with `sed` and
   a read loop), then `exec`s `"$HOOK_RUNTIME" <dir>/hook-shim.mjs --harness <harness>`. With no usable runtime it prints `{}`, touches
   `$STATE/no-runtime` and exits 0; `--check` reports that marker. `install.sh` records the runtime's absolute path when it runs, because a
   harness's `PATH` may not have it.
-- **Refresh**: `run-shim.sh` on `SessionStart`, and the OpenCode plugin on `setup`, start `sh "$STATE/current/install.sh" --refresh
+- **Refresh**: `install.sh --refresh` detects the harness versions again and asks the server again, so a new Claude Code, Codex or OpenCode version or a
+  new matrix changes the transports and the files, and a changed query or a new serial applies. The automatic trigger is `run-shim.sh` on `SessionStart` and the OpenCode plugin on `setup`; the compiled client has none, so a machine whose hooks are all `http`, `aot` and no OpenCode refreshes only when you run `install.sh --refresh --apply`. The trigger starts `sh "$STATE/current/install.sh" --refresh
   --apply --quiet` when `$STATE/refresh.stamp` is missing or older than 24 h (`HOOK_REFRESH_INTERVAL_S` overrides the 86400 s) and
   `$STATE/refresh.attempt` is missing or older than 15 min (`HOOK_REFRESH_RETRY_S`, 900 s). The trigger touches only `refresh.attempt`;
   `install.sh --refresh` touches `refresh.stamp` once the server answered the manifest request, so a server that is down is tried again
@@ -553,6 +581,43 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
 - **Trust**: the gateway's JWT check is the only authentication, and it covers every download. The manifest and the files come from the
   same server, so a compromised server, repository or CI can serve any client; the checksums only catch a corrupt download (ADR 0006,
   threat boundary).
+
+### Transports and install negotiation
+
+A hook is slow when the client starts a runtime and a TLS connection for every call (about 61-64 ms per hook through the shim, measured). G13 moves the
+work into one long-lived agent and one compiled client (study `docs/research/studies/2026-12-18-hook-client-latency/`; plan and contract in
+[`docs/plans/g13-fast-hook-client/`](plans/g13-fast-hook-client/plan.md)).
+
+**The matrix** (`packages/hooks/src/capabilities/matrix.ts`, exported as `MATRIX` and `choose`) is the one place for harness facts. A row is one harness, a set of
+events and a transport, with its minimum and checked version, its doc source and access date, how the token gets in, what the harness does on failure and the
+measured or derived latency. `choose` takes the platform and the harness versions and, per event, returns the first row (in order of preference) whose version fits and whose
+transport is possible: `http` and `aot` need a binary for the platform, `shim` always works, `plugin` is OpenCode's.
+
+| Harness | Events | Transport | Failure |
+| --- | --- | --- | --- |
+| Claude Code (2.1.353 checked) | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http` to the agent's loopback listener, `timeout` 5 | non-blocking, fails open |
+| Claude Code | `SessionStart` | `aot`: `harness-hooks hook claude SessionStart` | exit 0 with `{}` |
+| Codex (0.177.4 checked) | every eng event | `aot` | exit 0 with `{}` |
+| OpenCode (1.18.30 checked) | plugin hooks | `plugin`, in process, unchanged | the plugin returns null |
+| every harness | every event | `shim`: the last resort for an unknown platform or a version older than the rows | `{}`, or fail-closed with `HOOK_SHIM_FAIL=closed` |
+
+**The route.** `GET /install/manifest?os=<linux|darwin>&arch=<x64|arm64>&claude=<v>&codex=<v>&opencode=<v>` (JSON, `schema: 2`) and `GET /install/manifest.txt?...`
+(the same query; one record per line, which `install.sh` parses with `case` patterns, so it needs no JSON parser). A harness that is absent is left out. A version
+must match `^[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.]+)?$` and be at most 40 characters, and a repeated or bad value gives 400. An unknown OS or CPU, or a bundle built
+without that platform's binary, gives `platform: null` (`platform none`): the shim for everything. The answer holds the platform, a sha256 of the matrix rows used, a
+transport and row id per harness and event, and only the files this client needs (the platform's binary, or without one the install helper and the agent bundle;
+the shim files only when an event uses the shim; the plugin, template and Codex files only for a harness that is present), each with sha256 and size, and for a `.gz` the
+sha256 and size after unpacking. It has the same authentication and cache rules as the rest of `/install`. The code is `packages/hooks/src/endpoint/negotiate.ts`.
+
+**Server-Timing.** Every hook answer carries `Server-Timing: total;dur=<ms, 2 decimals>`, and `policy;desc="hit"|"miss";dur=<ms>` when the policy middleware looked
+up a policy for the request (`packages/hooks/src/endpoint/timing.ts`). The server itself is unchanged: it adds about 0.2 ms to a request.
+
+**The compiled client** (`packages/hooks/clients/bin/main.ts`) has these commands: `hook <harness> [<Event>]` (stdin payload, stdout answer, always exit 0), `agent`, `login`,
+`logout`, `status` (as in G12; `status` adds the relay line), `install-helper <cmd>` (the JSON work `install.sh` needs, which replaces `helper.mjs`) and `version`. The `hook`
+path uses Bun-native I/O only (`Bun.stdin.text()`, `Bun.write(Bun.stdout)`, `Bun.connect({ unix })`) and loads everything else with `import()` when another command
+runs; a `process.stdout`, `node:net` or `zod` import on that path costs 15-20 ms. If the agent is down, `hook` starts `<self> agent` detached under the start lock and
+retries until the deadline minus a direct budget (at most 1500 ms, at most half the timeout); with no agent by then it makes one direct call in process with the stored login.
+The client sends the claim headers from `ENG_PROJECT` and `ENG_AGENT_ROLE` (`HOOK_SHIM_ENV_HEADERS`). It never holds the token in argv or its environment.
 
 ## Unresolved (kept, with what would settle each)
 
