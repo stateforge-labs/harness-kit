@@ -16,7 +16,7 @@ async function answer(line: string): Promise<string> {
   if (req.op === "token") return JSON.stringify({ ok: true, authorization: FAKE });
   if (req.op === "hook") {
     const res = await fetch(`${hookUrl}/hook/${req.harness}`, { method: "POST", headers: { "content-type": "application/json", authorization: FAKE }, body: req.body });
-    return JSON.stringify({ status: res.status, body: await res.text() });
+    return JSON.stringify({ ok: true, status: res.status, body: await res.text() });
   }
   return JSON.stringify({ ok: false, reason: "bad_op" });
 }
