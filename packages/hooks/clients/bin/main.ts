@@ -1,0 +1,29 @@
+// harness-hooks: the multi-call binary (contract C3). `hook` is the fast path and loads nothing else; the other commands are imported
+// when they run. Compile: bun build --compile --bytecode --format esm --minify ... (packages/hooks-server/scripts/build-install.ts).
+import { clientVersion } from "../../src/env.ts";
+import { runHook } from "./hook.ts";
+import { CLI_COMMANDS, Command, EXIT_OK, EXIT_USAGE, HARNESS_PATTERN, PRODUCT, USAGE } from "./constants.ts";
+
+const [command = "", ...rest] = process.argv.slice(2);
+
+if (command === Command.Hook) {
+  const [harness = ""] = rest;
+  if (!HARNESS_PATTERN.test(harness)) {
+    await Bun.write(Bun.stderr, `${USAGE}\n`);
+    process.exit(EXIT_USAGE);
+  }
+  await Bun.write(Bun.stdout, `${await runHook(harness)}\n`);
+  process.exit(EXIT_OK);
+} else if (command === Command.Version || command === "--version") {
+  await Bun.write(Bun.stdout, `${PRODUCT} ${clientVersion()}\n`);
+  process.exit(EXIT_OK);
+} else if (command === Command.InstallHelper) {
+  const { runInstallHelper } = await import("../install/helper.ts");
+  process.exit(await runInstallHelper(rest));
+} else if (CLI_COMMANDS.has(command) || command === "" || command === "--help" || command === "help") {
+  // The CLI reads process.argv itself and exits when it is done.
+  await import("../agent/cli.ts");
+} else {
+  await Bun.write(Bun.stderr, `${PRODUCT}: unknown command: ${command}\n`);
+  process.exit(2);
+}

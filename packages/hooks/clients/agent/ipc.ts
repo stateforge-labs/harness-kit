@@ -9,6 +9,8 @@ import type { AuthSettings } from "./settings.ts";
 
 const REQUEST_TIMEOUT_MS = 20_000;
 const START_TIMEOUT_MS = 5000;
+/** Bun names the files inside a compiled executable like this. */
+const COMPILED_PREFIX = "/$bunfs/";
 
 /** One request, one answer, on the agent's socket. Rejects when no agent answers. */
 export function ask(dir: string, request: Record<string, unknown>, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Record<string, unknown>> {
@@ -57,7 +59,9 @@ export async function ensureAgent(dir: string, settings: Pick<AuthSettings, "iss
     if (mine && !(await agentRunning(dir))) {
       const script = process.argv[1];
       if (script === undefined) throw new Error("cannot tell which file starts the agent");
-      const child = spawn(process.execPath, [...process.execArgv, script, "agent", "--issuer", settings.issuer, "--client-id", settings.clientId, ...(options.refreshAtStart === false ? ["--no-refresh"] : [])], { detached: true, stdio: "ignore", env: process.env });
+      // A compiled binary is its own program (`<self> agent`); a script is started again with its runtime.
+      const self = script.startsWith(COMPILED_PREFIX) ? [] : [...process.execArgv, script];
+      const child = spawn(process.execPath, [...self, "agent", "--issuer", settings.issuer, "--client-id", settings.clientId, ...(options.refreshAtStart === false ? ["--no-refresh"] : [])], { detached: true, stdio: "ignore", env: process.env });
       emitter(child).on("error", () => undefined);
       child.unref();
     }

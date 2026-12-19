@@ -1,18 +1,24 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ENG_HOOKS, HOOK_TIMEOUT_S } from "./lib/client-config.ts";
+import { BINARY_ENTRY, BINARY_TARGETS, compileBinary, VERSION_DEFINE } from "./lib/compile-binary.ts";
 
-// Build the install bundle that hooks-server serves under /install/: bun scripts/build-install.ts --out <dir> [--serial N] [--commit SHA]
+// Build the install bundle that hooks-server serves under /install/: bun scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--platforms <list>|none]
+// --platforms picks the compiled binaries (default: all of linux-x64, linux-arm64, darwin-arm64, darwin-x64; comma-separated; `none` for a bundle for tests that do not run them).
 // built_at is SOURCE_DATE_EPOCH, else the commit time. Two builds of one commit, serial and time give byte-equal files. The bundle is not signed: the gateway authenticates every download, and the manifest sha256 values guard against a corrupt one.
 
-const Flag = { Out: "--out", Serial: "--serial", Commit: "--commit" } as const;
+const Flag = { Out: "--out", Serial: "--serial", Commit: "--commit", Platforms: "--platforms" } as const;
+const NO_PLATFORMS = "none";
 const NAME = "harness-hooks";
 const OWNER = "stateforge-labs";
 const MANIFEST = "manifest.json";
 const STATE_PLACEHOLDER = "@STATE@";
-const VERSION_DEFINE = "__HARNESS_HOOKS_VERSION__";
+const BINARY_NAME = "harness-hooks";
+const GZIP_LEVEL = 9;
+const SOURCE_CONDITION = "stateforge-source";
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 
 const repo = resolve(import.meta.dir, "..", "..", "..");
@@ -71,7 +77,7 @@ async function bundle(entry: string): Promise<string> {
     root: repo,
     target: "node",
     format: "esm",
-    conditions: ["stateforge-source"],
+    conditions: [SOURCE_CONDITION],
     define: { [VERSION_DEFINE]: JSON.stringify(clientVersion) },
   });
   if (!result.success || result.outputs.length !== 1) return fail(`bundling ${entry} failed: ${result.logs.map(String).join("; ")}`);
@@ -79,7 +85,21 @@ async function bundle(entry: string): Promise<string> {
 }
 
 const files = new Map<string, string | Buffer>();
+const platforms = new Map<string, { platform: string; unpackedSha256: string; unpackedSize: number }>();
 const add = (path: string, content: string | Buffer): void => void files.set(path, content);
+const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+/** Compiles the multi-call binary for one platform and returns it gzipped (level 9, no name, mtime 0: the same input gives the same bytes). */
+async function compilePlatform(platform: string, target: string, scratch: string): Promise<{ gz: Buffer; unpacked: Uint8Array }> {
+  const outfile = join(scratch, platform, BINARY_NAME);
+  try {
+    await compileBinary(target, outfile, clientVersion);
+  } catch (error) {
+    return fail((error as Error).message);
+  }
+  const unpacked = new Uint8Array(await readFile(outfile));
+  return { gz: Buffer.from(Bun.gzipSync(unpacked, { level: GZIP_LEVEL })), unpacked };
+}
 const copy = async (path: string, source: string): Promise<void> => add(path, await readFile(source));
 
 if (!existsSync(sources.installSh)) fail(`${sources.installSh} is missing`);
@@ -92,6 +112,21 @@ await copy("opencode/loader.js", sources.loader);
 await copy("bin/harness-hooks", sources.wrapper);
 if (!existsSync(sources.agent)) fail(`${sources.agent} is missing`);
 add("agent/harness-hooks.mjs", await bundle(sources.agent));
+
+if (!existsSync(BINARY_ENTRY)) fail(`${BINARY_ENTRY} is missing`);
+const platformArg = option(Flag.Platforms);
+const chosen = platformArg === undefined ? Object.keys(BINARY_TARGETS) : platformArg === NO_PLATFORMS ? [] : platformArg.split(",");
+for (const name of chosen) if (!(name in BINARY_TARGETS)) fail(`${Flag.Platforms}: unknown platform "${name}" (known: ${Object.keys(BINARY_TARGETS).join(", ")}, or ${NO_PLATFORMS})`);
+const scratch = await mkdtemp(join(tmpdir(), "build-install-"));
+const started = Date.now();
+const compiled = await Promise.all(chosen.map(async (platform) => ({ platform, ...(await compilePlatform(platform, BINARY_TARGETS[platform as keyof typeof BINARY_TARGETS], scratch)) })));
+await rm(scratch, { recursive: true, force: true });
+for (const { platform, gz, unpacked } of compiled) {
+  const path = `bin/${platform}/${BINARY_NAME}.gz`;
+  add(path, gz);
+  platforms.set(path, { platform, unpackedSha256: sha256(unpacked), unpackedSize: unpacked.length });
+}
+console.log(`build-install: compiled ${compiled.length} binaries in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 
 const codexHooks: Record<string, unknown[]> = {};
 const claudeHooks: Record<string, unknown[]> = {};
@@ -118,13 +153,19 @@ await copy(`${plugin}/shim/run-shim.sh`, sources.runShim);
 
 if (existsSync(out) && readdirSync(out).length > 0 && !existsSync(join(out, MANIFEST))) fail(`${out} is not empty and holds no ${MANIFEST}; refusing to clear it`);
 await rm(out, { recursive: true, force: true });
-const entries: { path: string; sha256: string; size: number }[] = [];
+const entries: { path: string; sha256: string; size: number; platform?: string; unpacked_sha256?: string; unpacked_size?: number }[] = [];
 for (const [path, content] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
   const target = join(out, path);
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, content);
   const bytes = Buffer.from(content);
-  entries.push({ path, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length });
+  const binary = platforms.get(path);
+  entries.push({
+    path,
+    sha256: sha256(bytes),
+    size: bytes.length,
+    ...(binary ? { platform: binary.platform, unpacked_sha256: binary.unpackedSha256, unpacked_size: binary.unpackedSize } : {}),
+  });
 }
 await writeFile(
   join(out, MANIFEST),

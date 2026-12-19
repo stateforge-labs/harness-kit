@@ -166,12 +166,12 @@ describe("e2e: build-install", () => {
     await mkdir(noGit);
     const env = { PATH: noGit, BUN_OPTIONS: "--conditions=stateforge-source", CI_PIPELINE_IID: "41", CI_COMMIT_SHA: "ab".repeat(20) };
     const script = join(import.meta.dir, "..", "..", "scripts", "build-install.ts");
-    const built = await run([process.execPath, script, "--out", join(root, "out")], "", { ...env, SOURCE_DATE_EPOCH: "1800000000" });
+    const built = await run([process.execPath, script, "--out", join(root, "out"), "--platforms", "none"], "", { ...env, SOURCE_DATE_EPOCH: "1800000000" });
     expect(built.stderr).toBe("");
     expect(built.code).toBe(0);
     const manifest = JSON.parse(await readFile(join(root, "out", "manifest.json"), "utf8")) as { serial: number; commit: string; built_at: string };
     expect(manifest).toMatchObject({ serial: 41, commit: "ab".repeat(20), built_at: "2027-01-15T08:00:00Z" });
-    const unset = await run([process.execPath, script, "--out", join(root, "out2")], "", env);
+    const unset = await run([process.execPath, script, "--out", join(root, "out2"), "--platforms", "none"], "", env);
     expect(unset.code).toBe(2);
     expect(unset.stderr).toContain("SOURCE_DATE_EPOCH");
     expect(unset.stderr).not.toContain("Executable not found");
