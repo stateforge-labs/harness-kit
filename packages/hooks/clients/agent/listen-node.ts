@@ -43,7 +43,7 @@ export function listenNode(target: ListenTarget, handler: ConnHandler): Promise<
   return new Promise((resolve, reject) => {
     emitter(server).once("error", reject);
     const previous = "unix" in target ? process.umask(target.umask) : undefined;
-    const done = (): void => resolve({ stop: () => (server.close(), open.forEach((s) => s.destroy())) });
+    const done = (): void => resolve({ drain: () => void server.close(), stop: () => (server.close(), open.forEach((s) => s.destroy())) });
     if ("unix" in target) server.listen(target.unix, done);
     else server.listen(target.port, target.hostname, done);
     if (previous !== undefined) process.umask(previous);

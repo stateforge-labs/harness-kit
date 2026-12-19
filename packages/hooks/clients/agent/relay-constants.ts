@@ -54,6 +54,10 @@ export const RELAY = {
   HeadLimitBytes: 16 * 1024,
   /** The whole header block must arrive within this long of its first byte (a client that drips it is cut). */
   HeadDeadlineMs: 10_000,
+  /** At most this many open connections: a flood from another user costs a refusal, not the agent's memory and CPU (F2). */
+  MaxConnections: 32,
+  /** The whole body must arrive within this long of its head (a client that drips it is cut, F3). */
+  BodyDeadlineMs: 30_000,
   PeerCheckOff: "off",
   ProcTcp: "/proc/net/tcp",
   ProcTcp6: "/proc/net/tcp6",

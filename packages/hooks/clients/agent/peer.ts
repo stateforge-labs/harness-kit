@@ -51,6 +51,14 @@ export function uidOfConnection(table: string, local: Endpoint, remote: Endpoint
 // Read off the event loop: the kernel builds /proc/net/tcp row by row, which takes ~15 ms on a host with 1500 sockets.
 const readTable = (path: string): Promise<string> => readFile(path, "utf8").catch(() => "");
 
+/** One read of both tables is shared by the connections that arrive within this long (a flood costs one read, not one per connection). */
+const TABLE_CACHE_MS = 5;
+let cached: { at: number; tables: Promise<string[]> } | undefined;
+function tables(maxAgeMs: number): { at: number; tables: Promise<string[]> } {
+  if (cached === undefined || Date.now() - cached.at > maxAgeMs) cached = { at: Date.now(), tables: Promise.all([RELAY.ProcTcp, RELAY.ProcTcp6].map(readTable)) };
+  return cached;
+}
+
 /** The ends of a TCP connection as a Bun or a Node socket reports them (the relay listens on loopback only, so the local address is known). */
 export interface PeerSocket {
   remoteAddress?: string;
@@ -65,9 +73,17 @@ export async function peerIsSelf(socket: PeerSocket): Promise<boolean> {
   if (remoteAddress === undefined || remotePort === undefined || localPort === undefined || self === undefined) return false;
   const peer = { address: remoteAddress.replace(IPV4_MAPPED, ""), port: remotePort };
   const server = { address: RELAY.Host, port: localPort };
-  for (const path of [RELAY.ProcTcp, RELAY.ProcTcp6]) {
-    const uid = uidOfConnection(await readTable(path), peer, server);
-    if (uid !== undefined) return uid === self;
-  }
-  return false;
+  const find = async (read: { tables: Promise<string[]> }): Promise<number | undefined> => {
+    for (const table of await read.tables) {
+      const uid = uidOfConnection(table, peer, server);
+      if (uid !== undefined) return uid;
+    }
+    return undefined;
+  };
+  const started = Date.now();
+  const shared = tables(TABLE_CACHE_MS);
+  let uid = await find(shared);
+  // A connection that is newer than the shared read is not in it: read again, once.
+  if (uid === undefined && shared.at < started) uid = await find(tables(-1));
+  return uid !== undefined && uid === self;
 }

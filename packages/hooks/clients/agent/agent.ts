@@ -23,6 +23,10 @@ const RETRY_AFTER_FAILURE_MS = 5000;
 const RELOAD_INTERVAL_MS = 2000;
 const REQUEST_LIMIT_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 5000;
+const OP_PREFIX_BYTES = 256;
+/** Shutdown waits this long for requests in flight, then this long for their answers to leave the socket. */
+const DRAIN_MS = 2000;
+const DRAIN_FLUSH_MS = 20;
 const SOCKET_MODE = 0o600;
 /** The socket file is created with no group or other access (0o600 once the process umask is added). */
 const SOCKET_UMASK = 0o177;
@@ -171,6 +175,15 @@ class Agent {
     process.stderr.write(`harness-hooks agent: the rotated refresh token could not be stored (${why}); the agent keeps it in memory, and after a restart 'harness-hooks login' is needed\n`);
   }
 
+  /** Requests being answered (op socket and relay): shutdown lets them finish. */
+  private active = 0;
+
+  /** Resolves when no request is being answered, or after `maxMs`. */
+  async quiet(maxMs: number): Promise<void> {
+    const end = Date.now() + maxMs;
+    while (this.active > 0 && Date.now() < end) await sleep(10);
+  }
+
   armIdle(): void {
     clearTimeout(this.idle);
     this.idle = setTimeout(this.stop, this.idleMs);
@@ -233,6 +246,15 @@ class Agent {
   }
 
   async handle(request: unknown): Promise<Record<string, unknown>> {
+    this.active += 1;
+    try {
+      return await this.dispatch(request);
+    } finally {
+      this.active -= 1;
+    }
+  }
+
+  private async dispatch(request: unknown): Promise<Record<string, unknown>> {
     if (!isObject(request)) return { ok: false, reason: "bad_request" satisfies Reason };
     switch (request.op) {
       case "token":
@@ -268,6 +290,7 @@ class Agent {
   /** Posts a hook to the hook server with a fresh token (one kept-alive connection). Never throws. */
   async forward(request: HookRequest): Promise<Record<string, unknown>> {
     this.armIdle();
+    this.active += 1;
     try {
       if (!isSecureUrl(this.hookConfig.url)) return { ok: false, reason: HookReason.InsecureUrl };
       if ((await this.firstHookWait()) === "warming") return { ok: false, reason: HookReason.Warming };
@@ -286,6 +309,7 @@ class Agent {
       if (sent.ok) return { ok: true, status: sent.status, body: sent.body };
       return sent;
     } finally {
+      this.active -= 1;
       this.armIdle();
     }
   }
@@ -322,6 +346,8 @@ class Agent {
 interface Request {
   chunks: Buffer[];
   length: number;
+  /** The longest line this request may send, decided from its first bytes. */
+  limit?: number;
   handled: boolean;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -342,19 +368,23 @@ function opHandler(agent: Agent): ConnHandler {
     data(conn, chunk) {
       const req = requests.get(conn);
       if (req === undefined || req.handled) return;
-      req.chunks.push(Buffer.from(chunk));
-      req.length += chunk.length;
-      const text = Buffer.concat(req.chunks);
-      req.chunks = [text];
+      const piece = Buffer.from(chunk);
+      req.chunks.push(piece);
+      req.length += piece.length;
+      const end = piece.indexOf(NEWLINE);
       // Only op `hook` may send a long line; its `op` key comes first, so the start of the line says which op this is.
-      const limit = HOOK_OP_PREFIX_PATTERN.test(text.toString("utf8", 0, REQUEST_LIMIT_BYTES)) ? HOOK_LINE_LIMIT_BYTES : REQUEST_LIMIT_BYTES;
-      if (req.length > limit) return conn.destroy();
-      const end = text.indexOf(NEWLINE);
+      if (req.limit === undefined && (end >= 0 || req.length >= OP_PREFIX_BYTES)) {
+        req.limit = HOOK_OP_PREFIX_PATTERN.test(Buffer.concat(req.chunks).toString("utf8", 0, OP_PREFIX_BYTES)) ? HOOK_LINE_LIMIT_BYTES : REQUEST_LIMIT_BYTES;
+      }
+      if (req.length > (req.limit ?? REQUEST_LIMIT_BYTES)) return conn.destroy();
       if (end < 0) return;
+      // The chunks are joined once, when the line is complete (not at every chunk).
+      const text = Buffer.concat(req.chunks);
       req.handled = true;
+      const lineEnd = text.indexOf(NEWLINE);
       let request: unknown;
       try {
-        request = JSON.parse(text.toString("utf8", 0, end));
+        request = JSON.parse(text.toString("utf8", 0, lineEnd));
       } catch {
         request = undefined;
       }
@@ -425,6 +455,11 @@ export async function runAgent(options: AgentOptions): Promise<number> {
     void (async () => {
       // A refresh that is in flight ends first: its rotated refresh token is stored, and nothing writes the store after the agent is gone.
       await agent.settle();
+      // Stop accepting, let the requests in flight finish (a keep-alive hook that is being answered must not be reset), then close.
+      relay?.drain();
+      listener?.drain();
+      await agent.quiet(DRAIN_MS);
+      await sleep(DRAIN_FLUSH_MS);
       await relay?.close();
       listener?.stop();
       if (!activated) {
