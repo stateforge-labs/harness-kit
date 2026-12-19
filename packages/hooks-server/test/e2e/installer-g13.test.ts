@@ -2,19 +2,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { compileBinary } from "../../scripts/lib/compile-binary.ts";
 import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install, makeMachine, serialOf, sh, startFront, temp, type Front, type Machine } from "./installer-kit.ts";
 
 // G13 (contract C4, C6): install.sh negotiates with the server, installs the platform binary and renders the hook files per transport.
-// The tests with the binary need the server's /install/manifest.txt route (item C, g13/negotiate). The stand-in binary is compiled here from
-// fake-hooks-binary.ts (item B's binary is built in parallel), so nothing below waits for item B.
+// The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
 
 afterAll(cleanupAll);
-
-const SERVER_SRC = join(import.meta.dir, "..", "..", "src");
-const SERVER_HAS_MANIFEST_TXT = filesUnder(SERVER_SRC).some((file) => file.endsWith(".ts") && readFileSync(file, "utf8").includes("manifest.txt"));
-const NEEDS_C = "needs item C (g13/negotiate): the /install/manifest.txt route and the capability matrix are not in this tree";
-const negotiated = test.skipIf(!SERVER_HAS_MANIFEST_TXT);
-if (!SERVER_HAS_MANIFEST_TXT) console.warn(`installer-g13: tests with the binary are skipped, ${NEEDS_C}`);
 
 const PLATFORM = `${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 const CLAUDE_VERSION = "2.1.353";
@@ -27,8 +21,7 @@ let binary: Uint8Array<ArrayBuffer>;
 beforeAll(async () => {
   const dir = temp("installer-g13-binary");
   const out = join(dir, "harness-hooks");
-  const built = Bun.spawnSync(["bun", "build", "--compile", "--conditions=stateforge-source", "--outfile", out, join(import.meta.dir, "fake-hooks-binary.ts")], { stdout: "pipe", stderr: "pipe" });
-  if (built.exitCode !== 0) throw new Error(`cannot compile the stand-in binary: ${built.stderr.toString()}`);
+  await compileBinary(`bun-${PLATFORM}`, out, "0.0.0-test");
   const bytes = readFileSync(out);
   binary = new Uint8Array(bytes.length);
   binary.set(bytes);
@@ -91,7 +84,7 @@ const handler = (m: Machine, event: string) => claudeHooks(m)[event]![0]!.hooks[
 const modeOf = (path: string) => statSync(path).mode & 0o777;
 
 describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () => {
-  negotiated("with no node or bun on PATH: the binary is installed, client.env has HOOK_BIN and HOOK_RELAY_PORT and no HOOK_RUNTIME", async () => {
+  test("with no node or bun on PATH: the binary is installed, client.env has HOOK_BIN and HOOK_RELAY_PORT and no HOOK_RUNTIME", async () => {
     const front = await startFront();
     const m = await machineFor(front, 1, noRuntime);
     expect(Bun.which("node", { PATH: m.env.PATH })).toBeNull();
@@ -110,7 +103,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(m.logged).toBe(true);
   });
 
-  negotiated("Claude hooks per transport: http with the key header and allowedEnvVars, SessionStart as the binary, never the shim", async () => {
+  test("Claude hooks per transport: http with the key header and allowedEnvVars, SessionStart as the binary, never the shim", async () => {
     const front = await startFront();
     const m = await machineFor(front);
     expect((await install(front, m)).code).toBe(0);
@@ -135,7 +128,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     for (const file of filesUnder(dir)) expect(modeOf(file)).toBe(0o600);
   });
 
-  negotiated("Codex gets the binary as the command for every event", async () => {
+  test("Codex gets the binary as the command for every event", async () => {
     const front = await startFront();
     const m = await machineFor(front);
     expect((await install(front, m)).code).toBe(0);
@@ -145,7 +138,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     for (const event of events) expect(hooks[event]![0]!.hooks[0]!.command).toBe(`${stateOf(m)}/current/bin/harness-hooks hook codex ${event}`);
   });
 
-  negotiated("the relay key is made once with mode 0600 and never printed; the port is kept across a refresh", async () => {
+  test("the relay key is made once with mode 0600 and never printed; the port is kept across a refresh", async () => {
     const front = await startFront();
     const m = await machineFor(front);
     const r = await install(front, m);
@@ -167,7 +160,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     }
   });
 
-  negotiated("--refresh negotiates again when a harness reports a new version: Claude on an old version falls back to the shim", async () => {
+  test("--refresh negotiates again when a harness reports a new version: Claude on an old version falls back to the shim", async () => {
     const front = await startFront();
     const m = await machineFor(front);
     expect((await install(front, m)).code).toBe(0);
@@ -183,7 +176,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(clientEnv(m)).toMatch(/^HOOK_RUNTIME=\//m);
   });
 
-  negotiated("a platform with no binary gets the shim for everything, with HOOK_RUNTIME and no HOOK_BIN", async () => {
+  test("a platform with no binary gets the shim for everything, with HOOK_RUNTIME and no HOOK_BIN", async () => {
     const front = await startFront();
     const m = await machineFor(front);
     writeFileSync(join(m.bin, "uname"), '#!/bin/sh\n[ "${1:-}" = -m ] && echo vax || echo Plan9\n');
@@ -201,7 +194,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(codex).toContain(`sh ${stateOf(m)}/current/shim/run-shim.sh codex SessionStart`);
   });
 
-  negotiated("--check passes on the binary path with no runtime, and --rollback goes back and forth", async () => {
+  test("--check passes on the binary path with no runtime, and --rollback goes back and forth", async () => {
     const front = await startFront();
     const m = await machineFor(front, 1, noRuntime);
     expect((await install(front, m)).code).toBe(0);
@@ -217,7 +210,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect((await sh([join(stateOf(m), "current", "install.sh"), "--check"], m.env)).code).toBe(0);
   });
 
-  negotiated("the bootstrap needs no node or bun: its device flow and verification run in sh", async () => {
+  test("the bootstrap needs no node or bun: its device flow and verification run in sh", async () => {
     const front = await startFront();
     const m = await machineFor(front, 1, noRuntime);
     const r = await sh([BOOTSTRAP_SH, front.hooksUrl, "--issuer", m.issuer, "--client-id", "mcp-gateway", "--apply"], m.env);

@@ -89,10 +89,13 @@ const expectedPaths = (platform: string | null, harnesses: { claude?: Record<str
   const paths = ["install.sh"];
   const shim = uses(harnesses.claude, "shim") || uses(harnesses.codex, "shim");
   if (platform !== null) paths.push(`bin/${platform}/harness-hooks.gz`);
-  else if (shim || harnesses.opencode !== undefined) paths.push("bin/harness-hooks", "agent/harness-hooks.mjs");
+  else {
+    paths.push("install/helper.mjs");
+    if (shim || harnesses.opencode !== undefined) paths.push("bin/harness-hooks", "agent/harness-hooks.mjs");
+  }
   if (shim) paths.push("shim/run-shim.sh", "shim/hook-shim.mjs");
   if (harnesses.opencode !== undefined) paths.push("opencode/harness-hooks.js", "opencode/loader.js");
-  if (uses(harnesses.codex, "shim")) paths.push("codex/hooks.json.tmpl");
+  if (harnesses.codex !== undefined) paths.push("codex/hooks.json.tmpl");
   if (harnesses.claude !== undefined) {
     paths.push("claude-marketplace/.claude-plugin/marketplace.json", "claude-marketplace/harness-hooks/.claude-plugin/plugin.json", "claude-marketplace/harness-hooks/hooks/hooks.json");
     if (uses(harnesses.claude, "shim")) paths.push("claude-marketplace/harness-hooks/shim/run-shim.sh", "claude-marketplace/harness-hooks/shim/hook-shim.mjs");
@@ -141,13 +144,13 @@ describe("e2e: /install/manifest negotiation", () => {
     const { get } = await serve();
     const only = await manifestOf(await get(query({ os: "linux", arch: "x64", codex: "0.177.4" })));
     expect(Object.keys(only.harnesses)).toEqual(["codex"]);
-    expect(only.files.map((f: { path: string }) => f.path)).toEqual(["bin/linux-x64/harness-hooks.gz", "install.sh"]);
+    expect(only.files.map((f: { path: string }) => f.path)).toEqual(["bin/linux-x64/harness-hooks.gz", "codex/hooks.json.tmpl", "install.sh"]);
     const none = await manifestOf(await get(query({ os: "linux", arch: "x64" })));
     expect(none.harnesses).toEqual({});
     expect(none.files.map((f: { path: string }) => f.path)).toEqual(["bin/linux-x64/harness-hooks.gz", "install.sh"]);
     const noneUnknown = await manifestOf(await get("manifest"));
     expect(noneUnknown.platform).toBeNull();
-    expect(noneUnknown.files.map((f: { path: string }) => f.path)).toEqual(["install.sh"]);
+    expect(noneUnknown.files.map((f: { path: string }) => f.path)).toEqual(["install.sh", "install/helper.mjs"]);
     const emptyValue = await manifestOf(await get("manifest?os=linux&arch=x64&claude=&codex=0.177.4"));
     expect(Object.keys(emptyValue.harnesses)).toEqual(["codex"]);
   });

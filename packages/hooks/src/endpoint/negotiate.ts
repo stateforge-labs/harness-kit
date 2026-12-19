@@ -15,6 +15,8 @@ const OS_ARCH_PATTERN = /^[A-Za-z0-9_.-]{1,24}$/;
 const Query = { Os: "os", Arch: "arch" } as const;
 
 const INSTALL_SH = "install.sh";
+// Without a client binary install.sh runs its JSON work with a runtime and this module (with one, `harness-hooks install-helper`).
+const INSTALL_HELPER = "install/helper.mjs";
 const SHIM_FILES = ["shim/run-shim.sh", "shim/hook-shim.mjs"] as const;
 // Without a client binary the sh wrapper and the agent bundle run the login agent; with one, the binary is the agent and takes the wrapper's path.
 const AGENT_FILES = ["bin/harness-hooks", "agent/harness-hooks.mjs"] as const;
@@ -62,10 +64,14 @@ function pathsFor(bundle: InstallBundle, platform: string | null, chosen: Record
   const usesShim = claude.has(Transport.Shim) || codex.has(Transport.Shim);
   const paths: string[] = [INSTALL_SH];
   if (platform !== null) paths.push(binaryPath(platform));
-  else if (usesShim || opencode.size > 0) paths.push(...AGENT_FILES);
+  else {
+    paths.push(INSTALL_HELPER);
+    if (usesShim || opencode.size > 0) paths.push(...AGENT_FILES);
+  }
   if (usesShim) paths.push(...SHIM_FILES);
   if (opencode.size > 0) paths.push(...OPENCODE_FILES);
-  if (codex.has(Transport.Shim)) paths.push(CODEX_TEMPLATE);
+  // The template carries the Codex event set, matchers and timeouts that install-helper codex-render keeps for every transport.
+  if (codex.size > 0) paths.push(CODEX_TEMPLATE);
   if (chosen[HarnessName.Claude] !== undefined) {
     for (const path of bundle.files.keys()) {
       if (path.startsWith(CLAUDE_PREFIX) && (claude.has(Transport.Shim) || !path.includes(CLAUDE_SHIM_PART))) paths.push(path);

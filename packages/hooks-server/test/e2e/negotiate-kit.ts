@@ -14,6 +14,7 @@ export const TEXT_FILES: Record<string, string> = {
   "install.sh": "#!/bin/sh\necho installing\n",
   "bin/harness-hooks": "#!/bin/sh\nexec true\n",
   "agent/harness-hooks.mjs": "export const agent = 1;\n",
+  "install/helper.mjs": "export const helper = 1;\n",
   "shim/run-shim.sh": "#!/bin/sh\nexec true\n",
   "shim/hook-shim.mjs": "export const shim = 1;\n",
   "opencode/harness-hooks.js": "export const plugin = 1;\n",
