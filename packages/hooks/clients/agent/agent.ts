@@ -77,8 +77,10 @@ class Agent {
   private storedToken: string | undefined;
   private saveFailureReported = false;
   private idle: ReturnType<typeof setTimeout> | undefined;
-  /** The start-up refresh while it runs (C9): a hook waits for it at most FIRST_HOOK_WAIT_MS. */
+  /** The start-up refresh while it runs (C9): a fail-open hook waits for it until FIRST_HOOK_WAIT_MS after it began. */
   private warming: Promise<void> | undefined;
+  /** When the start-up refresh began: the fail-open wait of a first hook ends FIRST_HOOK_WAIT_MS after this. */
+  private warmingSince = 0;
   /** Write the login-needed state when no login is stored (only an agent that was started to serve hooks; the login command's agent gets its tokens next). */
   private recordMissing = false;
   /** Why a login is needed, once the agent knows. */
@@ -98,6 +100,7 @@ class Agent {
   /** Starts loading the stored refresh token (once) and, when `refresh`, renewing from it at once. Every request waits for the load. */
   start(refresh: boolean): void {
     this.recordMissing = refresh;
+    this.warmingSince = Date.now();
     this.loading ??= this.loadStored();
     if (refresh) this.warming = this.ensure().then(() => undefined, () => undefined).finally(() => (this.warming = undefined));
   }
@@ -296,7 +299,7 @@ class Agent {
       // Fail open: `{}` after FIRST_HOOK_WAIT_MS. Fail closed: wait for the token up to the hook timeout (a deny must not be the answer to a start-up).
       const arrived = Date.now();
       const deadline = arrived + this.hookConfig.timeoutMs;
-      if ((await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : FIRST_HOOK_WAIT_MS)) === "warming") return { ok: false, reason: HookReason.Warming };
+      if ((await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : Math.max(0, this.warmingSince + FIRST_HOOK_WAIT_MS - arrived))) === "warming") return { ok: false, reason: HookReason.Warming };
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), Math.max(0, deadline - Date.now()))));
       const got = await Promise.race([this.ensure(), late]);

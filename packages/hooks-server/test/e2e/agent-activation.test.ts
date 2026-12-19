@@ -532,7 +532,7 @@ describe("the agent's login when the OS starts it (C9)", () => {
     return { reason: text.split(" ")[0]!, mode: (await stat(path)).mode & 0o777 };
   };
 
-  test("a slow token endpoint: the first hook gets {} after about 100 ms (no notice) while the refresh goes on; the next one is forwarded with the token", async () => {
+  test("a slow token endpoint: the first hook gets {} within FIRST_HOOK_WAIT_MS of the refresh start (no notice) while the refresh goes on; the next one is forwarded with the token", async () => {
     const r = await rig();
     r.fake.refreshDelayMs = 700;
     const agent = await r.box.startCli(["agent"]);
@@ -545,12 +545,30 @@ describe("the agent's login when the OS starts it (C9)", () => {
     const waited = performance.now() - t0;
     expect(first.status).toBe(200);
     expect(first.body).toBe("{}");
-    expect(waited).toBeGreaterThan(90);
-    expect(waited).toBeLessThan(450);
+    expect(waited).toBeLessThan(150);
     expect(seen).toHaveLength(0);
     expect(await stateFile(r)).toBeUndefined();
     await eventually(async () => (r.fake.grants("refresh_token").length === 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
     const second = await relayPost(r, "slow-1");
+    expect(second.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
+  });
+
+  test("W1: an activated agent with a 335 ms token endpoint answers the first hook {} within the 150 ms cold target (boot and wait do not add up); the second gets the token", async () => {
+    const r = await rig();
+    r.fake.refreshDelayMs = 335;
+    await activator(r, [binary, "agent"]);
+    const t0 = performance.now();
+    const first = await relayPost(r, "w1-1");
+    const ms = performance.now() - t0;
+    console.log(`W1 first hook under activation with a 335 ms token endpoint: ${ms.toFixed(0)} ms`);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({});
+    expect(ms).toBeLessThan(150);
+    expect(seen).toHaveLength(0);
+    await eventually(async () => (r.fake.grants("refresh_token").length === 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
+    const second = await relayPost(r, "w1-1");
     expect(second.status).toBe(200);
     expect(seen).toHaveLength(1);
     expect(seen[0]!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);

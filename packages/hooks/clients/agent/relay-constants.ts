@@ -18,8 +18,11 @@ export const HookReason = {
   Warming: "warming",
 } as const;
 
-/** A hook that arrives while the start-up refresh runs waits at most this long (C9). */
-export const FIRST_HOOK_WAIT_MS = 100;
+/**
+ * A hook that arrives while the start-up refresh runs waits for it until this long after the refresh began (C9, W1), not this long after
+ * the hook arrived: under socket activation the hook has already waited for the agent to boot, and the two waits must not add up.
+ */
+export const FIRST_HOOK_WAIT_MS = 30;
 
 /** The file `harness-hooks status` and the agent share: the login is needed again (C9). Under `$XDG_STATE_HOME/harness-hooks/`. */
 export const LOGIN_NEEDED_FILE = "login-needed";

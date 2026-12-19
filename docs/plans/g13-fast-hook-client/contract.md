@@ -215,7 +215,7 @@ inside the 150 ms cold budget.
 
 - The device logs in once (`harness-hooks login`, G12 device flow). Whenever the agent starts with a stored login it begins the
   refresh at once (keyring, else the 0600 file, as G12).
-- A hook that arrives while that refresh runs waits at most `FIRST_HOOK_WAIT_MS` (100) from its arrival; then it gets the fallback
+- A hook that arrives while that refresh runs waits until `FIRST_HOOK_WAIT_MS` (30, as built: W1) after the refresh began, not after the hook arrived; then it gets the fallback
   answer (`{}`, reason `warming`, no notice) and the refresh goes on; later hooks use the token.
 - No stored login, the refresh token refused (`invalid_grant`, expired, rotated away), or the keyring unreadable with no file: the
   agent cannot run a device flow (no terminal). It answers `not_logged_in` with `definitive`, writes `$XDG_STATE_HOME/harness-hooks/login-needed`
@@ -290,3 +290,7 @@ inside the 150 ms cold budget.
   `<out>.new.<pid>` and `<out>.old.<pid>` of a render whose pid is gone are removed at the next render. The issuer charset has no `@`; the loopback test accepts only
   `http://127.0.0.1` or `http://localhost` with an optional `:<digits>` and a path.
 - Not changed, open: F7 (the relay key copied into Claude Code's plugin cache), F8 (an unsigned manifest), m9 (a binary replaced on disk after load).
+- C9 as built, W1 (a design choice, not an owner decision): the fail-open wait of a first hook is anchored at the start of the agent's refresh, not at the hook's
+  arrival. Measured with systemd activation and a 335 ms token endpoint, an anchor at arrival gave p50 174 ms (boot 60-75 ms plus the 100 ms wait) against the
+  150 ms cold target; `FIRST_HOOK_WAIT_MS` is 30, so an activating hook ends about 105-135 ms after it began on that host. A hook that arrives later than
+  30 ms after the refresh began gets `{}` at once while the refresh still runs. Fail closed is unchanged (wait up to the hook timeout, then deny).
