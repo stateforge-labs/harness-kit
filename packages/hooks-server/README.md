@@ -73,7 +73,7 @@ invalid setting and exits with code 2. The message never contains the token.
 | `HOOK_IDENTITY_UID_HEADER`, `HOOK_IDENTITY_USER_HEADER`, `HOOK_IDENTITY_GROUPS_HEADER`, `HOOK_IDENTITY_LOCALE_HEADER` | `x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale` | The headers `trusted-proxy` admission reads the identity from |
 | `HOOK_CLAIMS` | `project,role,domain` | The claim names the server accepts. Each is read from the request header `x-hook-<name>` |
 | `HOOK_BUDGET_MS` | `1500` | Time one hook may take in the pipeline. When it runs out the answer is `{}` (or the deny of a fail-closed pipeline). `0` turns it off. Worktree events are exempt |
-| `HOOK_INSTALL_DIR` | empty | Absolute path of the install bundle (`manifest.json` and the files it lists; the bundle is not signed, and the gateway authenticates every download). When set, `GET`/`HEAD /install/<path>` serves those files with the same admission as `/hook` (the JSON content-type check is for `POST` only). The server checks every file against the manifest at start; on a mismatch or a missing bundle it logs one error and `/install` answers 404, while `/hook` and `/healthz` keep working. Unset: `/install` answers 404. Files carry an `ETag` (the sha256, `If-None-Match` gets 304); every file is `private, no-cache`. Each request logs one line with the method, the manifest path, the status and the bundle version, and no header |
+| `HOOK_INSTALL_DIR` | empty | Absolute path of the install bundle (`manifest.json` and the files it lists, including the compiled clients `bin/<platform>/harness-hooks.gz`; the bundle is not signed, and the gateway authenticates every download). When set, `GET`/`HEAD /install/<path>` serves those files (binaries streamed from disk, never held in memory), and `GET /install/manifest` and `/install/manifest.txt` answer the negotiation (see Endpoints) with the same admission as `/hook` (the JSON content-type check is for `POST` only). The server checks every file against the manifest at start; on a mismatch or a missing bundle it logs one error and `/install` answers 404, while `/hook` and `/healthz` keep working. Unset: `/install` answers 404. Files carry an `ETag` (the sha256, `If-None-Match` gets 304); every file is `private, no-cache`. Each request logs one line with the method, the manifest path, the status and the bundle version, and no header |
 | `HOOK_POLICY_URL` | empty | Base URL of the policy service. Empty turns the policy middleware and the usage report off |
 | `HOOK_POLICY_CALLER` | `hooks-server` | Caller name sent as `x-eng-internal-caller`. It names the service; it is not a credential |
 | `HOOK_POLICY_TOKEN` | not supported | hooks-server has no login of its own for the policy service and holds no static token. A set `HOOK_POLICY_TOKEN` stops the server at start (exit 2) and names the setting. The call forwards the person's identity instead (see Policy) |
@@ -157,6 +157,9 @@ The helper prints a JSON object such as `{"x-eng-uid":"<uid>"}`, and the shim ca
 
 Nothing changes without `--apply`. An existing file with different content is never replaced; merge it by hand. The plugin bundle is the
 installer's own file, so the installer updates it.
+
+That block is for a checkout. A machine without one gets its hooks from the install bundle (`install.sh`, see the repository README): there the transport per event comes from the
+capability matrix, not from this installer.
 
 ## Requests and log lines
 
@@ -247,6 +250,11 @@ With `HOOK_POLICY_URL` set the server runs two more layers around your `HOOK_MID
 
 `GET /healthz` answers `ok` as soon as the server listens. It checks nothing else, so the same path serves as liveness and readiness probe, and the server is ready when the policy service is down (every hook then fails open).
 
+The image also holds the install bundle (`/app/install`, `HOOK_INSTALL_DIR`). The CI job `build:install` runs `scripts/build-install.ts --out install-bundle` and the Dockerfile copies the result, so the image carries
+the compiled client for all four platforms (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`) and the bundle is about 184 MB. Each binary is `bun build --compile --splitting --bytecode
+--format esm --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target bun-<os>-<arch>` with the pinned Bun, then `gzip -9` (`--platforms <list>|none` builds fewer). The darwin files get an
+ad-hoc signature with a pinned `rcodesign` (`scripts/lib/sign-darwin.ts`), which needs no secret and no Apple account; it is not notarisation. The server serves only the client's platform.
+
 CI builds the image on merge requests that touch it and, on the default branch, pushes `main-<pipeline>` and a semver tag `0.1.<pipeline>` (`IMAGE_VERSION_BASE` in `.gitlab-ci.yml`).
 
 ## Load test
@@ -265,7 +273,14 @@ SCENARIO=agents10 mise exec k6@2.3.0 -- k6 run load/hook-load.js
 | `POST /hook/<harness>` | The harness's response to the hook. `<harness>` is `claude`, `codex` or `opencode` |
 | `POST /hook` | The same as `POST /hook/claude` |
 | `GET /healthz` | Health check |
+| `GET /install/manifest?os=&arch=&claude=&codex=&opencode=` | The negotiated install manifest (JSON, `schema: 2`): the transport per harness and event, and the files for this client's platform. Needs `HOOK_INSTALL_DIR` |
+| `GET /install/manifest.txt?...` | The same, one record per line, for `install.sh` |
+| `GET`/`HEAD /install/<path>` | A bundle file (and the old `manifest.json`) |
 | anything else | `404`, or `405` for the wrong method |
+
+`os` is `linux` or `darwin` and `arch` is `x64` or `arm64` (`install.sh` maps `uname -m`: `x86_64` and `amd64` to `x64`, `aarch64` to `arm64`); any other value means no binary. Each each harness version must look like `2.1.353` (at most 40 characters). A harness left out of
+the query is left out of the answer. A bad or repeated value gives `400`. An unknown platform, or a bundle built without that platform's binary, answers `platform: null` and the shim for every event.
+Admission and cache rules are those of `/install/*`. Every `/hook` answer carries `Server-Timing: total;dur=<ms>` and, when a policy was looked up, `policy;desc="hit"|"miss";dur=<ms>`.
 
 Admission runs before the harness lookup, so an unauthenticated caller cannot learn which harnesses exist.
 

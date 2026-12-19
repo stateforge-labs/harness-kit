@@ -8,6 +8,11 @@ the local agent after one login, and not from the header helper (rules 1 and 3 u
 developer install.
 Amended on 2026-12-18 by the owner: the hooks-server to OHS leg forwards the caller's identity and hooks-server has no login of its own
 (rule 5 below). That supersedes the machine-token decision this ADR first recorded (G11.10) because tenancy is the boundary.
+Update (G13, 2026-12-18): this decision stands. G13 changes what the bundle holds and what a client needs: the bundle also carries a compiled client
+per platform, `install.sh` asks the server for a manifest per client (`/install/manifest.txt`), and a client on the binary path needs only `sh`, `curl`,
+`gzip` and a sha256 tool, not Node or Bun. The shim stays for other platforms. The "http hooks" and "local relay daemon" options below were rejected
+for the shim as it was; the login agent now relays hooks and Claude Code's http hooks reach it on loopback, with no token in the hook file. Authentication
+is unchanged. See [`docs/plans/g13-fast-hook-client/`](../plans/g13-fast-hook-client/plan.md).
 Evidence: [install endpoint study](../research/studies/2026-12-18-g11-install-endpoint/README.md) (R-2026-12-18-01, confidence: medium), and
 [Authentik for the hooks-server to OHS leg](../research/studies/2026-12-18-ohs-caller-auth/README.md) (R-2026-12-18-02, confidence: medium;
 concluded and unchanged: it found a machine token feasible, and the owner chose otherwise).
