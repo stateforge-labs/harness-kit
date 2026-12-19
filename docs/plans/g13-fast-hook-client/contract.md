@@ -256,3 +256,7 @@ inside the 150 ms cold budget.
   and fuzz tests: oversized header and body, `transfer-encoding`, pipelining and byte-by-byte splits, bad `content-length` (negative,
   non-numeric, two values, `+`, huge, whitespace), the slow-header timeout, and a seeded random fuzz run that must never crash or hang
   the agent and leaves valid requests working.
+- As built (item F1): a refused refresh keeps the G12 reason `refresh_failed` with `definitive` (C9 named `not_logged_in`); the notice
+  and the login-needed state are the same. The agent bundle run by node (the shim path on a Node runtime) keeps a `node:net` listener
+  (`listen-node.ts`) because node cannot take an inherited fd; the compiled binary and Bun use `Bun.listen` only. An inherited op-socket
+  fd that fails validation makes the agent exit 1 with the reason on stderr (the service manager logs it; hooks fail open).
