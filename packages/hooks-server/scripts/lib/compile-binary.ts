@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 
 export const VERSION_DEFINE = "__HARNESS_HOOKS_VERSION__";
 export const BINARY_TARGETS = { "linux-x64": "bun-linux-x64", "linux-arm64": "bun-linux-arm64", "darwin-arm64": "bun-darwin-arm64", "darwin-x64": "bun-darwin-x64" } as const;
-export const COMPILE_FLAGS = ["--compile", "--bytecode", "--format", "esm", "--minify", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig"] as const;
+export const COMPILE_FLAGS = ["--compile", "--splitting", "--bytecode", "--format", "esm", "--minify", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig"] as const;
 const SOURCE_CONDITION = "stateforge-source";
 const REPO = resolve(import.meta.dir, "..", "..", "..", "..");
 export const BINARY_ENTRY = join(REPO, "packages", "hooks", "clients", "bin", "main.ts");

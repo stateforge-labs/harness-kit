@@ -10,7 +10,7 @@ import { startFakeHookAgent, type FakeHookAgent } from "./fake-hook-agent.ts";
 import { startServer, type RunningServer } from "./harness.ts";
 import { buildBundle } from "./install-kit.ts";
 import { fixture, variant } from "./kit.ts";
-import { compileBinary } from "../../scripts/lib/compile-binary.ts";
+import { BINARY_ENTRY, compileBinary } from "../../scripts/lib/compile-binary.ts";
 
 // The compiled `harness-hooks` binary (contract C3 of docs/plans/g13-fast-hook-client/contract.md), built once with the contract's flags
 // for this machine's platform and run as the harness runs it: stdin payload in, answer on stdout, exit 0. The server is the real one.
@@ -22,7 +22,6 @@ const REPO = join(import.meta.dir, "..", "..", "..", "..");
 const FAKE_AGENT_PROGRAM = join(import.meta.dir, "fake-hook-agent.ts");
 const TARGET = `bun-${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 const CLAIMS = "ENG_PROJECT=project,ENG_AGENT_ROLE=role";
-// The real agent answers op `hook` once item A (g13/relay) is merged; until then the binary's direct call serves the same hooks.
 
 const root = mkdtempSync(join(tmpdir(), "hh-aot-"));
 const binary = join(root, "harness-hooks");
@@ -117,6 +116,17 @@ async function stopAgent(box: Sandbox): Promise<void> {
   for (let i = 0; i < 200 && (await box.agentUp()); i++) await Bun.sleep(25);
   expect(await box.agentUp()).toBe(false);
 }
+
+// Without code splitting the bundler hoists the node: imports of every dynamically imported command (agent, login, status) to the
+// top of the one bundle, and each hook start pays for node:net, node:http and node:child_process (~10 ms, study F3).
+test("the hook path's entry chunk loads no network, process or crypto module", async () => {
+  const out = await Bun.build({ entrypoints: [BINARY_ENTRY], target: "bun", format: "esm", splitting: true, conditions: ["stateforge-source"] });
+  expect(out.success).toBe(true);
+  const entry = out.outputs.find((o) => o.kind === "entry-point");
+  const text = await entry!.text();
+  const imported = [...text.matchAll(/^import[^;]*?from\s*"(?:node:)?([a-z_/]+)"/gm)].map((m) => m[1]);
+  expect(imported.filter((name) => ["net", "http", "https", "child_process", "crypto", "stream", "tls"].includes(name!))).toEqual([]);
+});
 
 describe("e2e: the AOT binary, hook through the agent socket", () => {
   test("a hook goes through op hook with the claim headers and the real server's answer comes back, exit 0", async () => {

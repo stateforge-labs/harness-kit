@@ -22,7 +22,7 @@ This file fixes the names more than one work item uses. Do not change one withou
 - The hook path of the binary uses Bun-native I/O only: `Bun.stdin.text()`, `Bun.write(Bun.stdout, ...)`, `Bun.connect({ unix })`. No
   `process.stdin`, `process.stdout`, `node:net`, `node:stream` or `zod` on that path (measured: +15-20 ms). Everything else loads with
   `import()` only when another command runs.
-- Compiled with the pinned Bun (CI image `oven/bun:1.4.4`): `bun build --compile --bytecode --format esm --minify
+- Compiled with the pinned Bun (CI image `oven/bun:1.4.4`): `bun build --compile --splitting --bytecode --format esm --minify
   --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target bun-<os>-<arch>`.
 
 ## Names
