@@ -181,3 +181,65 @@ when the policy middleware looked up a policy for the request.
 | C | matrix module, `choose`, `/install/manifest(.txt)` route, bundle manifest fields, streamed binaries, `Server-Timing` | `g13/negotiate` |
 | D | install.sh and the bootstrap: detection, text manifest, download and verify, binary as helper, rendering (C6), key and port, refresh; `install-helper` commands in TS | `g13/install` |
 | E | orchestrator: integration, the latency acceptance on built artifacts, MR | `perf/aot-hook-client` |
+
+## Addendum (owner decisions 2026-12-18): socket activation and the agent's login
+
+The OS starts the agent on the first connection (Linux: `systemd --user` socket units; macOS: a launchd agent with `Sockets`). The
+agent may still exit when idle; the next hook starts it again. Without a reachable user manager (no systemd, no `systemctl --user`, or
+no session and no linger) today's on-demand start stays: the hook that finds no agent starts `<binary> agent`.
+
+Measured before building (study R-2026-12-18-03, evidence `activation-*`): Bun 1.4.4 serves only through `Bun.listen({ fd })` on an
+inherited fd (`Bun.serve` ignores `fd`; `node:net`/`node:http` `listen({ fd })` report listening and never accept). Authentik's token
+endpoint from the measuring host: p50 335 ms, p95 357 ms on a new connection (TLS 203 ms) for a refused token, so a refresh cannot sit
+inside the 150 ms cold budget.
+
+### C8. Agent listeners (item F1)
+
+- Both listeners use `Bun.listen`: the op socket `{ unix: <path> }` or `{ fd }`; the relay `{ hostname: "127.0.0.1", port }` or `{ fd }`.
+  No `node:net`/`node:http` server remains in the agent.
+- Inherited fds. Linux: only when `LISTEN_PID` equals the agent's pid; `LISTEN_FDS` = n, fds 3..3+n-1, named by `LISTEN_FDNAMES`
+  (`agent` = the op socket, `relay` = the loopback relay; set by `FileDescriptorName=` in the units). The agent removes the `LISTEN_*`
+  variables from its environment after reading them. macOS: `launch_activate_socket("Agent")` and `("Relay")` through `bun:ffi`
+  (libSystem); names are the plist's `Sockets` keys. An inherited fd that is not a listening socket of the expected family and address
+  (unix: the expected path, owner us, mode 0600, directory 0700; relay: `127.0.0.1:<HOOK_RELAY_PORT>`) is not served and `status` says why.
+- Activated, the agent neither takes the listen lock nor unlinks the socket path on exit (the service manager owns them).
+- Relay HTTP/1.1 parser (the only HTTP the agent speaks): request line `POST /hook/<harness> HTTP/1.1` (HTTP/1.0 and others: 505);
+  header block <= 16 KiB (else 431); `content-length` required, <= 8 MiB (none: 411; larger: 413); `transfer-encoding`: 501. Any other
+  method 405, other path 404, with no CORS headers. Keep-alive: answers carry `content-length`; `connection: close` from the client
+  closes after the answer; one request at a time per connection; 60 s idle connection timeout; a malformed request gets 400 and close.
+  The C2 guards stay: key (constant-time), exact `Host`, no `Origin`, Linux peer uid once per connection (from the socket's local and
+  remote ports).
+- Idle exit as today. `stop` exits; under activation the next connection starts it again. `logout` forgets and stops.
+
+### C9. Login when the OS starts the agent (item F1)
+
+- The device logs in once (`harness-hooks login`, G12 device flow). Whenever the agent starts with a stored login it begins the
+  refresh at once (keyring, else the 0600 file, as G12).
+- A hook that arrives while that refresh runs waits at most `FIRST_HOOK_WAIT_MS` (100) from its arrival; then it gets the fallback
+  answer (`{}`, reason `warming`, no notice) and the refresh goes on; later hooks use the token.
+- No stored login, the refresh token refused (`invalid_grant`, expired, rotated away), or the keyring unreadable with no file: the
+  agent cannot run a device flow (no terminal). It answers `not_logged_in` with `definitive`, writes `$XDG_STATE_HOME/harness-hooks/login-needed`
+  (0600, one line: the reason and the time; removed by a successful login), and fails open. The next `SessionStart` (AOT) shows the
+  notice once per session: run `harness-hooks login`; the relay adds it as `systemMessage` once per session (C2). `status` prints
+  the state.
+- The unit sets no environment of its own: the user manager's environment carries `DBUS_SESSION_BUS_ADDRESS`, so the keyring is read
+  as from a terminal when a Secret Service runs and is unlocked. A locked or missing keyring -> the file if one exists, else the
+  login-needed state with reason `keyring_unavailable`.
+
+### C10. Units and `install.sh` (item F2)
+
+- Linux, when `systemctl --user show-environment` works: `$XDG_CONFIG_HOME/systemd/user/` gets `harness-hooks-agent.socket`
+  (`ListenStream=%t/harness-hooks/agent.sock`, `SocketMode=0600`, `DirectoryMode=0700`, `FileDescriptorName=agent`),
+  `harness-hooks-relay.socket` (only with a relay port: `ListenStream=127.0.0.1:<port>`, `FileDescriptorName=relay`,
+  `BindIPv6Only=` not used), both `Service=harness-hooks-agent.service`, `WantedBy=sockets.target`; and `harness-hooks-agent.service`
+  (`ExecStart=<STATE>/current/bin/harness-hooks agent`, no `Restart=`, files 0600). Then `daemon-reload` and `enable --now` the sockets,
+  after stopping an agent that was started on demand. No root.
+- macOS: `~/Library/LaunchAgents/dev.harness-hooks.agent.plist` (`ProgramArguments` = binary + `agent`; `Sockets`: `Agent` =
+  `SockPathName` + `SockPathMode` 384, `Relay` = `SockNodeName` 127.0.0.1 + `SockServiceName` <port>; no `RunAtLoad`, no `KeepAlive`),
+  `launchctl bootout` then `bootstrap gui/<uid>`.
+- Only on the binary path (the shim path keeps the on-demand start). `--refresh`, `--rollback` and a swap re-render the units; a
+  change reloads and restarts the sockets and stops the service. `--check` reports the units and whether the sockets listen.
+- New `--uninstall` (dry run without `--apply`): `harness-hooks logout`, stops and removes the units, removes the harness wiring that
+  is exactly what install.sh wrote (others are left and printed), then `$STATE`, `client.env` and `relay.key`.
+- `status` prints `activation: systemd|launchd|on demand` and, without linger on Linux, says the agent runs only while the user has
+  a session.
