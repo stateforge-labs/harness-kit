@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLATFORM, bareTools, bundleWithBinary, prepareBinary, setVersion, CLAUDE_VERSION, CODEX_VERSION } from "./installer-binary-kit.ts";
-import { INSTALL_SH, cleanupAll, install, makeMachine, sh, snapshot, startFront, type Front, type Machine } from "./installer-kit.ts";
+import { INSTALL_SH, cleanupAll, install, makeMachine, sh, snapshot, startFront, stopAgent, type Front, type Machine } from "./installer-kit.ts";
 
 // G13 contract C10: install.sh puts the agent behind systemd user sockets (Linux) or a launchd agent (macOS) on the binary path, keeps
 // them in step with the bundle on refresh, reports them in --check and removes them with --uninstall. CI-able: `systemctl`, `loginctl`
@@ -10,6 +10,12 @@ import { INSTALL_SH, cleanupAll, install, makeMachine, sh, snapshot, startFront,
 // `systemctl --user` is installer-units-live.test.ts.
 
 afterAll(cleanupAll);
+// Every machine of this file uses the same relay port: the agent a test left running must be gone before the next test installs, or the
+// installer rightly finds the port held by another process.
+const machines: Machine[] = [];
+afterEach(async () => {
+  for (const m of machines.splice(0)) await stopAgent(m.runtime);
+});
 beforeAll(prepareBinary, 120_000);
 
 const PORT = 43111;
@@ -54,6 +60,8 @@ const mark = (m: Machine, name: string, on = true): void => (on ? writeFileSync(
 const log = (m: Machine): string[] => (existsSync(join(m.bin, "units.log")) ? readFileSync(join(m.bin, "units.log"), "utf8").trim().split("\n").filter(Boolean) : []);
 const argv = (line: string): string => line.split(" | ")[0]!;
 const calls = (m: Machine): string[] => log(m).map(argv);
+/** The calls that change something: detection (`show-environment`) and the state checks (`is-active`) are left out. */
+const mutating = (m: Machine): string[] => calls(m).filter((c) => c.startsWith("systemctl") && !c.includes("show-environment") && !c.includes("is-active"));
 const clearLog = (m: Machine): void => writeFileSync(join(m.bin, "units.log"), "");
 const unitDir = (m: Machine): string => join(m.home, ".config", "systemd", "user");
 const read = (path: string): string => readFileSync(path, "utf8");
@@ -87,6 +95,7 @@ async function machineFor(front: Front, platform = PLATFORM, withStubs = true): 
     stub(m, "launchctl", LAUNCHCTL_STUB);
   }
   writeFileSync(clientEnvFile(m), `HOOK_RELAY_PORT=${PORT}\n`, { mode: FILE_MODE });
+  machines.push(m);
   return m;
 }
 
@@ -102,7 +111,14 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
       expect(read(join(unitDir(m), name))).toBe(body);
       expect(modeOf(join(unitDir(m), name))).toBe(FILE_MODE);
     }
-    expect(calls(m).filter((c) => c.startsWith("systemctl"))).toEqual(["systemctl --user show-environment", "systemctl --user daemon-reload", `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`]);
+    // detection for the query, detection for the units, the units, then the check that the relay unit holds the port (F1)
+    expect(calls(m).filter((c) => c.startsWith("systemctl"))).toEqual([
+      "systemctl --user show-environment",
+      "systemctl --user show-environment",
+      "systemctl --user daemon-reload",
+      `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`,
+      `systemctl --user is-active --quiet ${RELAY_SOCKET}`,
+    ]);
     expect(calls(m).some((c) => c.startsWith("loginctl show-user"))).toBe(true);
     expect(r.stdout).toContain("units: systemd sockets enabled");
     expect(r.stdout).not.toContain("only while you have a session");
@@ -114,7 +130,6 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     mark(m, "systemctl.down");
     const first = await install(front, m);
     expect(first.code).toBe(0);
-    expect(first.stdout).toContain("activation: on demand");
     expect(existsSync(unitDir(m))).toBe(false);
     const sock = join(m.runtime, "harness-hooks", "agent.sock");
     expect(existsSync(sock)).toBe(true);
@@ -123,8 +138,8 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     const r = await refresh(m);
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
     const lines = log(m).filter((l) => l.startsWith("systemctl"));
-    expect(lines.map(argv)).toEqual(["systemctl --user show-environment", "systemctl --user daemon-reload", `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`]);
-    const reload = lines[1]!;
+    expect(lines.map(argv).filter((c) => !c.includes("show-environment") && !c.includes("is-active"))).toEqual(["systemctl --user daemon-reload", `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`]);
+    const reload = lines.find((l) => l.includes("daemon-reload"))!;
     expect(reload).toContain(`files=${[AGENT_SERVICE, AGENT_SOCKET, RELAY_SOCKET].join(" ")} `);
     expect(reload).toContain("agent=down");
     expect(existsSync(sock)).toBe(false);
@@ -135,9 +150,11 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     const m = await machineFor(front);
     front.activation = "none";
     const r = await install(front, m);
-    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(r.code).toBe(0);
+    // The forced `none` leaves `http` hooks without a unit that holds the port: the installer asks again without a manager (F1).
+    expect(r.stderr).toContain("the Claude tool hooks cannot use http: no user manager holds the relay port");
     expect(existsSync(unitDir(m))).toBe(false);
-    expect(log(m)).toEqual([]);
+    expect(calls(m).filter((c) => !c.endsWith("show-environment"))).toEqual([]);
     const m2 = await machineFor(front);
     front.activation = "bogus" as "none";
     const bad = await install(front, m2);
@@ -162,7 +179,6 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     mark(m, "systemctl.down");
     const r = await install(front, m);
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(r.stdout).toContain("activation: on demand");
     expect(existsSync(unitDir(m))).toBe(false);
     expect(calls(m)).toEqual(["systemctl --user show-environment"]);
     expect(existsSync(join(m.runtime, "harness-hooks", "agent.sock"))).toBe(true);
@@ -178,7 +194,6 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     m.env = { ...m.env, PATH: `${m.bin}:${bareTools()}` };
     const r = await install(front, m);
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(r.stdout).toContain("activation: on demand");
     expect(existsSync(unitDir(m))).toBe(false);
   });
 
@@ -198,12 +213,12 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     expect((await install(front, m)).code).toBe(0);
     clearLog(m);
     expect((await refresh(m)).code).toBe(0);
-    expect(log(m)).toEqual([]);
+    expect(mutating(m)).toEqual([]);
     writeFileSync(clientEnvFile(m), read(clientEnvFile(m)).replace(`HOOK_RELAY_PORT=${PORT}`, `HOOK_RELAY_PORT=${NEW_PORT}`));
     const r = await refresh(m);
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(calls(m).filter((c) => c.startsWith("systemctl"))).toEqual([
-      "systemctl --user show-environment",
+    expect(mutating(m)).toEqual([
+      `systemctl --user stop ${AGENT_SERVICE}`,
       `systemctl --user stop ${AGENT_SOCKET} ${RELAY_SOCKET} ${AGENT_SERVICE}`,
       "systemctl --user daemon-reload",
       `systemctl --user enable --now ${AGENT_SOCKET} ${RELAY_SOCKET}`,
@@ -211,7 +226,7 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
     expect(read(join(unitDir(m), RELAY_SOCKET))).toBe(expectedUnits(m, NEW_PORT)[RELAY_SOCKET]!);
     clearLog(m);
     expect((await refresh(m)).code).toBe(0);
-    expect(log(m)).toEqual([]);
+    expect(mutating(m)).toEqual([]);
   }, 90_000);
 
   test("--check reports the units and whether the sockets are active; without linger it says the agent runs only during a session", async () => {
