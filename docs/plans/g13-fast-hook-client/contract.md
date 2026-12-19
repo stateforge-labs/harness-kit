@@ -243,3 +243,16 @@ inside the 150 ms cold budget.
   is exactly what install.sh wrote (others are left and printed), then `$STATE`, `client.env` and `relay.key`.
 - `status` prints `activation: systemd|launchd|on demand` and, without linger on Linux, says the agent runs only while the user has
   a session.
+
+### C11. Owner decisions on the addendum (2026-12-18)
+
+- No Mac to test on: macOS keeps the on-demand start. The launchd code (the plist renderer, `launch_activate_socket`) ships disabled
+  behind one constant and is marked untested; nothing calls it.
+- The server chooses the activation, as it chooses transports: the manifest gains `"activation": "systemd" | "none"` (JSON) and one
+  line `activation systemd|none` (text). `systemd` only for a `linux-*` platform with a binary; `none` otherwise (darwin, no binary).
+  install.sh installs units only for `systemd`, and only when `systemctl --user` works; a missing line means `none`.
+- One fail-open hook after a reboot or 8 h idle is accepted (C9). No access token on disk.
+- The relay parser has a header deadline (10 s for the whole header block, then close) against slow clients, and the MR carries limit
+  and fuzz tests: oversized header and body, `transfer-encoding`, pipelining and byte-by-byte splits, bad `content-length` (negative,
+  non-numeric, two values, `+`, huge, whitespace), the slow-header timeout, and a seeded random fuzz run that must never crash or hang
+  the agent and leaves valid requests working.
