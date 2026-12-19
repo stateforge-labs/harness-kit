@@ -2,6 +2,10 @@ import { emitter } from "./emitter.ts";
 import { chmod, lstat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { parseHookRequest, postHook, type HookConfig, type HookRequest } from "./hook.ts";
+import { startRelay, type Relay, type RelayConfig, type RelayStatus } from "./relay.ts";
+import { HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason } from "./relay-constants.ts";
+import { noticeOnce } from "../shim/agent-client.ts";
 import { accessClaims } from "./jwt.ts";
 import { discover, nowSeconds, refresh, tokenSetFrom, OidcError, type Discovery, type TokenSet } from "./oidc.ts";
 import { releaseLock, takeLock } from "./lock.ts";
@@ -71,6 +75,7 @@ class Agent {
     private readonly store: TokenStore,
     private readonly idleMs: number,
     private readonly stop: () => void,
+    private readonly hookConfig: HookConfig,
   ) {
     this.settings = settings;
   }
@@ -196,6 +201,12 @@ class Agent {
         if (typeof got === "string") return { ok: false, reason: got, ...(got === "refresh_failed" && this.dead ? { definitive: true } : {}) };
         return request.op === "token" ? { ok: true, authorization: `Bearer ${got.jwt}`, exp: got.exp } : { ok: true, user: got.user ?? "", exp: got.exp };
       }
+      case "relay":
+        return { ok: true, relay: this.relay };
+      case HOOK_OP: {
+        const parsed = parseHookRequest(request);
+        return parsed === undefined ? { ok: false, reason: HookReason.BadRequest } : this.forward(parsed);
+      }
       case "set":
         return this.set(request);
       case "forget":
@@ -206,6 +217,31 @@ class Agent {
         return { ok: true };
       default:
         return { ok: false, reason: "bad_request" satisfies Reason };
+    }
+  }
+
+  /** What the loopback listener is doing; `harness-hooks status` shows it. */
+  relay: RelayStatus = { state: "not_configured" };
+
+  /** Posts a hook to the hook server with a fresh token (one kept-alive connection). Never throws. */
+  async forward(request: HookRequest): Promise<Record<string, unknown>> {
+    this.armIdle();
+    try {
+      if (!isSecureUrl(this.hookConfig.url)) return { ok: false, reason: HookReason.InsecureUrl };
+      const deadline = Date.now() + this.hookConfig.timeoutMs;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), this.hookConfig.timeoutMs)));
+      const got = await Promise.race([this.ensure(), late]);
+      clearTimeout(timer);
+      if (got === "late") return { ok: false, reason: HookReason.Timeout };
+      if (typeof got === "string") return { ok: false, reason: got, ...(got === HookReason.RefreshFailed && this.dead ? { definitive: true } : {}) };
+      const sent = await postHook(this.hookConfig, request, got.jwt, deadline);
+      // The server refused this token: drop it (as op `forget`), unless a newer one has replaced it meanwhile.
+      if (sent.ok && sent.refused && this.access?.jwt === got.jwt) this.access = undefined;
+      if (sent.ok) return { ok: true, status: sent.status, body: sent.body };
+      return sent;
+    } finally {
+      this.armIdle();
     }
   }
 
@@ -247,11 +283,11 @@ function serve(server: Server, agent: Agent): void {
     socket.on("data", (chunk: string) => {
       if (handled) return;
       buffer += chunk;
+      // Only op `hook` may send a long line; its `op` key comes first, so the start of the line says which op this is.
+      const limit = HOOK_OP_PREFIX_PATTERN.test(buffer.slice(0, REQUEST_LIMIT_BYTES)) ? HOOK_LINE_LIMIT_BYTES : REQUEST_LIMIT_BYTES;
+      if (buffer.length > limit) return socket.destroy();
       const end = buffer.indexOf("\n");
-      if (end < 0) {
-        if (buffer.length > REQUEST_LIMIT_BYTES) socket.destroy();
-        return;
-      }
+      if (end < 0) return;
       handled = true;
       let request: unknown;
       try {
@@ -259,6 +295,8 @@ function serve(server: Server, agent: Agent): void {
       } catch {
         request = undefined;
       }
+      // The upstream call has its own deadline; the idle timer is for a client that does not send its request.
+      socket.setTimeout(0);
       void agent
         .handle(request)
         .catch(() => ({ ok: false, reason: "bad_request" }))
@@ -277,6 +315,10 @@ export interface AgentOptions {
   idleS: number;
   /** Renew from the stored refresh token at start (default true). Login starts the agent without it, because it hands over its own tokens next. */
   refreshAtStart?: boolean;
+  hook: HookConfig;
+  relay: RelayConfig;
+  /** The fail-closed rules the relay applies to its fallback answer. */
+  fail: { failClosed: boolean; denyReason: string };
 }
 
 type Claim = "mine" | "other";
@@ -304,6 +346,7 @@ export async function runAgent(options: AgentOptions): Promise<number> {
   const finished = new Promise<number>((resolve) => (exitCode = resolve));
   let shuttingDown = false;
   let inode = 0;
+  let relay: Relay | undefined;
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -311,13 +354,14 @@ export async function runAgent(options: AgentOptions): Promise<number> {
     void (async () => {
       // A refresh that is in flight ends first: its rotated refresh token is stored, and nothing writes the store after the agent is gone.
       await agent.settle();
+      await relay?.close();
       server.close();
       const st = await lstat(path).catch(() => undefined);
       if (st !== undefined && st.ino === inode) await unlink(path).catch(() => undefined);
       exitCode(0);
     })();
   };
-  const agent = new Agent(options.settings, options.store, options.idleS * 1000, shutdown);
+  const agent = new Agent(options.settings, options.store, options.idleS * 1000, shutdown, options.hook);
   serve(server, agent);
 
   // Under the lock no other agent replaces the socket: a stale socket is removed only after a failed probe, and only here.
@@ -340,6 +384,12 @@ export async function runAgent(options: AgentOptions): Promise<number> {
     agent.beginLoad();
     await chmod(path, SOCKET_MODE);
     inode = (await lstat(path)).ino;
+    relay = await startRelay(options.relay, {
+      forward: (request) => agent.forward(request),
+      noticeOnce: (harness, session) => noticeOnce({ dir: options.dir }, harness, session),
+      fail: options.fail,
+    });
+    agent.relay = relay.status;
   } finally {
     await releaseLock(lock);
   }

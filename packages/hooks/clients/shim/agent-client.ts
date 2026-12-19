@@ -195,7 +195,7 @@ export async function agentForget(s: AgentSettings): Promise<void> {
 const sessionKey = (session: string | undefined): string => (session ?? AGENT.NoSession).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, AGENT.SessionKeyMax) || AGENT.NoSession;
 
 /** True the first time it is called for this harness and session: a stamp file in the socket directory records it. */
-export function noticeOnce(s: AgentSettings, harness: string, session: string | undefined): boolean {
+export function noticeOnce(s: Pick<AgentSettings, "dir">, harness: string, session: string | undefined): boolean {
   if (!ensureDir(s.dir)) return false;
   try {
     closeSync(openSync(join(s.dir, `${AGENT.NoticePrefix}${harness}-${sessionKey(session)}`), "wx", AGENT.FileMode));

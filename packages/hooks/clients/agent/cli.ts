@@ -7,7 +7,9 @@ import { accessClaims } from "./jwt.ts";
 import { prepareSocketDir, socketDir, SocketDirError } from "./paths.ts";
 import { authSettings, idleSeconds, SettingsError, type AuthSettings } from "./settings.ts";
 import { openStore, StoreError } from "./store.ts";
-import { clientVersion } from "../../src/env.ts";
+import { clientVersion, shimEnv } from "../../src/env.ts";
+import { configuredState, relayConfig, type RelayStatus } from "./relay.ts";
+import { RelayState } from "./relay-constants.ts";
 
 const USAGE = `usage: harness-hooks <command>
   login [--browser] [--no-browser] [--issuer <url>] [--client-id <id>]
@@ -111,7 +113,42 @@ async function logout(p: Parsed): Promise<number> {
   return 0;
 }
 
+/** The one relay line of `status`. */
+export function relayLine(relay: RelayStatus): string {
+  switch (relay.state) {
+    case RelayState.Listening:
+      return `relay: listening on 127.0.0.1:${relay.port}`;
+    case RelayState.KeyUnsafe:
+      return "relay: key file missing or unsafe";
+    case RelayState.PortInUse:
+      return `relay: port ${relay.port} in use`;
+    case RelayState.Failed:
+      return `relay: could not listen on 127.0.0.1:${relay.port}`;
+    default:
+      return "relay: not configured";
+  }
+}
+
+const isRelayStatus = (v: unknown): v is RelayStatus => typeof v === "object" && v !== null && typeof (v as { state?: unknown }).state === "string";
+
+/**
+ * Prints the relay line on stderr (stdout keeps the one line of G12 for scripts). The agent says what it listens on; with no agent
+ * the line comes from the configuration alone, and a configured relay is reported as not listening.
+ */
+async function relayStatus(): Promise<void> {
+  const answer = (await agentRunning(socketDir())) ? await ask(socketDir(), { op: "relay" }).catch(() => undefined) : undefined;
+  if (answer !== undefined && isRelayStatus(answer.relay)) return io.err(relayLine(answer.relay));
+  const configured = await configuredState(relayConfig());
+  io.err(configured.state === RelayState.Listening ? `relay: not listening (no agent is running; it listens on 127.0.0.1:${configured.port} once one starts)` : relayLine(configured));
+}
+
 async function status(p: Parsed): Promise<number> {
+  const code = await statusLine(p);
+  await relayStatus();
+  return code;
+}
+
+async function statusLine(p: Parsed): Promise<number> {
   const dir = socketDir();
   if (!(await agentRunning(dir))) {
     const settings = settingsFor(p);
@@ -140,8 +177,13 @@ async function status(p: Parsed): Promise<number> {
   return 0;
 }
 
+function hookOptions(): Pick<Parameters<typeof runAgent>[0], "hook" | "relay" | "fail"> {
+  const env = shimEnv();
+  return { hook: { url: env.url, timeoutMs: env.timeoutMs }, relay: relayConfig(), fail: { failClosed: env.failClosed, denyReason: env.denyReason } };
+}
+
 async function agent(p: Parsed): Promise<number> {
-  return runAgent({ settings: settingsFor(p), store: openStore(), dir: socketDir(), idleS: idleSeconds(), refreshAtStart: !p.flags.has("--no-refresh") });
+  return runAgent({ settings: settingsFor(p), store: openStore(), dir: socketDir(), idleS: idleSeconds(), refreshAtStart: !p.flags.has("--no-refresh"), ...hookOptions() });
 }
 
 async function main(argv: string[]): Promise<number> {
