@@ -255,7 +255,8 @@ class Agent {
         return { ok: true };
       case "stop":
         setImmediate(this.stop);
-        return { ok: true };
+        // The pid lets the caller wait for this process to exit: under socket activation a connect always succeeds, so it proves nothing.
+        return { ok: true, pid: process.pid };
       default:
         return { ok: false, reason: "bad_request" satisfies Reason };
     }

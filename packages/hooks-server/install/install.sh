@@ -574,6 +574,15 @@ agent_dir() {
 
 # Stops a running login agent after a swap and waits for it to go, so the next hook (or the login that follows) starts the agent of the new bundle.
 stop_agent() {
+  if have_unit_files && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    # The sockets stay: a connect would only start the service again, so nothing is probed. Stopped by its own `stop` op (it finishes a
+    # refresh in flight first), then the unit is stopped so its state is settled.
+    if systemctl --user is-active --quiet "$UNIT_PREFIX-agent.service" >/dev/null 2>&1; then
+      js agent-stop "$(agent_dir)" || true
+      systemctl --user stop "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
+    fi
+    return 0
+  fi
   js agent-stop "$(agent_dir)" || true
 }
 

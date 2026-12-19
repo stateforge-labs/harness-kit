@@ -628,3 +628,124 @@ describe("the agent's login when the OS starts it (C9)", () => {
     expect(await run("bin-2")).toEqual({ systemMessage: NOTICE });
   });
 });
+
+// G13 review M1: under socket activation a connect always succeeds (and starts the service again), so stopping the agent must wait for
+// the process to exit, not for the socket to stop answering. Before the fix `logout` and `agent-stop` waited the full 30 s per round.
+describe("stopping the agent under socket activation (M1)", () => {
+  const STOP_BUDGET_MS = 8_000;
+  /** The socket stays open after the agent exits, as a socket unit keeps it: the wrapper outlives the agent for a while. */
+  const holder = (): string[] => ["sh", "-c", '"$@"; exec sleep 25', "sh", binary, "agent"];
+
+  const timed = async <T>(work: Promise<T>): Promise<{ value: T; ms: number }> => {
+    const t0 = performance.now();
+    const value = await work;
+    return { value, ms: performance.now() - t0 };
+  };
+  const pidOf = async (r: Rig): Promise<number> => {
+    const reply = await r.box.ask({ op: "stop" });
+    expect(typeof reply.pid).toBe("number");
+    return reply.pid as number;
+  };
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  test("the stop reply names the agent's pid, and that process exits", async () => {
+    const r = await rig();
+    await activator(r, holder());
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    const pid = await pidOf(r);
+    await eventually(async () => (alive(pid) ? undefined : true));
+  }, 60_000);
+
+  test("harness-hooks logout returns in seconds while the socket still accepts connections", async () => {
+    const r = await rig();
+    await activator(r, holder());
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    const { value, ms } = await timed(r.box.cli(["logout"]));
+    expect(value.code).toBe(0);
+    expect(ms).toBeLessThan(STOP_BUDGET_MS);
+    // The login is gone from the store.
+    expect(await readFile(join(r.box.configDir, "refresh-token"), "utf8").catch(() => "")).toBe("");
+  }, 90_000);
+
+  test("install-helper agent-stop (what install.sh runs after a swap) returns in seconds and the agent has exited", async () => {
+    const r = await rig();
+    await activator(r, holder());
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    const proc = Bun.spawn([binary, "install-helper", "agent-stop", r.box.socketDir], { env: r.box.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const { ms } = await timed(proc.exited);
+    expect(ms).toBeLessThan(STOP_BUDGET_MS);
+    // The holder still accepts connections, but nothing serves them: the agent process is gone.
+    await expect(r.box.ask({ op: "status" })).rejects.toBeDefined();
+  }, 90_000);
+});
+
+// The same with a real `systemd --user` socket unit (transient, unique name): the next connection after a stop starts a new agent, and after
+// a logout that agent has no refresh token, so it records login-needed and does not resurrect the old login. Skipped where no user manager runs.
+const userManager = Bun.spawnSync(["systemctl", "--user", "show-environment"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+if (!userManager) console.log("skipped: the real systemd --user checks of agent-activation.test.ts need a running user manager");
+
+describe.skipIf(!userManager)("stopping the agent under a real systemd --user socket unit (M1)", () => {
+  const unit = `hh-m1-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  const ctl = (...args: string[]): { code: number; out: string } => {
+    const p = Bun.spawnSync(["systemctl", "--user", ...args], { stdout: "pipe", stderr: "pipe" });
+    return { code: p.exitCode ?? 1, out: p.stdout.toString().trim() };
+  };
+  afterEach(() => {
+    if (!unit.startsWith("hh-m1-")) return;
+    ctl("stop", `${unit}.socket`, `${unit}.service`);
+    ctl("reset-failed", `${unit}.socket`, `${unit}.service`);
+  });
+
+  test("logout and the stop op return in seconds; the next connection starts an agent with no login and records login-needed", async () => {
+    const r = await rig();
+    mkdirSync(r.box.socketDir, { recursive: true, mode: 0o700 });
+    const env = Object.entries(r.box.env).flatMap(([k, v]) => [`--setenv=${k}=${v}`]);
+    const run = Bun.spawnSync(
+      ["systemd-run", "--user", `--unit=${unit}`, `--socket-property=ListenStream=${r.box.socket}`, "--socket-property=SocketMode=0600", "--socket-property=DirectoryMode=0700", "--socket-property=FileDescriptorName=agent", ...env, binary, "agent"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect({ code: run.exitCode, err: run.stderr.toString() }).toMatchObject({ code: 0 });
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    expect(ctl("is-active", `${unit}.service`).out).toBe("active");
+
+    const t0 = performance.now();
+    const out = await r.box.cli(["logout"]);
+    const ms = performance.now() - t0;
+    expect(out.code).toBe(0);
+    expect(ms).toBeLessThan(STOP_BUDGET);
+
+    expect(await readFile(join(r.box.configDir, "refresh-token"), "utf8").catch(() => "")).toBe("");
+    // The socket is still there: the next connection starts a fresh agent, which finds no refresh token.
+    const status = await r.box.ask({ op: "status" });
+    expect(status).toMatchObject({ ok: false, reason: "not_logged_in" });
+    await eventually(async () => ((await readFile(loginNeededPath(r), "utf8").catch(() => "")).startsWith("not_logged_in ") ? true : undefined));
+    expect(seen).toHaveLength(0);
+
+    const stopped = await timedStop(r);
+    expect(stopped).toBeLessThan(STOP_BUDGET);
+    await eventually(async () => (ctl("is-active", `${unit}.service`).out === "active" ? undefined : true));
+  }, 120_000);
+});
+
+const STOP_BUDGET = 8_000;
+async function timedStop(r: Rig): Promise<number> {
+  const t0 = performance.now();
+  const reply = await r.box.ask({ op: "stop" });
+  const pid = reply.pid as number;
+  for (let i = 0; i < 2000; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      break;
+    }
+    await Bun.sleep(25);
+  }
+  return performance.now() - t0;
+}

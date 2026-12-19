@@ -252,20 +252,41 @@ const socketUp = (sock: string): Promise<boolean> =>
     c.on("error", () => (clearTimeout(timer), resolve(false)));
   });
 
-// agent-stop <socket dir>: tells a running login agent to stop and waits (up to 30 s) until its socket stops answering. The next hook
-// starts an agent from the bundle that is current then. Never fails and never prints.
+const pidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+// agent-stop <socket dir>: tells a running login agent to stop and waits (up to 30 s) until that process has exited, by the pid in its reply.
+// A connect proves nothing under socket activation (it always succeeds and starts the service again), so only an agent that sends no pid
+// is waited for by connecting. Never fails and never prints. The next hook starts an agent from the bundle that is current then.
 async function agentStop(dir: string): Promise<void> {
   const sock = join(dir, SOCKET_NAME);
-  if (!(await socketUp(sock))) return;
-  await new Promise<void>((resolve) => {
+  const reply = await new Promise<string>((resolve) => {
+    let text = "";
     const c = createConnection(sock);
+    const timer = setTimeout(() => (c.destroy(), resolve(text)), STOP_REPLY_MS);
     c.on("connect", () => c.write('{"op":"stop"}\n'));
-    c.on("data", () => c.destroy());
-    c.on("close", () => resolve());
-    c.on("error", () => resolve());
-    setTimeout(() => (c.destroy(), resolve()), STOP_REPLY_MS);
+    c.on("data", (chunk) => (text += chunk.toString("utf8")));
+    c.on("close", () => (clearTimeout(timer), resolve(text)));
+    c.on("error", () => (clearTimeout(timer), resolve("")));
   });
+  if (reply === "") return;
+  let pid: unknown;
+  try {
+    pid = (JSON.parse(reply.split("\n")[0] ?? "") as { pid?: unknown }).pid;
+  } catch {
+    pid = undefined;
+  }
   const end = Date.now() + AGENT_STOP_WAIT_MS;
+  if (typeof pid === "number" && Number.isInteger(pid) && pid > 1) {
+    while (Date.now() < end && pidAlive(pid)) await sleep(POLL_MS);
+    return;
+  }
   while (Date.now() < end && (await socketUp(sock))) await sleep(POLL_MS);
 }
 

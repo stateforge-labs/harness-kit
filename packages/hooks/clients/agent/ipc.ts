@@ -36,14 +36,37 @@ export function ask(dir: string, request: Record<string, unknown>, timeoutMs = R
 
 export const agentRunning = (dir: string): Promise<boolean> => probe(socketPath(dir));
 
+const STOP_REPLY_MS = 5000;
 const STOP_WAIT_MS = 30_000;
+const STOP_POLL_MS = 25;
 
-/** Tells a running agent to stop and waits until its socket stops answering (it first finishes a refresh in flight). Does nothing when none runs. */
+const isPid = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value > 1;
+
+/** True while a process with this pid exists (signal 0 only looks). */
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Tells a running agent to stop and waits until that process has exited (it first finishes a refresh in flight). Does nothing when none
+ * runs. The wait is on the pid in the reply, not on "does a connect succeed": under socket activation the service manager owns the socket,
+ * so a connect always succeeds (and starts the service again). An agent that sends no pid (an older one, never activated) is waited for
+ * by connecting.
+ */
 export async function stopAgent(dir: string): Promise<void> {
-  if (!(await agentRunning(dir))) return;
-  await ask(dir, { op: "stop" }).catch(() => undefined);
+  const reply = await ask(dir, { op: "stop" }, STOP_REPLY_MS).catch(() => undefined);
+  if (reply === undefined) return;
   const deadline = Date.now() + STOP_WAIT_MS;
-  while (Date.now() < deadline && (await agentRunning(dir))) await new Promise((r) => setTimeout(r, 25));
+  if (isPid(reply.pid)) {
+    while (Date.now() < deadline && pidAlive(reply.pid)) await new Promise((r) => setTimeout(r, STOP_POLL_MS));
+    return;
+  }
+  while (Date.now() < deadline && (await agentRunning(dir))) await new Promise((r) => setTimeout(r, STOP_POLL_MS));
 }
 
 /**
