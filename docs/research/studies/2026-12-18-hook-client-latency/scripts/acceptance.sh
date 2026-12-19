@@ -57,7 +57,7 @@ install_sb() { # <a|b> <dir with the harness links first on PATH>
   env -i HOME="$d/home" PATH="$2:$RB:/usr/bin:/bin" XDG_CONFIG_HOME="$d/home/.config" XDG_DATA_HOME="$d/home/.local/share" \
     XDG_RUNTIME_DIR="$d/run" LANG=C HOOK_TOKEN_STORE=file \
     sh "$WORK/install.sh" --url "$HU" --issuer "$ISSUER" --login-file "$login" --apply >"$WORK/logs/install-$1.log" 2>&1
-  rm -f "${login:?}"
+  : # no deletes (owner rule): the login file stays in the run directory
 }
 
 setup() {
@@ -133,7 +133,7 @@ codex_prepare() { # <a|b>: the installed hooks.json, each command wrapped by the
   cp "$HOME/.codex/auth.json" "$c/auth.json" && chmod 600 "$c/auth.json"
   python3 -I "$HERE/acceptance-codex-hooks.py" "$1" "$c/hooks.installed.json" "$HERE/acceptance-wrap.sh" "$c/hooks.json" --wide-matchers
 }
-codex_cleanup() { local v; for v in a b; do rm -f "${WORK:?}/sb-$v/home/.codex/auth.json"; done; }
+codex_cleanup() { local v; for v in a b; do : ; done; }  # no deletes (owner rule): the auth.json copy stays in the run directory
 
 codex_once() { # <a|b> <phase> <n> <prompt>
   local v=$1 phase=$2 n=$3 prompt=$4 t0 t1 tag
@@ -346,7 +346,7 @@ phase_teardown() {
   sleep 1
   codex_cleanup
   echo "processes that still name the work dir:"; ps -eo pid,args | grep -F "$WORK" | grep -v grep || echo "  none"
-  rm -rf "${WORK:?}"
+  : # no deletes (owner rule): the run directory is left in place
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

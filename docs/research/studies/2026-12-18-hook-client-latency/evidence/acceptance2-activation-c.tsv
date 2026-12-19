@@ -1,6 +1,6 @@
 step	ms	rc	answer
-same-session-1	87.9	0	{}
-same-session-2	12.2	0	{}
-same-session-3	12.5	0	{}
-new-session-first	13.6	0	{}
-new-session-second	12.6	0	{}
+same-session-1	82.3	0	{"systemMessage":"harness-hooks: not logged in; run 'harness-hooks login'"}
+same-session-2	12.6	0	{}
+same-session-3	11.8	0	{}
+new-session-first	14.6	0	{"systemMessage":"harness-hooks: not logged in; run 'harness-hooks login'"}
+new-session-second	12.3	0	{}

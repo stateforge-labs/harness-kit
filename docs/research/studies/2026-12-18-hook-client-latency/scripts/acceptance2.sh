@@ -14,7 +14,7 @@ make_form_plugins() { # copies of the rendered plugin with only SessionStart, in
   local s bin src n
   s=$(state_of a); bin=$s/current/bin/harness-hooks; src=$s/rendered/claude-marketplace/harness-hooks
   for n in fexec fshell texec tshell frefresh; do
-    rm -rf "${WORK:?}/var/$n"; mkdir -p "$WORK/var/$n"; cp -r "$src/." "$WORK/var/$n/"
+    mkdir -p "$WORK/var/$n"; cp -r "$src/." "$WORK/var/$n/"
     python3 -I - "$WORK/var/$n/hooks/hooks.json" "$n" "$bin" <<'PY'
 import json, sys
 path, name, bin_ = sys.argv[1:4]
@@ -28,7 +28,7 @@ PY
 form_once() { # <phase> <n>
   local phase=$1 n=$2
   local s; s=$(state_of a)
-  if [ "$phase" = frefresh ]; then rm -f "${s:?}/refresh.stamp" "${s:?}/refresh.attempt"; else touch "$s/refresh.stamp" "$s/refresh.attempt"; fi
+  if [ "$phase" = frefresh ]; then mv -f "$s/refresh.stamp" "$s/refresh.stamp.old-$$" 2>/dev/null; mv -f "$s/refresh.attempt" "$s/refresh.attempt.old-$$" 2>/dev/null; else touch "$s/refresh.stamp" "$s/refresh.attempt"; fi
   claude_once a "$phase" "$n" "Reply with the single word ok." --plugin-dir "$WORK/var/$phase"
   [ "$phase" != frefresh ] || sleep 4   # the background install.sh --refresh finishes before the next run
 }
@@ -71,13 +71,13 @@ act_cleanup() { # always: disable and remove the units and the drop-in, reload, 
   case $PREFIX in hh-accept-*) ;; *) return 0 ;; esac
   svc disable --now "$PREFIX-agent.socket" "$PREFIX-relay.socket" >/dev/null 2>&1 || true
   svc stop "$PREFIX-agent.service" >/dev/null 2>&1 || true
-  rm -f "${UDIR:?}/${PREFIX:?}-agent.socket" "${UDIR:?}/${PREFIX:?}-relay.socket" "${UDIR:?}/${PREFIX:?}-agent.service"
-  rm -rf "${UDIR:?}/${PREFIX:?}-agent.service.d" "${UDIR:?}/${PREFIX:?}-agent.socket.d" "${UDIR:?}/${PREFIX:?}-relay.socket.d"
+  : # no deletes (owner rule): the unit files and drop-ins stay in ~/.config/systemd/user (listed in the summary)
+  : # no deletes (owner rule): the unit files and drop-ins stay in ~/.config/systemd/user (listed in the summary)
   svc daemon-reload >/dev/null 2>&1 || true
   svc reset-failed >/dev/null 2>&1 || true
   # the socket files outlive their units, and an agent started on demand after a failed activation outlives them too
-  rm -f "${RT:?}/harness-hooks/agent.sock" "${RT:?}/${PREFIX:?}/agent.sock"
-  rmdir "$RT/harness-hooks" "$RT/$PREFIX" 2>/dev/null || true
+  : # no deletes (owner rule)
+  : # no rmdir (owner rule)
   { echo "# after cleanup: systemctl --user list-unit-files | grep harness"; svc list-unit-files 2>&1 | grep harness || echo "(empty)"; ls "$UDIR" 2>&1 | grep -i harness || echo "(no harness file in $UDIR)"; } | mask >"$WORK/act-cleanup.txt" 2>&1
 }
 
@@ -95,7 +95,7 @@ act_setup() {
   env -i HOME="$d/home" PATH="$WORK/bin:$RB:/usr/bin:/bin" XDG_CONFIG_HOME="$d/home/.config" XDG_DATA_HOME="$d/home/.local/share" XDG_STATE_HOME="$d/home/.local/state" \
     XDG_RUNTIME_DIR="$RT" DBUS_SESSION_BUS_ADDRESS="unix:path=$RT/bus" LANG=C HOOK_TEST_SEAMS=1 HOOK_UNIT_PREFIX="$PREFIX" HOOK_SYSTEMD_USER_DIR="$UDIR" HOOK_TOKEN_STORE=file \
     sh "$WORK/install.sh" --url "$HU" --issuer "$ISSUER" --login-file "$login" --apply >"$WORK/logs/install-s.log" 2>&1
-  rm -f "${login:?}"
+  : # no deletes (owner rule)
   grep -E "units:|activation|login" "$WORK/logs/install-s.log" | mask >>"$WORK/act-notes.txt"
   # the drop-in: the user manager starts the service with the sandbox's HOME and XDG dirs; the runtime dir stays the real one
   mkdir -p "$UDIR/$PREFIX-agent.service.d"
@@ -116,7 +116,7 @@ DROP
   for u in agent relay; do mkdir -p "$UDIR/$PREFIX-$u.socket.d"; printf '[Unit]\nStartLimitIntervalSec=0\n' >"$UDIR/$PREFIX-$u.socket.d/test.conf"; done
   svc daemon-reload
   svc stop "$PREFIX-agent.socket" "$PREFIX-relay.socket" "$PREFIX-agent.service" >/dev/null 2>&1 || true
-  rmdir "$RT/$PREFIX" 2>/dev/null || true
+  : # no rmdir
   svc reset-failed >/dev/null 2>&1 || true
   svc start "$PREFIX-agent.socket" "$PREFIX-relay.socket"
   {
@@ -131,7 +131,7 @@ svc_stop() { # the service is inactive and both sockets listen with nothing pend
   # fourth cycle on, systemd started the service again within 250 ms of every `systemctl --user stop <service>` (journal in acceptance2-activation-notes.txt),
   # so the sockets are stopped with it and started again.
   svc stop "$PREFIX-agent.socket" "$PREFIX-relay.socket" "$PREFIX-agent.service" >/dev/null 2>&1 || true
-  rm -f "${RT:?}/harness-hooks/agent.sock"
+  : # no deletes (owner rule)
   svc reset-failed >/dev/null 2>&1 || true
   svc start "$PREFIX-agent.socket" "$PREFIX-relay.socket" >/dev/null 2>&1 || echo "WARNING: sockets did not start" >&2
   [ "$(svc is-active "$PREFIX-agent.socket")" = active ] || echo "WARNING: agent.socket not active" >&2
@@ -209,9 +209,9 @@ PY
   : >"$WORK/act-c.tsv"; printf 'step\tms\trc\tanswer\n' >"$WORK/act-c.tsv"
   local st=$WORK/sb-s/home/.local/state/harness-hooks/login-needed
   printf 'state file before: %s\n' "$([ -e "$st" ] && echo present || echo absent)" >>"$WORK/act-notes.txt"
-  for step in 1 2 3; do r1=$(probe SessionStart "acc-c-1"); printf 'same-session-%s\t%s\n' "$step" "$r1" >>"$WORK/act-c.tsv"; sleep 0.6; done
-  r1=$(probe SessionStart "acc-c-2"); printf 'new-session-first\t%s\n' "$r1" >>"$WORK/act-c.tsv"
-  r1=$(probe SessionStart "acc-c-2"); printf 'new-session-second\t%s\n' "$r1" >>"$WORK/act-c.tsv"
+  for step in 1 2 3; do r1=$(probe SessionStart "acc-c-$PREFIX-1"); printf 'same-session-%s\t%s\n' "$step" "$r1" >>"$WORK/act-c.tsv"; sleep 0.6; done
+  r1=$(probe SessionStart "acc-c-$PREFIX-2"); printf 'new-session-first\t%s\n' "$r1" >>"$WORK/act-c.tsv"
+  r1=$(probe SessionStart "acc-c-$PREFIX-2"); printf 'new-session-second\t%s\n' "$r1" >>"$WORK/act-c.tsv"
   { printf 'state file after: %s mode %s\n' "$([ -e "$st" ] && echo present || echo absent)" "$(stat -c '%a' "$st" 2>&1)"; printf 'content: '; cat "$st" 2>&1; } | mask >>"$WORK/act-notes.txt"
   sbenv s; env "${SBE[@]}" "$(state_of s)/current/bin/harness-hooks" status 2>&1 | mask >"$WORK/act-status.txt" || true
   act_cleanup; trap - EXIT

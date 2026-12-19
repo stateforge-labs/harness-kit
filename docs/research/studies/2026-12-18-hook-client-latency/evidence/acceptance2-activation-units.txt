@@ -1,5 +1,5 @@
-# unit files written by install.sh (sandbox prefix hh-accept-142257)
-## hh-accept-142257-agent.socket
+# unit files written by install.sh (sandbox prefix hh-accept-173226)
+## hh-accept-173226-agent.socket
 [Unit]
 Description=harness-hooks agent socket
 
@@ -8,22 +8,22 @@ ListenStream=%t/harness-hooks/agent.sock
 SocketMode=0600
 DirectoryMode=0700
 FileDescriptorName=agent
-Service=hh-accept-142257-agent.service
+Service=hh-accept-173226-agent.service
 
 [Install]
 WantedBy=sockets.target
-## hh-accept-142257-relay.socket
+## hh-accept-173226-relay.socket
 [Unit]
 Description=harness-hooks relay socket (loopback)
 
 [Socket]
 ListenStream=127.0.0.1:49000
 FileDescriptorName=relay
-Service=hh-accept-142257-agent.service
+Service=hh-accept-173226-agent.service
 
 [Install]
 WantedBy=sockets.target
-## hh-accept-142257-agent.service
+## hh-accept-173226-agent.service
 [Unit]
 Description=harness-hooks agent (holds the login, relays hooks)
 
