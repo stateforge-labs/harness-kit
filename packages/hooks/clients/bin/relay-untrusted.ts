@@ -6,7 +6,7 @@
 //   state (`none-persistent`) and shows the notice. No key is replaced: nobody has seen it.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EnvVar, installEnv, type EnvSource } from "../../src/env.ts";
 import { relayConfig } from "../agent/relay.ts";
@@ -18,6 +18,7 @@ export const RELAY_SEEN_NONE_FILE = "relay-seen-none";
 const STATE_DIR = "harness-hooks";
 const KEY_BYTES = 32;
 const FILE_MODE = 0o600;
+const DIR_MODE = 0o700;
 /** A port with no listener is a state of the relay only when a sighting this much later still finds none. */
 export const RELAY_NONE_PERSISTENT_MS = 10 * 60_000;
 const UNIT_PATTERN = /^[A-Za-z0-9._-]{1,64}\.socket$/;
@@ -31,6 +32,7 @@ export const relaySeenNoneFile = (source: EnvSource): string => join(installEnv(
 
 function writeSmall(file: string, text: string): void {
   try {
+    mkdirSync(join(file, ".."), { recursive: true, mode: DIR_MODE });
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, text, { mode: FILE_MODE, flag: "w" });
     renameSync(tmp, file);

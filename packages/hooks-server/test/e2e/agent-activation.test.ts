@@ -956,7 +956,9 @@ describe("refresh ahead (R1)", () => {
   async function firstToken(r: Rig): Promise<string> {
     const agent = await r.box.startCli(["agent"]);
     void agent.result();
-    await eventually(async () => (r.fake.grants("refresh_token").length >= 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
+    // No request to the agent here: with a token under 120 s every request would start a renewal of its own.
+    await eventually(async () => (r.fake.grants("refresh_token").length >= 1 ? true : undefined));
+    await Bun.sleep(300);
     return r.fake.issued.access.at(-1)!;
   }
   const timedHook = async (r: Rig, session: string): Promise<number> => {
@@ -1008,8 +1010,9 @@ describe("refresh ahead (R1)", () => {
   }, 60_000);
 
   test("after the token ended during a long gap the on-demand path applies as before: the hook waits for the renewal (measured)", async () => {
-    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "2", HOOK_AGENT_AHEAD_BACKOFF_MS: "300" } });
-    r.fake.accessTtlS = 4;
+    // the token is handed out until 5 s before its end: 8 s of life, the timer at 2 s, failures until 3 s
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "6", HOOK_AGENT_AHEAD_BACKOFF_MS: "300" } });
+    r.fake.accessTtlS = 8;
     await firstToken(r);
     r.fake.refreshFailures = 1000;
     await Bun.sleep(10_000);
@@ -1081,4 +1084,30 @@ describe("start-up of the user manager (R2): harness-hooks warm", () => {
     await Bun.sleep(300);
     expect(await readFile(lastHook(r), "utf8")).toBe(first);
   });
+});
+
+// Memory of an idle agent (the compiled binary running `agent`): input to the owner's choice of starting it at user-manager start.
+describe("memory of an idle agent", () => {
+  const smaps = (pid: number): { rssKb: number; pssKb: number } => {
+    const text = readFileSync(`/proc/${pid}/smaps_rollup`, "utf8");
+    const field = (name: string): number => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(text)?.[1] ?? Number.NaN);
+    return { rssKb: field("Rss"), pssKb: field("Pss") };
+  };
+  test("RSS and PSS at start, after one refresh and after 50 hooks", async () => {
+    const r = await rig();
+    const proc = Bun.spawn([binary, "agent"], { env: r.box.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    procs.push(proc);
+    await eventually(async () => ((await r.box.agentUp()) ? true : undefined));
+    await Bun.sleep(300);
+    const start = smaps(proc.pid);
+    await eventually(async () => (r.fake.grants("refresh_token").length === 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
+    await Bun.sleep(300);
+    const refreshed = smaps(proc.pid);
+    for (let i = 0; i < 50; i++) expect((await relayPost(r, `mem-${i}`)).status).toBe(200);
+    await Bun.sleep(300);
+    const hooks = smaps(proc.pid);
+    const mb = (kb: number): string => (kb / 1024).toFixed(1);
+    console.log(`AGENT MEMORY (MB) rss/pss: start ${mb(start.rssKb)}/${mb(start.pssKb)}; after one refresh ${mb(refreshed.rssKb)}/${mb(refreshed.pssKb)}; after 50 hooks ${mb(hooks.rssKb)}/${mb(hooks.pssKb)}`);
+    expect(hooks.pssKb).toBeLessThan(200 * 1024);
+  }, 60_000);
 });
