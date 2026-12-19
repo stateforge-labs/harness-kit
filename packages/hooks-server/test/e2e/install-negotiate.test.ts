@@ -184,7 +184,8 @@ describe("e2e: /install/manifest negotiation", () => {
     const { get } = await serve();
     const tool = async (q: Record<string, string>) => (await manifestOf(await get(query({ claude: "2.1.353", ...q })))).harnesses.claude.events.PreToolUse;
     expect(await tool({ os: "linux", arch: "x64", manager: "systemd" })).toMatchObject({ transport: "http", row: "claude-tools-http" });
-    for (const q of [{ os: "linux", arch: "x64", manager: "none" }, { os: "linux", arch: "x64" }, { os: "darwin", arch: "arm64", manager: "systemd" }, { os: "linux", arch: "x64", manager: "launchd" }]) {
+    const others: Array<Record<string, string>> = [{ os: "linux", arch: "x64", manager: "none" }, { os: "linux", arch: "x64" }, { os: "darwin", arch: "arm64", manager: "systemd" }, { os: "linux", arch: "x64", manager: "launchd" }];
+    for (const q of others) {
       const c = await tool(q);
       expect([q, c.transport, c.row]).toEqual([q, "aot", "claude-tools-aot"]);
       expect(c.reason).toContain("claude-tools-aot");
