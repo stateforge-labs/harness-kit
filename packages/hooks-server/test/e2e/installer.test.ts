@@ -56,7 +56,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     expect(readFileSync(join(m.home, ".config", "opencode", "plugins", "harness-hooks.js"), "utf8")).toBe(readFileSync(join(m.stateDir, "current", "opencode", "loader.js"), "utf8"));
     expect(r.stdout).toContain("/hooks and approve");
     expect(r.stdout).toContain('"extraKnownMarketplaces"');
-    expect(r.stdout).toContain(`"path": "${m.stateDir}/current/claude-marketplace"`);
+    expect(r.stdout).toContain(`"path": "${m.stateDir}/rendered/claude-marketplace"`);
     expect(r.stdout).toContain('"harness-hooks@harness-hooks": true');
     expect(existsSync(join(m.home, ".claude"))).toBe(false);
     const env = readFileSync(join(m.confDir, "client.env"), "utf8");
@@ -94,7 +94,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const merged = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
     expect(merged.theme).toBe("dark");
     expect(merged.enabledPlugins).toEqual({ other: true, "harness-hooks@harness-hooks": true });
-    expect(merged.extraKnownMarketplaces["harness-hooks"]).toEqual({ source: { source: "directory", path: `${m.stateDir}/current/claude-marketplace` } });
+    expect(merged.extraKnownMarketplaces["harness-hooks"]).toEqual({ source: { source: "directory", path: `${m.stateDir}/rendered/claude-marketplace` } });
     const again = await install(front, m, ["--apply", "--claude-config-dir", dir]);
     expect(again.stdout).toContain("claude: unchanged");
 

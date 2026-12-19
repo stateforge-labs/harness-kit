@@ -136,8 +136,9 @@ export async function startFront(): Promise<Front> {
       requests.push(`${req.method} ${url.pathname}`);
       if (!gw) return new Response("down", { status: 502 });
       const rel = url.pathname.replace(/^\/hooks\/install\//, "");
-      if (failing.includes(rel)) return new Response("fail", { status: 502 });
-      if (state.delayMs && rel === "manifest.json") await Bun.sleep(state.delayMs);
+      const isManifest = rel === "manifest.json" || rel === "manifest.txt";
+      if (failing.includes(rel) || (isManifest && failing.includes("manifest.json"))) return new Response("fail", { status: 502 });
+      if (state.delayMs && isManifest) await Bun.sleep(state.delayMs);
       const headers = new Headers(req.headers);
       headers.delete("host");
       const upstream = await fetch(`${gw.base}${url.pathname}${url.search}`, {
@@ -231,7 +232,7 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
   const bin = temp("installer-bin");
   const claudeLog = join(bin, "calls.log");
   for (const name of harnesses) {
-    writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> '${claudeLog}'\nprintf 'cfg=%s\\n' "\${CLAUDE_CONFIG_DIR:-}" >> '${claudeLog}'\n`);
+    writeFileSync(join(bin, name), `#!/bin/sh\n[ "\${1:-}" = --version ] && exit 0\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> '${claudeLog}'\nprintf 'cfg=%s\\n' "\${CLAUDE_CONFIG_DIR:-}" >> '${claudeLog}'\n`);
     chmodSync(join(bin, name), 0o755);
   }
   const authentik = startFakeAuthentik({ deviceIntervalS: 1 });
