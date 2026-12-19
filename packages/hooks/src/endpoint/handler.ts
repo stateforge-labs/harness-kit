@@ -4,7 +4,9 @@ import type { HarnessAdapter } from "../port.ts";
 import { createAdmission, type AdmissionConfig } from "./admission.ts";
 import { checkClaimNames, readClaims } from "./claims.ts";
 import { DEFAULT_HARNESS, Failure, Header, HEALTH_PATH, HOOK_ROUTE, INSTALL_ROUTE, Reply, Status } from "./constants.ts";
-import { serveInstallFile, type InstallOptions } from "./install.ts";
+import { serveInstallFile, type InstallNegotiation, type InstallOptions } from "./install.ts";
+import { serverTimingValue, SERVER_TIMING, withRequestTiming, type RequestTiming } from "./timing.ts";
+import { isNegotiatePath, serveNegotiated } from "./negotiate.ts";
 
 /**
  * A web-standard request handler: what `Bun.serve`, `serveNode` or a test can all call. The handler itself imports `node:` modules,
@@ -109,22 +111,49 @@ export function createHookHandler(options: HookHandlerOptions): HookHandler {
   const serveInstall = (req: Request, rest: string): Response => {
     if (install === undefined) return text(Reply.NotFound, Status.NotFound);
     const { bundle, onServed } = install;
-    let file: string | null = bundle.files.has(rest) ? rest : null;
+    let file: string | null = bundle.files.has(rest) || isNegotiatePath(rest) ? rest : null;
     let response: Response;
+    let negotiation: InstallNegotiation | undefined;
     if (!SAFE_METHODS.has(req.method)) response = text(Reply.MethodNotAllowed, Status.MethodNotAllowed);
     else {
       const admission = admit(req);
       if (admission.refused) response = admission.refused;
+      else if (isNegotiatePath(rest)) ({ response, negotiation } = serveNegotiated(bundle, rest, req));
       else ({ response, file } = serveInstallFile(bundle, rest, req));
     }
     try {
-      onServed?.({ method: req.method, file, status: response.status, version: bundle.version });
+      onServed?.({ method: req.method, file, status: response.status, version: bundle.version, ...(negotiation === undefined ? {} : { negotiation }) });
     } catch {
     }
     return response;
   };
 
+  const serveHook = async (req: Request, harness: string | undefined, timing: RequestTiming): Promise<Response> => {
+    if (req.method !== "POST") return text(Reply.MethodNotAllowed, Status.MethodNotAllowed);
+
+    const admission = admit(req);
+    if (admission.refused) return admission.refused;
+
+    const adapter = adapters.get(harness ?? DEFAULT_HARNESS);
+    if (!adapter) return text(Reply.NotFound, Status.NotFound);
+
+    const payload = await readPayload(req, maxBodyBytes);
+    if (payload instanceof Response) return payload;
+
+    const handled = await withRequestTiming(timing, () =>
+      handle(adapter, payload, pipeline, {
+        onError,
+        identity: admission.identity,
+        claims: readClaims(req, claimNames),
+        budgetMs,
+      }),
+    );
+    void notify(onHandled, { payload, handled, client: req.headers.get(CLIENT_HEADER) ?? undefined });
+    return Response.json(handled.body);
+  };
+
   return async (req) => {
+    const started = performance.now();
     const pathname = pathOf(req);
     if (pathname === null) return text(Reply.BadRequest, Status.BadRequest);
     if (pathname === HEALTH_PATH) return new Response(Reply.Ok);
@@ -132,24 +161,9 @@ export function createHookHandler(options: HookHandlerOptions): HookHandler {
     if (installRoute) return serveInstall(req, installRoute[1] ?? "");
     const route = HOOK_ROUTE.exec(pathname);
     if (!route) return text(Reply.NotFound, Status.NotFound);
-    if (req.method !== "POST") return text(Reply.MethodNotAllowed, Status.MethodNotAllowed);
-
-    const admission = admit(req);
-    if (admission.refused) return admission.refused;
-
-    const adapter = adapters.get(route[1] ?? DEFAULT_HARNESS);
-    if (!adapter) return text(Reply.NotFound, Status.NotFound);
-
-    const payload = await readPayload(req, maxBodyBytes);
-    if (payload instanceof Response) return payload;
-
-    const handled = await handle(adapter, payload, pipeline, {
-      onError,
-      identity: admission.identity,
-      claims: readClaims(req, claimNames),
-      budgetMs,
-    });
-    void notify(onHandled, { payload, handled, client: req.headers.get(CLIENT_HEADER) ?? undefined });
-    return Response.json(handled.body);
+    const timing: RequestTiming = {};
+    const response = await serveHook(req, route[1], timing);
+    response.headers.set(SERVER_TIMING, serverTimingValue(performance.now() - started, timing));
+    return response;
   };
 }

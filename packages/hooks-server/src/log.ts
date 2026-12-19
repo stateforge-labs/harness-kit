@@ -1,6 +1,7 @@
 import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { packageVersion, type Handled } from "@stateforge-labs/harness-hooks";
+import type { InstallServed } from "@stateforge-labs/harness-hooks/endpoint";
 import { STDOUT_LOG } from "./constants.ts";
 
 let queue: Promise<void> = Promise.resolve();
@@ -51,9 +52,11 @@ export function logEvent(
   return next;
 }
 
-/** One line for an `/install` request: method, the manifest path or null, the status and the bundle version. No header is ever read. */
-export function logInstall(file: string, served: { method: string; file: string | null; status: number; version: string }, ts: string, maxBytes: number): Promise<void> {
-  const text = JSON.stringify({ ts, route: "install", method: served.method, file: served.file, status: served.status, version: served.version }) + "\n";
+/** One line for an `/install` request: method, the manifest path or null, the status and the bundle version; for a negotiated manifest also the platform, the reported harness versions and the transports chosen. No header is ever read. */
+export function logInstall(file: string, served: InstallServed, ts: string, maxBytes: number): Promise<void> {
+  const { negotiation } = served;
+  const line = { ts, route: "install", method: served.method, file: served.file, status: served.status, version: served.version };
+  const text = JSON.stringify(negotiation === undefined ? line : { ...line, platform: negotiation.platform, harness_versions: negotiation.versions, transports: negotiation.transports }) + "\n";
   const next = queue.then(() => write(file, text, maxBytes)).catch((err) => console.error("log write failed:", err));
   queue = next;
   return next;

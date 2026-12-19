@@ -5,4 +5,5 @@ export { isLoopbackHost } from "./loopback.ts";
 export { serveNode } from "./node.ts";
 export { serveBun, type ServeBunOptions } from "./bun.ts";
 export type { BoundAddress, CloseOptions, Listen, RunningEndpoint, ServeOptions } from "./serve.ts";
-export { loadInstallBundle, type InstallBundle, type InstallFile, type InstallLoad, type InstallOptions, type InstallServed } from "./install.ts";
+export { loadInstallBundle, type InstallBundle, type InstallFile, type InstallLoad, type InstallNegotiation, type InstallOptions, type InstallServed } from "./install.ts";
+export { notePolicyLookup, SERVER_TIMING } from "./timing.ts";

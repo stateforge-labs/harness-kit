@@ -13,7 +13,8 @@ export interface PolicyKey {
 }
 
 export interface RulesProvider {
-  get(key: PolicyKey, principal: Identity): Promise<EffectivePolicy | null>;
+  /** `fromCache`, when given, is called once with whether the answer came from the cache (a hit) or needed a request (a miss). */
+  get(key: PolicyKey, principal: Identity, fromCache?: (hit: boolean) => void): Promise<EffectivePolicy | null>;
 }
 
 export interface HttpRulesProviderOptions {
@@ -52,15 +53,17 @@ export class HttpRulesProvider implements RulesProvider {
     this.#onError = options.onError ?? (() => {});
   }
 
-  get(key: PolicyKey, principal: Identity): Promise<EffectivePolicy | null> {
+  get(key: PolicyKey, principal: Identity, fromCache?: (hit: boolean) => void): Promise<EffectivePolicy | null> {
     const id = JSON.stringify([key.uid, key.project, key.role, key.domain, key.agentType, key.locale]);
     const entry = this.#cache.get(id);
     const now = this.#now();
     if (entry && (now < entry.expiresAt || now < entry.retryAt)) {
       this.#cache.delete(id);
       this.#cache.set(id, entry);
+      fromCache?.(true);
       return Promise.resolve(entry.policy);
     }
+    fromCache?.(false);
     const pending = this.#inflight.get(id);
     if (pending) return pending;
     const request = this.#refresh(id, key, principal).finally(() => this.#inflight.delete(id));
