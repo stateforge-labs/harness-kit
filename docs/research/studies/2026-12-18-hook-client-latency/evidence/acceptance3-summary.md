@@ -26,7 +26,7 @@ Samples by load1 at the end of the run (below / at or above 2), kept samples:
 | tshell | < 2 | 64 | 13.0 | 17.0 | 19.0 | 0 |
 | tshell | >= 2 | 36 | 13.0 | 15.0 | 16.0 | 0 |
 
-Verdicts per form, from this run only: both of our forms PASS p50 and p95 (exec 25 / 28, shell 26 / 29). Exec and shell are indistinguishable (1 ms apart at p50, 1 ms at p95); the single sample over 50 ms is a shell-form sample at 62 ms (load1 1.9), and an exec sample sits at exactly 50. Over the `/bin/true` baseline of the same form our binary adds about 13 ms at p50 and 14 to 15 ms at p95. The form is not chosen on speed from this run: the difference is inside the noise. (Round 2's exec p95 of 59 ms did not reproduce: round 2 ran with the shim-less on-demand agent and no re-check; this run has the activated agent and the re-check.)
+Verdicts per form, from this run only: both of our forms PASS p50 and p95 (exec 25 / 28, shell 26 / 29). Exec and shell are indistinguishable (1 ms apart at p50, 1 ms at p95); the single sample over 50 ms is a shell-form sample at 62 ms (load1 1.9), and an exec sample sits at exactly 50. Over the `/bin/true` baseline of the same form our binary adds about 13 ms at p50 and 14 to 15 ms at p95. The form is not chosen on speed from this run: the difference is inside the noise. (Round 2's exec p95 of 59 ms did not reproduce here. Round 2 used the earlier code and a different agent setup; I did not isolate the cause.)
 
 ## 2. Where the SessionStart tail comes from
 
