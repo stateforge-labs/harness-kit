@@ -11,7 +11,6 @@ import { startServer, type RunningServer } from "./harness.ts";
 import { buildBundle } from "./install-kit.ts";
 import { fixture, variant } from "./kit.ts";
 import { BINARY_ENTRY, compileBinary } from "../../scripts/lib/compile-binary.ts";
-import { agentSettings } from "../../../hooks/clients/shim/agent-files.ts";
 import { rcodesignPath, verifyAdHoc } from "../../scripts/lib/sign-darwin.ts";
 
 // The compiled `harness-hooks` binary (contract C3 of docs/plans/g13-fast-hook-client/contract.md), built once with the contract's flags
@@ -214,7 +213,10 @@ describe("e2e: the AOT binary, agent down", () => {
     const { fake, box, env } = await machine();
     await loginByBinary(fake, box, env);
     await stopAgent(box);
-    const installed = agentSettings(env).wrapper;
+    // The installer's layout: $XDG_DATA_HOME/harness-hooks/current/bin/harness-hooks.
+    const dataHome = env.XDG_DATA_HOME;
+    expect(dataHome).toBeTruthy();
+    const installed = join(dataHome!, "harness-hooks", "current", "bin", "harness-hooks");
     await mkdir(join(installed, ".."), { recursive: true });
     writeFileSync(installed, readFileSync(binary), { mode: 0o755 });
     const r = await run(["--harness", "claude"], env, JSON.stringify(sessionStart("shim-on-binary")), [process.execPath, shimPath]);

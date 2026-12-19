@@ -8,6 +8,19 @@ const packagesDir = join(root, "packages");
 
 const NODE_ONLY = new Set(["@stateforge-labs/harness-hooks", "@stateforge-labs/harness-adapters"]);
 const SHIPPED = ["src", "clients"];
+// The hook binary's two entry files use Bun APIs: Bun compiles them in CI (hooks-server/scripts/build-install.ts), and the npm build
+// (tsconfig.build.json "exclude": ["clients/bin"]) does not emit them, so the package does not ship them. Nothing else is exempt.
+const BUN_BINARY_PACKAGE = "@stateforge-labs/harness-hooks";
+const BUN_BINARY_DIR = "clients/bin";
+const BUN_BINARY_ENTRIES = new Set([`${BUN_BINARY_DIR}/hook.ts`, `${BUN_BINARY_DIR}/main.ts`]);
+
+function npmBuildExcludes(pkgDir: string, dir: string): boolean {
+  const file = join(pkgDir, "tsconfig.build.json");
+  if (!existsSync(file)) return false;
+  const text = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+  const exclude = (JSON.parse(text) as { exclude?: unknown }).exclude;
+  return Array.isArray(exclude) && exclude.includes(dir);
+}
 
 interface Pkg {
   dir: string;
@@ -87,10 +100,12 @@ for (const pkg of pkgs) {
         violations.push(`${rel}: Bun module in shipped library code: ${spec}`);
       }
     }
-    if (NODE_ONLY.has(pkg.name) && SHIPPED.some((d) => rel.includes(`${sep}${d}${sep}`)) && /\bBun\.[a-zA-Z]/.test(src.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, ""))) {
-      violations.push(`${rel}: Bun API in shipped library code`);
-    }
     const pkgRel = relative(pkg.dir, file).split(sep).join("/");
+    if (NODE_ONLY.has(pkg.name) && SHIPPED.some((d) => rel.includes(`${sep}${d}${sep}`)) && /\bBun\.[a-zA-Z]/.test(src.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, ""))) {
+      const binaryEntry = pkg.name === BUN_BINARY_PACKAGE && BUN_BINARY_ENTRIES.has(pkgRel);
+      if (!binaryEntry) violations.push(`${rel}: Bun API in shipped library code`);
+      else if (!npmBuildExcludes(pkg.dir, BUN_BINARY_DIR)) violations.push(`${rel}: Bun API in a binary entry that the npm build does not exclude (${BUN_BINARY_DIR})`);
+    }
     if (pkg.name === ADAPTERS_PACKAGE && pkgRel.startsWith("src/")) {
       violations.push(...sourceViolations(rel, pkgRel, src, specs.filter((s) => !s.startsWith("."))));
     }

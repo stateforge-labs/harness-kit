@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -11,7 +12,7 @@ import { fixture, variant } from "./kit.ts";
 // Authentik, the real hooks-server behind a recorder that sees what the agent sent.
 
 const NOTICE = "harness-hooks: not logged in; run 'harness-hooks login'";
-const KEY = "0123456789abcdef".repeat(4);
+const KEY = randomBytes(32).toString("hex");
 const MIB = 1024 * 1024;
 
 interface Seen {

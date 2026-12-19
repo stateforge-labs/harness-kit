@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -16,7 +17,7 @@ import { compileBinary } from "../../scripts/lib/compile-binary.ts";
 // The real CLI and agent, a fake Authentik, the real hooks-server behind a recorder.
 
 const NOTICE = "harness-hooks: not logged in; run 'harness-hooks login'";
-const KEY = "0123456789abcdef".repeat(4);
+const KEY = randomBytes(32).toString("hex");
 const MIB = 1024 * 1024;
 const ACTIVATE = "systemd-socket-activate";
 const ACTIVATE_SCRIPT = 'sock=$1; port=$2; shift 2; exec systemd-socket-activate -l "$sock" -l "127.0.0.1:$port" --fdname=agent:relay "$@"';
