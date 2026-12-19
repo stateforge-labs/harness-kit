@@ -685,8 +685,8 @@ describe("the agent's login when the OS starts it (C9)", () => {
 // the process to exit, not for the socket to stop answering. Before the fix `logout` and `agent-stop` waited the full 30 s per round.
 describe("stopping the agent under socket activation (M1)", () => {
   const STOP_BUDGET_MS = 8_000;
-  /** The socket stays open after the agent exits, as a socket unit keeps it: the wrapper outlives the agent for a while. */
-  const holder = (): string[] => ["sh", "-c", '"$@"; exec sleep 25', "sh", binary, "agent"];
+  /** The socket stays open after the agent exits, as a socket unit keeps it: a background `sleep` inherits the listening fds and outlives the agent. */
+  const holder = (): string[] => ["sh", "-c", 'sleep 25 & exec "$@"', "sh", binary, "agent"];
 
   const timed = async <T>(work: Promise<T>): Promise<{ value: T; ms: number }> => {
     const t0 = performance.now();
