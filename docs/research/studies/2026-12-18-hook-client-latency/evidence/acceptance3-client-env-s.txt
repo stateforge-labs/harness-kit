@@ -1,0 +1,3 @@
+HOOK_BIN=<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks
+HOOK_RELAY_PORT=20000
+HOOK_RELAY_HTTP=1

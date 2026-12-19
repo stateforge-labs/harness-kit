@@ -12,7 +12,7 @@ Setup facts: Claude Code 2.1.353, Codex 0.179.0, load average 1 to 3 during the 
 | our binary, shell form | 28 | 50 | 57 | PASS | PASS (50 is at the limit) |
 | `/bin/true`, exec form | 13 | 19 | 20 | PASS | PASS |
 | `/bin/true`, shell form | 14 | 18 | 22 | PASS | PASS |
-| our binary, exec form, daily refresh due (n = 10) | 29 | 35 | 35 | PASS | PASS |
+| our binary, exec form, daily refresh due (n = 10; the p95 column is the max of 10) | 29 | 35 | 35 | PASS | PASS |
 
 Over the `/bin/true` baseline of the same form: p50 +14 ms (exec) and +14 ms (shell). Exec does not beat shell at p50 (27 against 28); at p95 exec is worse in this run (59 against 50), driven by a few outliers (max 92). I did not tune or drop samples. Round 1 measured 35/58 ms (aot, under load median 11); BEFORE (old shim) was 70-85 ms p50.
 
@@ -20,13 +20,15 @@ The cold figure for SessionStart is in section 3a (first hook after the agent ex
 
 ## 2. Codex, wrapper-timed (n = 10 sessions, 0.179.0)
 
-| Event | p50 | p95 | max | verdict |
-| --- | ---: | ---: | ---: | --- |
-| SessionStart | 14.2 | 14.9 | 15.5 | PASS |
-| PreToolUse | 13.4 | 18.4 | 26.4 | PASS |
-| PostToolUse | 13.5 | 23.6 | 24.0 | PASS |
-| SubagentStart | 13.7 | 17.0 | 24.6 | PASS |
-| SubagentStop | 13.4 | 14.9 | 21.4 | PASS |
+| Event | p50 | max of 10 (20 for PreToolUse and PostToolUse) | verdict |
+| --- | ---: | ---: | --- |
+| SessionStart | 14.2 | 15.5 | PASS |
+| PreToolUse | 13.4 | 26.4 | PASS |
+| PostToolUse | 13.5 | 24.0 | PASS |
+| SubagentStart | 13.7 | 24.6 | PASS |
+| SubagentStop | 13.4 | 21.4 | PASS |
+
+Relabelled in round 3: n = 10 gives no p95, so these are maxima, not percentiles. The same holds for every n = 10 row below (the refresh row in section 1, sections 3a and 3b): the former "p95" column is the max of 10. Round 3 takes n = 100 for Codex SessionStart and PreToolUse (`acceptance3-summary.md`).
 
 SubagentStart and SubagentStop fire (prompt asks Codex to spawn one subagent; 10 of 10 each). n = 10 is below the 40 asked for warm samples, so this is indicative. Earlier in the session, right after Codex auto-updated 0.177.4 to 0.179.0, wrapper timings read 190-260 ms per hook; I could not reproduce that in later runs (12-15 ms, also with a tee wrapper around the binary) and have no cause. It is not in the committed samples.
 

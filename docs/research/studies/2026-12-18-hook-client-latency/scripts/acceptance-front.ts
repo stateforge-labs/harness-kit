@@ -44,13 +44,14 @@ const front = Bun.serve({
     headers.set(IDENTITY_HEADERS[3]!, IDENTITY.locale);
     const path = url.pathname.slice(PREFIX.length);
     const bodyless = req.method === "GET" || req.method === "HEAD";
+    const recvMs = Date.now();
     const t0 = performance.now();
     const upstream = await fetch(`${server.base}${path}${url.search}`, { method: req.method, headers, body: bodyless ? undefined : await req.arrayBuffer(), redirect: "manual" });
     const bytes = await upstream.arrayBuffer();
     const rtt = performance.now() - t0;
     if (path.startsWith("/hook/")) {
       const total = /total;dur=([0-9.]+)/.exec(upstream.headers.get("server-timing") ?? "")?.[1] ?? "";
-      appendFileSync(timingFile, `${Date.now()}\t${path.split("?")[0]}\t${upstream.status}\t${total}\t${rtt.toFixed(3)}\n`);
+      appendFileSync(timingFile, `${Date.now()}\t${path.split("?")[0]}\t${upstream.status}\t${total}\t${rtt.toFixed(3)}\t${recvMs}\n`);
     }
     const answer = new Headers(upstream.headers);
     answer.delete("content-encoding");

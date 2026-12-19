@@ -38,7 +38,7 @@ def ss(variant, phase, event="SessionStart", transport=None, matcher=None, ok=Tr
 out += ["#### 1. Claude Code SessionStart: exec form against shell form (Claude's own `(N ms)`, one hook per session)", "",
         "| Form | n | p50 | p95 | max | p50 verdict | p95 verdict |", "| --- | ---: | ---: | ---: | ---: | --- | --- |"]
 forms = [("our binary, exec form (`command` = binary, `args` = [hook, claude, SessionStart])", "fexec"), ("our binary, shell form (`command` = `<bin> hook claude SessionStart`)", "fshell"),
-         ("`/bin/true`, exec form (args [])", "texec"), ("`/bin/true`, shell form", "tshell"), ("our binary, exec form, daily refresh due (stamps deleted)", "frefresh")]
+         ("`/bin/true`, exec form (args [])", "texec"), ("`/bin/true`, shell form", "tshell"), ("our binary, exec form, daily refresh due (stamps moved aside; n = 10: the p95 column is the max of 10)", "frefresh")]
 res = {}
 for label, ph in forms:
     xs = ss("a", ph)
@@ -57,7 +57,7 @@ for label, ph in forms[:4]:
             out.append(f"| {ph} | {name} | {n} | {f1(p50)} | {f1(p95)} | {f1(mx)} |")
 
 out += ["", "#### 3a. First hook after the agent exited (service stopped, both sockets listening, refresh token good)", "",
-        "| Measure | n | p50 | p95 | max | cold verdict (<= 150 ms, p50 / max) |", "| --- | ---: | ---: | ---: | ---: | --- |"]
+        "| Measure | n | p50 | max of 10 | max | cold verdict (<= 150 ms, p50 / max) |", "| --- | ---: | ---: | ---: | ---: | --- |"]
 act_a = rows("acceptance2-activation-a.tsv")
 def verdict(xs):
     return f"{'PASS' if q(xs, .5) <= COLD else 'FAIL'} / {'PASS' if max(xs) <= COLD else 'FAIL'}" if xs else "n/a"
@@ -72,7 +72,7 @@ for ph, ev, label, matcher in [("actp", "SessionStart", "Claude Code, SessionSta
         out.append(line(label, xs, f" {verdict(xs)} |"))
 
 out += ["", "#### 3b. Warming: the token endpoint answers a refresh after 335 ms", "", "Binary SessionStart as the first hook, then a PreToolUse 0.6 s later; `server rows` = hook requests that reached hooks-server since the sample began.", "",
-        "| Measure | n | p50 | p95 | max | verdict |", "| --- | ---: | ---: | ---: | ---: | --- |"]
+        "| Measure | n | p50 | max of 10 | max | verdict |", "| --- | ---: | ---: | ---: | ---: | --- |"]
 act_b = rows("acceptance2-activation-b.tsv")
 if act_b:
     first = [float(r["ms_first"]) for r in act_b]
