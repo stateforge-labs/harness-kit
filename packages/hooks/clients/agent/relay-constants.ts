@@ -14,7 +14,22 @@ export const HookReason = {
   Unreachable: "upstream_unreachable",
   Timeout: "timeout",
   BadRequest: "bad_request",
+  /** The first refresh after the agent started is still running (C9): a fallback answer, no notice. */
+  Warming: "warming",
 } as const;
+
+/** A hook that arrives while the start-up refresh runs waits at most this long (C9). */
+export const FIRST_HOOK_WAIT_MS = 100;
+
+/** The file `harness-hooks status` and the agent share: the login is needed again (C9). Under `$XDG_STATE_HOME/harness-hooks/`. */
+export const LOGIN_NEEDED_FILE = "login-needed";
+export const LOGIN_NEEDED_DIR = "harness-hooks";
+export const LoginNeeded = {
+  NotLoggedIn: "not_logged_in",
+  RefreshRefused: "refresh_refused",
+  KeyringUnavailable: "keyring_unavailable",
+} as const;
+export const LOGIN_NEEDED_PATTERN = /^([a-z_]{1,32}) (\S{1,40})\n?$/;
 
 export const STATUS_UNAUTHORIZED = 401;
 export const STATUS_FORBIDDEN = 403;
@@ -34,7 +49,11 @@ export const RELAY = {
   PathPattern: /^\/hook\/([a-z0-9-]{1,32})$/,
   Method: "POST",
   BodyLimitBytes: 8 * 1024 * 1024,
-  RequestTimeoutMs: 30_000,
+  /** An open connection that sends nothing for this long is closed (C8). */
+  IdleTimeoutMs: 60_000,
+  HeadLimitBytes: 16 * 1024,
+  /** The whole header block must arrive within this long of its first byte (a client that drips it is cut). */
+  HeadDeadlineMs: 10_000,
   PeerCheckOff: "off",
   ProcTcp: "/proc/net/tcp",
   ProcTcp6: "/proc/net/tcp6",
@@ -47,6 +66,8 @@ export const RelayState = {
   KeyUnsafe: "key_unsafe",
   PortInUse: "port_in_use",
   Failed: "failed",
+  /** An inherited socket that is not the expected one is not served (C8). */
+  InheritedInvalid: "inherited_invalid",
 } as const;
 
 export type RelayStateName = (typeof RelayState)[keyof typeof RelayState];

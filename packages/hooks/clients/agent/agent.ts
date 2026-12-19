@@ -1,10 +1,12 @@
-import { emitter } from "./emitter.ts";
 import { chmod, lstat, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { createConnection } from "node:net";
 import { parseHookRequest, postHook, type HookConfig, type HookRequest } from "./hook.ts";
 import { startRelay, type Relay, type RelayConfig, type RelayStatus } from "./relay.ts";
-import { HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason } from "./relay-constants.ts";
+import { FIRST_HOOK_WAIT_MS, HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LoginNeeded } from "./relay-constants.ts";
+import { inheritedFds, checkUnixFd } from "./inherited.ts";
+import { listen, type Conn, type ConnHandler, type Listener } from "./listen.ts";
+import { clearLoginNeeded, loginNeededFile, recordLoginNeeded } from "./login-needed.ts";
 import { noticeOnce } from "../shim/agent-client.ts";
 import { accessClaims } from "./jwt.ts";
 import { discover, nowSeconds, refresh, tokenSetFrom, OidcError, type Discovery, type TokenSet } from "./oidc.ts";
@@ -22,6 +24,8 @@ const RELOAD_INTERVAL_MS = 2000;
 const REQUEST_LIMIT_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 5000;
 const SOCKET_MODE = 0o600;
+/** The socket file is created with no group or other access (0o600 once the process umask is added). */
+const SOCKET_UMASK = 0o177;
 const PROBE_TIMEOUT_MS = 1000;
 /** A shutdown waits this long for a refresh that is in flight, so its rotated refresh token is stored first. */
 const SETTLE_MS = 20_000;
@@ -69,6 +73,13 @@ class Agent {
   private storedToken: string | undefined;
   private saveFailureReported = false;
   private idle: ReturnType<typeof setTimeout> | undefined;
+  /** The start-up refresh while it runs (C9): a hook waits for it at most FIRST_HOOK_WAIT_MS. */
+  private warming: Promise<void> | undefined;
+  /** Write the login-needed state when no login is stored (only an agent that was started to serve hooks; the login command's agent gets its tokens next). */
+  private recordMissing = false;
+  /** Why a login is needed, once the agent knows. */
+  private neededReason: string | undefined;
+  private readonly neededFile = loginNeededFile();
 
   constructor(
     settings: AuthSettings,
@@ -80,9 +91,33 @@ class Agent {
     this.settings = settings;
   }
 
-  /** Starts loading the stored refresh token (once). Every request waits for it. */
-  beginLoad(): void {
+  /** Starts loading the stored refresh token (once) and, when `refresh`, renewing from it at once. Every request waits for the load. */
+  start(refresh: boolean): void {
+    this.recordMissing = refresh;
     this.loading ??= this.loadStored();
+    if (refresh) this.warming = this.ensure().then(() => undefined, () => undefined).finally(() => (this.warming = undefined));
+  }
+
+  private needLogin(reason: string): void {
+    if (this.neededReason === reason) return;
+    this.neededReason = reason;
+    void recordLoginNeeded(this.neededFile, reason);
+  }
+
+  private loginFound(): void {
+    if (this.neededReason === undefined) return;
+    this.neededReason = undefined;
+    void clearLoginNeeded(this.neededFile);
+  }
+
+  /** "warming" when the start-up refresh is still running FIRST_HOOK_WAIT_MS after this hook arrived. */
+  private async firstHookWait(): Promise<"ready" | "warming"> {
+    if (this.warming === undefined) return "ready";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<"warming">((resolve) => (timer = setTimeout(() => resolve("warming"), FIRST_HOOK_WAIT_MS)));
+    const got = await Promise.race([this.warming.then(() => "ready" as const), limit]);
+    clearTimeout(timer);
+    return got;
   }
 
   private async loadStored(): Promise<void> {
@@ -95,6 +130,7 @@ class Agent {
         this.storedToken = stored.refresh_token;
         this.settings = { ...this.settings, clientId: stored.client_id };
         this.dead = false;
+        this.loginFound();
       }
     } catch {
       // An unsafe or unreadable store counts as no login; `harness-hooks status` names the file.
@@ -171,7 +207,10 @@ class Agent {
     } catch (error) {
       if (generation !== this.generation) return;
       this.failedAt = Date.now();
-      if (error instanceof OidcError && error.definitive) this.dead = true;
+      if (error instanceof OidcError && error.definitive) {
+        this.dead = true;
+        this.needLogin(LoginNeeded.RefreshRefused);
+      }
     }
   }
 
@@ -188,7 +227,9 @@ class Agent {
     }
     const usable = this.usable();
     if (usable !== undefined) return usable;
-    return this.refreshToken === undefined ? "not_logged_in" : "refresh_failed";
+    if (this.refreshToken !== undefined) return "refresh_failed";
+    if (this.recordMissing) this.needLogin(this.store.keyringUnreadable() ? LoginNeeded.KeyringUnavailable : LoginNeeded.NotLoggedIn);
+    return "not_logged_in";
   }
 
   async handle(request: unknown): Promise<Record<string, unknown>> {
@@ -228,13 +269,16 @@ class Agent {
     this.armIdle();
     try {
       if (!isSecureUrl(this.hookConfig.url)) return { ok: false, reason: HookReason.InsecureUrl };
+      if ((await this.firstHookWait()) === "warming") return { ok: false, reason: HookReason.Warming };
       const deadline = Date.now() + this.hookConfig.timeoutMs;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), this.hookConfig.timeoutMs)));
       const got = await Promise.race([this.ensure(), late]);
       clearTimeout(timer);
       if (got === "late") return { ok: false, reason: HookReason.Timeout };
-      if (typeof got === "string") return { ok: false, reason: got, ...(got === HookReason.RefreshFailed && this.dead ? { definitive: true } : {}) };
+      // Definitive: only a new login helps (the provider refused the stored one, or none can be read or was stored).
+      const definitive = (got === HookReason.RefreshFailed && this.dead) || (got === HookReason.NotLoggedIn && this.neededReason !== undefined);
+      if (typeof got === "string") return { ok: false, reason: got, ...(definitive ? { definitive: true } : {}) };
       const sent = await postHook(this.hookConfig, request, got.jwt, deadline);
       // The server refused this token: drop it (as op `forget`), unless a newer one has replaced it meanwhile.
       if (sent.ok && sent.refused && this.access?.jwt === got.jwt) this.access = undefined;
@@ -262,6 +306,7 @@ class Agent {
     }
     if (typeof request.client_id === "string" && request.client_id !== "") this.settings = { ...this.settings, clientId: request.client_id };
     this.generation += 1;
+    this.loginFound();
     this.loading = undefined;
     this.refreshToken = tokens.refreshToken;
     this.storedToken = tokens.refreshToken;
@@ -272,40 +317,58 @@ class Agent {
   }
 }
 
-function serve(server: Server, agent: Agent): void {
-  emitter(server).on("connection", (socket: Socket) => {
-    agent.armIdle();
-    let buffer = "";
-    let handled = false;
-    socket.setEncoding("utf8");
-    socket.setTimeout(REQUEST_TIMEOUT_MS, () => socket.destroy());
-    socket.on("error", () => socket.destroy());
-    socket.on("data", (chunk: string) => {
-      if (handled) return;
-      buffer += chunk;
+/** What one op-socket connection has received: the request is the first line, and only op `hook` may send a long one. */
+interface Request {
+  chunks: Buffer[];
+  length: number;
+  handled: boolean;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const NEWLINE = 0x0a;
+
+function opHandler(agent: Agent): ConnHandler {
+  const requests = new Map<Conn, Request>();
+  return {
+    open(conn) {
+      agent.armIdle();
+      requests.set(conn, { chunks: [], length: 0, handled: false, timer: setTimeout(() => conn.destroy(), REQUEST_TIMEOUT_MS) });
+    },
+    close(conn) {
+      clearTimeout(requests.get(conn)?.timer);
+      requests.delete(conn);
+    },
+    data(conn, chunk) {
+      const req = requests.get(conn);
+      if (req === undefined || req.handled) return;
+      req.chunks.push(Buffer.from(chunk));
+      req.length += chunk.length;
+      const text = Buffer.concat(req.chunks);
+      req.chunks = [text];
       // Only op `hook` may send a long line; its `op` key comes first, so the start of the line says which op this is.
-      const limit = HOOK_OP_PREFIX_PATTERN.test(buffer.slice(0, REQUEST_LIMIT_BYTES)) ? HOOK_LINE_LIMIT_BYTES : REQUEST_LIMIT_BYTES;
-      if (buffer.length > limit) return socket.destroy();
-      const end = buffer.indexOf("\n");
+      const limit = HOOK_OP_PREFIX_PATTERN.test(text.toString("utf8", 0, REQUEST_LIMIT_BYTES)) ? HOOK_LINE_LIMIT_BYTES : REQUEST_LIMIT_BYTES;
+      if (req.length > limit) return conn.destroy();
+      const end = text.indexOf(NEWLINE);
       if (end < 0) return;
-      handled = true;
+      req.handled = true;
       let request: unknown;
       try {
-        request = JSON.parse(buffer.slice(0, end));
+        request = JSON.parse(text.toString("utf8", 0, end));
       } catch {
         request = undefined;
       }
       // The upstream call has its own deadline; the idle timer is for a client that does not send its request.
-      socket.setTimeout(0);
+      clearTimeout(req.timer);
       void agent
         .handle(request)
         .catch(() => ({ ok: false, reason: "bad_request" }))
         .then((answer) => {
           agent.armIdle();
-          socket.end(`${JSON.stringify(answer)}\n`);
+          conn.write(`${JSON.stringify(answer)}\n`);
+          conn.end();
         });
-    });
-  });
+    },
+  };
 }
 
 export interface AgentOptions {
@@ -339,14 +402,21 @@ export async function runAgent(options: AgentOptions): Promise<number> {
   await prepareSocketDir(options.dir);
   const path = socketPath(options.dir);
   const lock = join(options.dir, LISTEN_LOCK_NAME);
-  if ((await claim(lock, path)) === "other") return 0;
+  // Under socket activation the service manager owns the socket: it exists before this process, so there is no lock, no stale-socket
+  // check and nothing to unlink (C8).
+  const inherited = await inheritedFds();
+  const activated = inherited.agent !== undefined;
+  if (inherited.agent !== undefined) {
+    const why = checkUnixFd(inherited.agent, path, options.dir);
+    if (why !== undefined) throw new Error(`the inherited agent socket is not served: ${why}`);
+  } else if ((await claim(lock, path)) === "other") return 0;
 
-  const server = createServer();
   let exitCode: (code: number) => void = () => undefined;
   const finished = new Promise<number>((resolve) => (exitCode = resolve));
   let shuttingDown = false;
   let inode = 0;
   let relay: Relay | undefined;
+  let listener: Listener | undefined;
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -355,47 +425,53 @@ export async function runAgent(options: AgentOptions): Promise<number> {
       // A refresh that is in flight ends first: its rotated refresh token is stored, and nothing writes the store after the agent is gone.
       await agent.settle();
       await relay?.close();
-      server.close();
-      const st = await lstat(path).catch(() => undefined);
-      if (st !== undefined && st.ino === inode) await unlink(path).catch(() => undefined);
+      listener?.stop();
+      if (!activated) {
+        const st = await lstat(path).catch(() => undefined);
+        if (st !== undefined && st.ino === inode) await unlink(path).catch(() => undefined);
+      }
       exitCode(0);
     })();
   };
   const agent = new Agent(options.settings, options.store, options.idleS * 1000, shutdown, options.hook);
-  serve(server, agent);
 
   // Under the lock no other agent replaces the socket: a stale socket is removed only after a failed probe, and only here.
-  let listening: "up" | "taken";
   try {
-    const existing = await lstat(path).catch(() => undefined);
-    if (existing !== undefined) {
-      if (!existing.isSocket()) throw new Error(`${path} exists and is not a socket`);
-      if (await probe(path)) return 0;
-      await unlink(path).catch(() => undefined);
+    if (!activated) {
+      const existing = await lstat(path).catch(() => undefined);
+      if (existing !== undefined) {
+        if (!existing.isSocket()) throw new Error(`${path} exists and is not a socket`);
+        if (await probe(path)) return 0;
+        await unlink(path).catch(() => undefined);
+      }
     }
-    listening = await new Promise<"up" | "taken">((resolve, reject) => {
-      emitter(server).once("error", (error: NodeJS.ErrnoException) => (error.code === "EADDRINUSE" ? resolve("taken") : reject(error)));
-      const umask = process.umask(0o177);
-      server.listen(path, () => resolve("up"));
-      process.umask(umask);
-    });
-    if (listening === "taken") return 0;
-    // From here a request can arrive: it waits for the stored login to load.
-    agent.beginLoad();
-    await chmod(path, SOCKET_MODE);
-    inode = (await lstat(path)).ino;
-    relay = await startRelay(options.relay, {
-      forward: (request) => agent.forward(request),
-      noticeOnce: (harness, session) => noticeOnce({ dir: options.dir }, harness, session),
-      fail: options.fail,
-    });
+    const handler = opHandler(agent);
+    try {
+      listener = await listen(inherited.agent === undefined ? { unix: path, umask: SOCKET_UMASK } : { fd: inherited.agent }, handler);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") return 0;
+      throw error;
+    }
+    // From here a request can arrive: it waits for the stored login to load, and the start-up refresh begins at once.
+    agent.start(options.refreshAtStart !== false);
+    if (!activated) {
+      await chmod(path, SOCKET_MODE);
+      inode = (await lstat(path)).ino;
+    }
+    relay = await startRelay(
+      options.relay,
+      {
+        forward: (request) => agent.forward(request),
+        noticeOnce: (harness, session) => noticeOnce({ dir: options.dir }, harness, session),
+        fail: options.fail,
+      },
+      inherited.relay,
+    );
     agent.relay = relay.status;
   } finally {
-    await releaseLock(lock);
+    if (!activated) await releaseLock(lock);
   }
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, shutdown);
   agent.armIdle();
-  // Refresh from the stored token at start; a request that arrives meanwhile shares this refresh.
-  if (options.refreshAtStart !== false) void agent.ensure();
   return finished;
 }

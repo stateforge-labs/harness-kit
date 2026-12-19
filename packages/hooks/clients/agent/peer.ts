@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { endianness } from "node:os";
-import type { Socket } from "node:net";
 import { RELAY } from "./relay-constants.ts";
 
 const MAPPED_PREFIX = "00000000000000000000ffff";
@@ -49,23 +48,25 @@ export function uidOfConnection(table: string, local: Endpoint, remote: Endpoint
   return undefined;
 }
 
-const readTable = (path: string): string => {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return "";
-  }
-};
+// Read off the event loop: the kernel builds /proc/net/tcp row by row, which takes ~15 ms on a host with 1500 sockets.
+const readTable = (path: string): Promise<string> => readFile(path, "utf8").catch(() => "");
+
+/** The ends of a TCP connection as a Bun or a Node socket reports them (the relay listens on loopback only, so the local address is known). */
+export interface PeerSocket {
+  remoteAddress?: string;
+  remotePort?: number;
+  localPort?: number;
+}
 
 /** True when the peer of this TCP connection runs as this user. False when it cannot be shown (no row, an unreadable table). */
-export function peerIsSelf(socket: Socket): boolean {
-  const { remoteAddress, remotePort, localAddress, localPort } = socket;
+export async function peerIsSelf(socket: PeerSocket): Promise<boolean> {
+  const { remoteAddress, remotePort, localPort } = socket;
   const self = process.getuid?.();
-  if (remoteAddress === undefined || remotePort === undefined || localAddress === undefined || localPort === undefined || self === undefined) return false;
+  if (remoteAddress === undefined || remotePort === undefined || localPort === undefined || self === undefined) return false;
   const peer = { address: remoteAddress.replace(IPV4_MAPPED, ""), port: remotePort };
-  const server = { address: localAddress.replace(IPV4_MAPPED, ""), port: localPort };
+  const server = { address: RELAY.Host, port: localPort };
   for (const path of [RELAY.ProcTcp, RELAY.ProcTcp6]) {
-    const uid = uidOfConnection(readTable(path), peer, server);
+    const uid = uidOfConnection(await readTable(path), peer, server);
     if (uid !== undefined) return uid === self;
   }
   return false;

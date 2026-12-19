@@ -8,9 +8,10 @@ shift
 issuer=""
 for arg in "$@"; do issuer="$arg"; done
 key=$(printf '%s' "$issuer" | tr -c 'A-Za-z0-9' '_')
+# A broken keyring says why on stderr, as secret-tool does when it cannot reach the Secret Service (a missing item is silent).
 case "${FAKE_KEYRING_BROKEN:-}" in
-all) exit 1 ;;
-lookup) [ "$command" = lookup ] && exit 1 ;;
+all) echo "secret-tool: cannot reach the Secret Service" >&2; exit 1 ;;
+lookup) if [ "$command" = lookup ]; then echo "secret-tool: cannot reach the Secret Service" >&2; exit 1; fi ;;
 esac
 if [ "$command" = lookup ] && [ -n "${FAKE_KEYRING_LOOKUP_SLEEP:-}" ]; then sleep "$FAKE_KEYRING_LOOKUP_SLEEP"; fi
 case "$command" in
