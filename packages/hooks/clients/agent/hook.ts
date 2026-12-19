@@ -7,6 +7,8 @@ export interface HookRequest {
   body: string;
   /** Claim headers only (`x-hook-*` with a safe value). */
   headers: Readonly<Record<string, string>>;
+  /** The caller fails closed (HOOK_SHIM_FAIL=closed): while the start-up refresh runs the hook waits for the token, not for 100 ms. */
+  failClosed?: boolean;
 }
 
 export interface HookConfig {
@@ -35,7 +37,7 @@ export function parseHookRequest(request: Record<string, unknown>): HookRequest 
   const { harness, body } = request;
   if (typeof harness !== "string" || !HARNESS_PATTERN.test(harness)) return undefined;
   if (typeof body !== "string" || Buffer.byteLength(body) > HOOK_BODY_LIMIT_BYTES) return undefined;
-  return { harness, body, headers: claimHeaders(request.headers) };
+  return { harness, body, headers: claimHeaders(request.headers), ...(request.failClosed === true ? { failClosed: true } : {}) };
 }
 
 /** One POST to the hook server with the token. Never throws. `refused` is true when the server refused the token (401 or 403). */

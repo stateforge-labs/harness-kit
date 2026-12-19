@@ -115,10 +115,10 @@ class Agent {
   }
 
   /** "warming" when the start-up refresh is still running FIRST_HOOK_WAIT_MS after this hook arrived. */
-  private async firstHookWait(): Promise<"ready" | "warming"> {
+  private async firstHookWait(waitMs: number): Promise<"ready" | "warming"> {
     if (this.warming === undefined) return "ready";
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const limit = new Promise<"warming">((resolve) => (timer = setTimeout(() => resolve("warming"), FIRST_HOOK_WAIT_MS)));
+    const limit = new Promise<"warming">((resolve) => (timer = setTimeout(() => resolve("warming"), waitMs)));
     const got = await Promise.race([this.warming.then(() => "ready" as const), limit]);
     clearTimeout(timer);
     return got;
@@ -293,10 +293,12 @@ class Agent {
     this.active += 1;
     try {
       if (!isSecureUrl(this.hookConfig.url)) return { ok: false, reason: HookReason.InsecureUrl };
-      if ((await this.firstHookWait()) === "warming") return { ok: false, reason: HookReason.Warming };
-      const deadline = Date.now() + this.hookConfig.timeoutMs;
+      // Fail open: `{}` after FIRST_HOOK_WAIT_MS. Fail closed: wait for the token up to the hook timeout (a deny must not be the answer to a start-up).
+      const arrived = Date.now();
+      const deadline = arrived + this.hookConfig.timeoutMs;
+      if ((await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : FIRST_HOOK_WAIT_MS)) === "warming") return { ok: false, reason: HookReason.Warming };
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), this.hookConfig.timeoutMs)));
+      const late = new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), Math.max(0, deadline - Date.now()))));
       const got = await Promise.race([this.ensure(), late]);
       clearTimeout(timer);
       if (got === "late") return { ok: false, reason: HookReason.Timeout };

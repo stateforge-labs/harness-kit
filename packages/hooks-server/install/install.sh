@@ -1136,16 +1136,46 @@ stage_files() {
 
 # ---------------------------------------------------------------- install, refresh
 
+SYNC_BIN=0
+STAGED=1
+
+# Makes <to> hold what <from> holds: each file by a temp file and a rename (a running binary is replaced, never half-written), then the
+# files that are gone from <from> removed. Sets SYNC_BIN=1 when bin/harness-hooks changed.
+sync_tree() { # <from> <to>
+  (cd "$1" && find . -type f | sed 's|^\./||' | sort) >"$TMP/sync.new"
+  (cd "$2" && find . -type f | sed 's|^\./||' | sort) >"$TMP/sync.old"
+  while IFS= read -r sy_p; do
+    mkdir -p "$2/$(dirname "$sy_p")"
+    if [ -f "$2/$sy_p" ] && [ ! -L "$2/$sy_p" ] && cmp -s "$1/$sy_p" "$2/$sy_p"; then continue; fi
+    if [ -x "$1/$sy_p" ]; then sy_mode=755; else sy_mode=644; fi
+    put_file "$1/$sy_p" "$2/$sy_p" "$sy_mode" || return 1
+    if [ "$sy_p" = bin/harness-hooks ]; then SYNC_BIN=1; fi
+  done <"$TMP/sync.new"
+  while IFS= read -r sy_p; do
+    grep -qxF -- "$sy_p" "$TMP/sync.new" || rm -f "${2:?}/$sy_p"
+  done <"$TMP/sync.old"
+  find "$2" -depth -type d -empty -exec rmdir {} + 2>/dev/null || true
+}
+
 # Stage, swap, render, wire and set up the units for the manifest that was negotiated.
 install_pass() {
   # Everything is verified in a private temporary directory first; state is written only after it all checks out.
   st_rc=0
-  stage_files || st_rc=$?
+  CUR=$(installed_serial) || CUR=
+  if [ -n "$CUR" ] && [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$CUR" "$TMP/tree.txt" "$TMP/manifest.txt"; then
+    # The installed bundle is this manifest, file for file: nothing is downloaded (the daily refresh costs one manifest request).
+    mkdir "$TMP/stage"
+    STAGED=0
+  else
+    STAGED=1
+    stage_files || st_rc=$?
+  fi
   if [ "$st_rc" = 2 ]; then
     warn "the binary for $M_PLATFORM does not run on this machine; using the shim"
     rm -rf "${TMP:?}/stage"
     P_OS=unknown; P_ARCH=unknown
     negotiate
+    STAGED=1
     stage_files || die "cannot stage the bundle. Nothing was written."
   fi
 
@@ -1172,12 +1202,19 @@ install_pass() {
     if [ -d "$target" ] && tree_matches "$target" "$TMP/tree.txt" "$TMP/manifest.txt"; then
       say "version $M_SERIAL: unchanged"
     else
-      STAGE_DIR=$STATE/versions/.stage-$$
-      cp -R "$TMP/stage" "$STAGE_DIR"
-      if [ -d "$target" ]; then mv "$target" "$STATE/versions/.old-$$"; fi
-      mv "$STAGE_DIR" "$target"
-      STAGE_DIR=
-      rm -rf "${STATE:?}"/versions/.old-$$
+      [ "$STAGED" = 1 ] || die "the installed bundle changed while this run was checking it. Nothing was written."
+      if [ -d "$target" ]; then
+        # The same serial with another manifest (a harness was upgraded): replaced file by file, each by a rename, so `current/bin`
+        # never goes missing while a hook runs. A new binary makes the running agent stale, so it is stopped like after a swap.
+        SYNC_BIN=0
+        sync_tree "$TMP/stage" "$target" || die "cannot update $target"
+        if [ "$SYNC_BIN" = 1 ]; then SWAPPED=1; fi
+      else
+        STAGE_DIR=$STATE/versions/.stage-$$
+        cp -R "$TMP/stage" "$STAGE_DIR"
+        mv "$STAGE_DIR" "$target"
+        STAGE_DIR=
+      fi
       say "version $M_SERIAL: wrote $target"
     fi
     if [ "$CUR" != "$M_SERIAL" ]; then
@@ -1319,6 +1356,12 @@ do_rollback() {
   load_installed_manifest "$STATE/$prev" || die "the previous manifest is not valid"
   tree_matches "$STATE/$prev" "$TMP/tree.txt" || die "the previous version does not match its manifest. Nothing was changed."
   CUR=$(installed_serial) || die "nothing is installed"
+  # A bundle whose hooks run on the shim needs node or bun; a binary-only host that has neither cannot go back to one.
+  rb_man=$STATE/$prev/manifest.txt
+  [ -f "$rb_man" ] || rb_man=$TMP/installed-manifest.txt
+  if shim_needed "$rb_man" && [ -z "$RT" ] && ! find_runtime; then
+    die "the previous version runs its hooks on the shim, which needs node 22+ or bun, and neither is on PATH. Nothing was changed."
+  fi
   if [ "$APPLY" != 1 ]; then
     say "would roll back: current serial $CUR -> $prev (serial $M_SERIAL). Re-run with --apply."
     return 0

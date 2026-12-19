@@ -278,6 +278,28 @@ describe("e2e: the AOT binary, failures answer {} within the deadline", () => {
     expect(r.ms).toBeLessThan(2500);
   });
 
+  test("F5: the direct call does not follow a redirect with the bearer token; a 3xx is a failure that answers {}", async () => {
+    const { env } = await machine();
+    const hits: Array<{ path: string; authorization: string | null }> = [];
+    const redirecting = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        hits.push({ path: url.pathname, authorization: req.headers.get("authorization") });
+        return url.pathname.startsWith("/hook/") ? new Response(null, { status: 307, headers: { location: "/elsewhere" } }) : new Response("{}", { headers: { "content-type": "application/json" } });
+      },
+    });
+    try {
+      const r = await hook({ ...env, HOOK_URL: redirecting.url.origin, HOOK_AUTH_ISSUER: undefined, HOOK_TOKEN: "static-token" }, sessionStart("aot-redirect"));
+      expect(r.code).toBe(0);
+      expect(JSON.parse(r.stdout)).toEqual({});
+      expect(hits.map((h) => h.path)).toEqual(["/hook/claude"]);
+    } finally {
+      await redirecting.stop(true);
+    }
+  });
+
   test("the server answers too late for the direct call: {} at the deadline", async () => {
     const { env } = await machine();
     frontDelayMs = 5000;
@@ -297,10 +319,58 @@ describe("e2e: the AOT binary, failures answer {} within the deadline", () => {
     }
   });
 
-  test("a bad harness name is a usage error (exit 1), not a hook answer", async () => {
+  test("m8: a bad harness name gets the usage line on stderr and still exit 0 with {}", async () => {
     const r = await run(["hook", "Bad Name"], {}, "{}");
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({});
     expect(r.stderr).toContain("usage:");
+  });
+
+  test("m8: a closed stdout (EPIPE) does not change the exit code", async () => {
+    const { box, env } = await machine();
+    fakeAgent(box, { reply: { ok: true, status: 200, body: "{}" } });
+    writeFileSync(join(root, "stdin.json"), JSON.stringify(sessionStart("aot-epipe")));
+    const proc = Bun.spawn(["sh", "-c", '"$0" hook claude SessionStart <"$1" >&-; echo "exit=$?"', binary, join(root, "stdin.json")], {
+      env: { ...env, HOOK_SHIM_TIMEOUT_MS: "3000" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = await new Response(proc.stdout).text();
+    await proc.exited;
+    expect(out.trim()).toBe("exit=0");
+  });
+
+  test("m1: a harness that never closes stdin gets {} at the deadline, not a hang", async () => {
+    const { env } = await machine();
+    const proc = Bun.spawn([binary, "hook", "claude", "SessionStart"], { env: { ...env, HOOK_SHIM_TIMEOUT_MS: "700" }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const started = performance.now();
+    const timer = setTimeout(() => proc.kill(), KILL_DEADLINE_MS);
+    const code = await proc.exited;
+    clearTimeout(timer);
+    expect(proc.signalCode).toBeNull();
+    expect(code).toBe(0);
+    expect(JSON.parse(await new Response(proc.stdout).text())).toEqual({});
+    expect(performance.now() - started).toBeLessThan(2500);
+  });
+
+  test("m2: when the deadline wins, the agent start lock is removed at once", async () => {
+    const { box, env } = await machine();
+    const r = await hook({ ...env, HOOK_AGENT_ENTRY: FAKE_AGENT_PROGRAM, HOOK_RUNTIME: process.execPath, FAKE_AGENT_NEVER: "1", HOOK_SHIM_TIMEOUT_MS: "1200" }, sessionStart("aot-lock"));
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({});
+    expect(existsSync(join(box.socketDir, "start.lock"))).toBe(false);
+    await box.ask({ op: "stop" }).catch(() => undefined);
+  });
+
+  test("m2: when the deadline wins during the direct call, direct.lock is removed at once", async () => {
+    const { fake, box, env } = await machine();
+    await loginByBinary(fake, box, env);
+    await stopAgent(box);
+    fake.refreshDelayMs = 4000;
+    const r = await hook({ ...env, HOOK_AGENT_ENTRY: join(root, "no-such-agent"), HOOK_RUNTIME: process.execPath, HOOK_SHIM_TIMEOUT_MS: "900" }, sessionStart("aot-direct-lock"));
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({});
+    expect(existsSync(join(box.socketDir, "direct.lock"))).toBe(false);
   });
 
   test("HOOK_SHIM_FAIL=closed gives the shim's refusal for claude and codex", async () => {

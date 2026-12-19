@@ -556,6 +556,40 @@ describe("the agent's login when the OS starts it (C9)", () => {
     expect(seen[0]!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
   });
 
+  test("m6, fail closed: the first hook waits for the token (not 100 ms) and is forwarded, not denied", async () => {
+    const r = await rig({ env: { HOOK_SHIM_FAIL: "closed", HOOK_SHIM_DENY_REASON: "closed for test" } });
+    r.fake.refreshDelayMs = 700;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    const http = await eventually(async () => Http.open(r.port).catch(() => undefined));
+    const t0 = performance.now();
+    http.send(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${r.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: ${JSON.stringify(payload("fc-1")).length}\r\n\r\n${JSON.stringify(payload("fc-1"))}`);
+    const first = await http.response();
+    const waited = performance.now() - t0;
+    expect(first.status).toBe(200);
+    expect(first.body).not.toContain("closed for test");
+    expect(waited).toBeGreaterThan(500);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
+  });
+
+  test("m6, fail closed: a refresh that outlasts the hook timeout ends in the deny answer", async () => {
+    const r = await rig({ env: { HOOK_SHIM_FAIL: "closed", HOOK_SHIM_DENY_REASON: "closed for test", HOOK_SHIM_TIMEOUT_MS: "900" } });
+    r.fake.refreshDelayMs = 4000;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    const http = await eventually(async () => Http.open(r.port).catch(() => undefined));
+    const t0 = performance.now();
+    http.send(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${r.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: ${JSON.stringify(payload("fc-2")).length}\r\n\r\n${JSON.stringify(payload("fc-2"))}`);
+    const first = await http.response();
+    const waited = performance.now() - t0;
+    expect(first.status).toBe(200);
+    expect(first.body).toContain("closed for test");
+    expect(waited).toBeGreaterThan(800);
+    expect(waited).toBeLessThan(2500);
+    expect(seen).toHaveLength(0);
+  });
+
   test("the refresh token is refused: the state is written (0600), the answer is definitive, the notice shows once per session, a login removes it", async () => {
     const r = await rig();
     r.fake.killRefreshTokens();

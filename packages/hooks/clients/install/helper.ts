@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { emitter } from "../agent/emitter.ts";
 import { portOwner, readTcpTables } from "../agent/listener.ts";
 
@@ -437,6 +437,7 @@ function claudeRender(argv: string[]): void {
   const pluginText = `${JSON.stringify({ ...pluginDoc, version }, null, 2)}\n`;
   // Built beside the target and moved in, so a reader never sees a half-written marketplace.
   // The tree is built in the temporary directory first and compared, so a run that changes nothing touches nothing.
+  removeStaleRenders(outDir as string);
   const fresh = mkdtempSync(join(tmpdir(), "harness-hooks-render-"));
   const next = `${outDir}.new.${process.pid}`;
   const old = `${outDir}.old.${process.pid}`;
@@ -453,6 +454,24 @@ function claudeRender(argv: string[]): void {
     out(version);
   } finally {
     rmSync(fresh, { recursive: true, force: true });
+  }
+}
+
+// A render that died between its renames leaves `<out>.new.<pid>` (it holds the relay key) or `<out>.old.<pid>`: removed when that pid is gone.
+function removeStaleRenders(outDir: string): void {
+  const dir = dirname(outDir);
+  if (!existsSync(dir)) return;
+  const base = basename(outDir);
+  for (const name of readdirSync(dir)) {
+    const match = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.(new|old)\\.([0-9]{1,10})$`).exec(name);
+    if (match === null || Number(match[2]) === process.pid) continue;
+    try {
+      process.kill(Number(match[2]), 0);
+      continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") continue;
+    }
+    rmSync(join(dir, name), { recursive: true, force: true });
   }
 }
 
@@ -478,26 +497,30 @@ function codexRender(argv: string[]): void {
 }
 
 // relay-key <file>: makes the relay key (32 random bytes as 64 lowercase hex and a newline, mode 0600) when the file is missing; keeps a valid one.
-// Prints `created` or `kept`, never the key.
+// The key is written to a temp file in the same directory and linked to its name, so a reader (or a crash) never meets a half-written key;
+// an empty file (left by an older run) is made again. Prints `created` or `kept`, never the key.
 function relayKey(file: string): void {
   mkdirSync(dirname(file), { recursive: true, mode: DIR_MODE });
-  let fd: number;
+  const existing = lstatSync(file, { throwIfNoEntry: false });
+  if (existing !== undefined && existing.isFile() && existing.size === 0 && (uid() === undefined || existing.uid === uid())) rmSync(file, { force: true });
+  const tmp = `${file}.tmp.${process.pid}`;
   try {
-    fd = openSync(file, "wx", FILE_MODE);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") return fail(`cannot create ${file}`);
-    const st = lstatSync(file);
-    if (!st.isFile() || (uid() !== undefined && st.uid !== uid()) || (st.mode & GROUP_OTHER_BITS) !== 0) return fail(`${file} must be a regular file of yours with mode 600`);
-    readRelayKey(file);
-    return out("kept");
-  }
-  try {
-    writeFileSync(fd, `${randomBytes(KEY_BYTES).toString("hex")}\n`);
+    rmSync(tmp, { force: true });
+    writeFileSync(tmp, `${randomBytes(KEY_BYTES).toString("hex")}\n`, { mode: FILE_MODE, flag: "wx" });
+    chmodSync(tmp, FILE_MODE);
+    try {
+      linkSync(tmp, file);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") return fail(`cannot create ${file}`);
+      const st = lstatSync(file);
+      if (!st.isFile() || (uid() !== undefined && st.uid !== uid()) || (st.mode & GROUP_OTHER_BITS) !== 0) return fail(`${file} must be a regular file of yours with mode 600`);
+      readRelayKey(file);
+      return out("kept");
+    }
+    out("created");
   } finally {
-    closeSync(fd);
+    rmSync(tmp, { force: true });
   }
-  chmodSync(file, FILE_MODE);
-  out("created");
 }
 
 const portFree = (port: number): Promise<boolean> =>

@@ -145,7 +145,7 @@ function fromReply(reply: Reply): string | undefined {
 async function viaAgent(harness: string, body: string, env: ShimEnv, agent: AgentSettings, deadline: number): Promise<string | undefined> {
   if (!agent.secureUrl) throw new HookFailure("the hook URL is not https", noLoginNotice({ reason: AGENT.ReasonInsecureUrl }));
   if (!ensureDir(agent.dir)) return undefined;
-  const request = JSON.stringify({ op: OP_HOOK, harness, body, headers: envClaimHeaders(env) });
+  const request = JSON.stringify({ op: OP_HOOK, harness, body, headers: envClaimHeaders(env), ...(env.failClosed ? { failClosed: true } : {}) });
   const first = await ask(agent.socket, request, deadline);
   if (first.status !== ReplyStatus.Down) return fromReply(first);
   const direct = Math.min(DIRECT_BUDGET_MS, Math.floor(env.timeoutMs / 2));

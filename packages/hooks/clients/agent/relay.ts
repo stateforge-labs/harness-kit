@@ -146,7 +146,7 @@ export async function startRelay(config: RelayConfig, deps: RelayDeps, inherited
   };
 
   const answer = async (harness: string, headers: Readonly<Record<string, string>>, body: string): Promise<string> => {
-    const reply: Record<string, unknown> = await deps.forward({ harness, body, headers: claimHeaders(headers) }).catch(() => ({ ok: false, reason: HookReason.Unreachable }));
+    const reply: Record<string, unknown> = await deps.forward({ harness, body, headers: claimHeaders(headers), ...(deps.fail.failClosed ? { failClosed: true } : {}) }).catch(() => ({ ok: false, reason: HookReason.Unreachable }));
     if (reply.ok === true && reply.status === STATUS_OK && typeof reply.body === "string" && isJsonObject(reply.body.trim())) return reply.body.trim();
     return answerFailure(harness, body, reply.reason, reply.definitive);
   };
