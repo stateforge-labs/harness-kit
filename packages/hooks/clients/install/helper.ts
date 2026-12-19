@@ -423,7 +423,10 @@ function claudeRender(argv: string[]): void {
   if (!isObject(hooksDoc) || !isObject(hooksDoc.hooks) || !isObject(pluginDoc)) return fail("the template is not a plugin");
   const transports = choicesFor(choicesFile as string, "claude");
   const claims = claimHeaders(spec as string);
-  const make = (event: string, transport: string): Json | undefined => {
+  const noHttp = keyFile === "-";
+  const make = (event: string, chosen: string): Json | undefined => {
+    // No relay key means no proof that the loopback port is ours (F1): an `http` choice becomes the binary, whatever the manifest says.
+    const transport = chosen === Transport.Http && noHttp ? Transport.Aot : chosen;
     if (!EVENT_NAME.test(event)) return fail(`the template has an event this script does not accept: ${event}`);
     // Exec form (`args`): Claude Code spawns the binary itself, without `sh -c` (the shell costs time on every hook).
     if (transport === Transport.Aot) return { type: "command", command: `${state}/current/bin/${NAME}`, args: ["hook", "claude", event], timeout: HOOK_TIMEOUT_S };

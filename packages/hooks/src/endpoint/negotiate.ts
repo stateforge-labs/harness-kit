@@ -12,7 +12,8 @@ const JSON_TYPE = "application/json";
 const TEXT_TYPE = "text/plain; charset=utf-8";
 const PLATFORM_NONE = "none";
 const OS_ARCH_PATTERN = /^[A-Za-z0-9_.-]{1,24}$/;
-const Query = { Os: "os", Arch: "arch", Manager: "manager" } as const;
+const Query = { Os: "os", Arch: "arch", Manager: "manager", Fail: "fail" } as const;
+const FAIL_CLOSED = "closed";
 const MANAGER_PATTERN = /^[a-z]{1,16}$/;
 
 const INSTALL_SH = "install.sh";
@@ -31,6 +32,7 @@ export const isNegotiatePath = (rest: string): boolean => rest === NEGOTIATE_JSO
 interface Asked {
   platform: string | null;
   activation: Activation;
+  failClosed: boolean;
   versions: Partial<Record<HarnessName, string>>;
 }
 
@@ -49,6 +51,8 @@ function parseQuery(url: URL, bundle: InstallBundle): Asked | string {
   if (arch === null) return InstallReply.BadQuery(Query.Arch);
   const manager = one(Query.Manager, MANAGER_PATTERN, 16);
   if (manager === null) return InstallReply.BadQuery(Query.Manager);
+  const fail = one(Query.Fail, MANAGER_PATTERN, 16);
+  if (fail === null) return InstallReply.BadQuery(Query.Fail);
   const versions: Partial<Record<HarnessName, string>> = {};
   for (const harness of Object.values(HarnessName)) {
     const value = one(harness, VERSION_PATTERN, VERSION_MAX_CHARS);
@@ -58,7 +62,7 @@ function parseQuery(url: URL, bundle: InstallBundle): Asked | string {
   const platform = platformOf(os, arch);
   // A bundle built without that platform's binary serves the shim, as it does for an unknown platform.
   const bundled = platform !== null && bundle.files.has(binaryPath(platform)) ? platform : null;
-  return { platform: bundled, activation: chooseActivation(bundled, manager), versions };
+  return { platform: bundled, activation: chooseActivation(bundled, manager), failClosed: fail === FAIL_CLOSED, versions };
 }
 
 function pathsFor(bundle: InstallBundle, platform: string | null, chosen: Record<string, Chosen>): string[] {
@@ -109,8 +113,8 @@ function textOf(bundle: InstallBundle, platform: string | null, activation: Acti
 export function serveNegotiated(bundle: InstallBundle, rest: string, req: Request): { response: Response; negotiation?: InstallNegotiation } {
   const query = parseQuery(new URL(req.url), bundle);
   if (typeof query === "string") return { response: new Response(query, { status: Status.BadRequest }) };
-  const { platform, activation, versions } = query;
-  const chosen = choose({ platform, activation, versions });
+  const { platform, activation, failClosed, versions } = query;
+  const chosen = choose({ platform, activation, failClosed, versions });
   const files = pathsFor(bundle, platform, chosen).map((path): [string, InstallFile] => [path, bundle.files.get(path)!]);
   const matrix = matrixSha256();
   const asText = rest === NEGOTIATE_TEXT;

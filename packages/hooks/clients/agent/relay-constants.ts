@@ -19,10 +19,18 @@ export const HookReason = {
 } as const;
 
 /**
- * A hook that arrives while the start-up refresh runs waits for it until this long after the refresh began (C9, W1), not this long after
- * the hook arrived: under socket activation the hook has already waited for the agent to boot, and the two waits must not add up.
+ * Warming (C9): a hook that arrives while the start-up refresh runs waits for that same refresh, within its own budget; when the budget
+ * ends first, a fail-open hook answers `{}`. Both budgets are sized so that the hook's end-to-end time, as the harness sees it, stays
+ * well under the 150 ms cold target (derivation in docs/plans/g13-fast-hook-client/contract.md, C9 as built).
+ *
+ * - FIRST: the hook that activated the agent (and any hook that arrives before this budget has run out: it was queued in the socket
+ *   while the agent booted). It began before the agent existed, so its deadline counts from the agent process start. End to end:
+ *   binary start 14 + activation lead 10 + this budget 85 + answer 4 = about 113 ms.
+ * - LATER: a hook that arrives after that, counted from its own arrival. End to end: binary start 14 + this budget 110 + answer 4 =
+ *   about 128 ms (an `http` hook has about 5 ms instead of 14, so more margin).
  */
-export const FIRST_HOOK_WAIT_MS = 30;
+export const FIRST_HOOK_BUDGET_MS = 85;
+export const LATER_HOOK_BUDGET_MS = 110;
 
 /** The file `harness-hooks status` and the agent share: the login is needed again (C9). Under `$XDG_STATE_HOME/harness-hooks/`. */
 export const LOGIN_NEEDED_FILE = "login-needed";

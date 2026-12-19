@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createConnection } from "node:net";
 import { parseHookRequest, postHook, type HookConfig, type HookRequest } from "./hook.ts";
 import { startRelay, type Relay, type RelayConfig, type RelayStatus } from "./relay.ts";
-import { FIRST_HOOK_WAIT_MS, HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LoginNeeded } from "./relay-constants.ts";
+import { FIRST_HOOK_BUDGET_MS, HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LATER_HOOK_BUDGET_MS, LoginNeeded } from "./relay-constants.ts";
 import { inheritedFds, checkUnixFd } from "./inherited.ts";
 import { listen, type Conn, type ConnHandler, type Listener } from "./listen.ts";
 import { clearLoginNeeded, loginNeededFile, recordLoginNeeded } from "./login-needed.ts";
@@ -77,10 +77,10 @@ class Agent {
   private storedToken: string | undefined;
   private saveFailureReported = false;
   private idle: ReturnType<typeof setTimeout> | undefined;
-  /** The start-up refresh while it runs (C9): a fail-open hook waits for it until FIRST_HOOK_WAIT_MS after it began. */
+  /** The start-up refresh while it runs (C9): every hook that arrives meanwhile waits for it, within its own budget. */
   private warming: Promise<void> | undefined;
-  /** When the start-up refresh began: the fail-open wait of a first hook ends FIRST_HOOK_WAIT_MS after this. */
-  private warmingSince = 0;
+  /** When this process started (epoch ms): the budget of a hook that arrives in the first FIRST_HOOK_BUDGET_MS counts from here. */
+  private readonly processStart = performance.timeOrigin;
   /** Write the login-needed state when no login is stored (only an agent that was started to serve hooks; the login command's agent gets its tokens next). */
   private recordMissing = false;
   /** Why a login is needed, once the agent knows. */
@@ -100,7 +100,6 @@ class Agent {
   /** Starts loading the stored refresh token (once) and, when `refresh`, renewing from it at once. Every request waits for the load. */
   start(refresh: boolean): void {
     this.recordMissing = refresh;
-    this.warmingSince = Date.now();
     this.loading ??= this.loadStored();
     if (refresh) this.warming = this.ensure().then(() => undefined, () => undefined).finally(() => (this.warming = undefined));
   }
@@ -117,7 +116,13 @@ class Agent {
     void clearLoginNeeded(this.neededFile);
   }
 
-  /** "warming" when the start-up refresh is still running FIRST_HOOK_WAIT_MS after this hook arrived. */
+  /** The fail-open wait of a hook that arrives at `arrived` while the start-up refresh runs, in ms from now (never negative). */
+  private warmBudget(arrived: number): number {
+    const firstEnd = this.processStart + FIRST_HOOK_BUDGET_MS;
+    return Math.max(0, arrived <= firstEnd ? firstEnd - arrived : LATER_HOOK_BUDGET_MS);
+  }
+
+  /** "warming" when the start-up refresh is still running after `waitMs`. */
   private async firstHookWait(waitMs: number): Promise<"ready" | "warming"> {
     if (this.warming === undefined) return "ready";
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -296,10 +301,10 @@ class Agent {
     this.active += 1;
     try {
       if (!isSecureUrl(this.hookConfig.url)) return { ok: false, reason: HookReason.InsecureUrl };
-      // Fail open: `{}` after FIRST_HOOK_WAIT_MS. Fail closed: wait for the token up to the hook timeout (a deny must not be the answer to a start-up).
+      // Fail open: `{}` when this hook's own warming budget ends. Fail closed: wait for the token up to the hook timeout (a deny must not be the answer to a start-up).
       const arrived = Date.now();
       const deadline = arrived + this.hookConfig.timeoutMs;
-      if ((await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : Math.max(0, this.warmingSince + FIRST_HOOK_WAIT_MS - arrived))) === "warming") return { ok: false, reason: HookReason.Warming };
+      if ((await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : this.warmBudget(arrived))) === "warming") return { ok: false, reason: HookReason.Warming };
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), Math.max(0, deadline - Date.now()))));
       const got = await Promise.race([this.ensure(), late]);
@@ -475,6 +480,8 @@ export async function runAgent(options: AgentOptions): Promise<number> {
     })();
   };
   const agent = new Agent(options.settings, options.store, options.idleS * 1000, shutdown, options.hook);
+  // Under socket activation the hook that started this process is already waiting: the refresh begins before anything else is set up.
+  if (activated) agent.start(options.refreshAtStart !== false);
 
   // Under the lock no other agent replaces the socket: a stale socket is removed only after a failed probe, and only here.
   try {
@@ -494,7 +501,7 @@ export async function runAgent(options: AgentOptions): Promise<number> {
       throw error;
     }
     // From here a request can arrive: it waits for the stored login to load, and the start-up refresh begins at once.
-    agent.start(options.refreshAtStart !== false);
+    if (!activated) agent.start(options.refreshAtStart !== false);
     if (!activated) {
       await chmod(path, SOCKET_MODE);
       inode = (await lstat(path)).ino;
