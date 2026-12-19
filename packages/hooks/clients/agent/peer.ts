@@ -1,0 +1,72 @@
+import { readFileSync } from "node:fs";
+import { endianness } from "node:os";
+import type { Socket } from "node:net";
+import { RELAY } from "./relay-constants.ts";
+
+const MAPPED_PREFIX = "00000000000000000000ffff";
+const IPV4_MAPPED = "::ffff:";
+
+/** The bytes of one 32-bit word as /proc prints it: in host byte order, so a little-endian host prints them reversed. */
+function wordBytes(hex: string): string {
+  const pairs = hex.match(/../g) ?? [];
+  return (endianness() === "LE" ? pairs.reverse() : pairs).join("");
+}
+
+/** `/proc/net/tcp` prints 8 hex chars, `/proc/net/tcp6` 32. Returns dotted IPv4 (also for an IPv4-mapped IPv6 address), else the 32 hex chars of the address. */
+export function procAddress(hex: string): string | undefined {
+  if (/^[0-9A-Fa-f]{8}$/.test(hex)) return dotted(wordBytes(hex));
+  if (!/^[0-9A-Fa-f]{32}$/.test(hex)) return undefined;
+  const bytes = (hex.match(/.{8}/g) ?? []).map(wordBytes).join("").toLowerCase();
+  return bytes.startsWith(MAPPED_PREFIX) ? dotted(bytes.slice(MAPPED_PREFIX.length)) : bytes;
+}
+
+const dotted = (hexBytes: string): string => (hexBytes.match(/../g) ?? []).map((b) => parseInt(b, 16)).join(".");
+
+export interface Endpoint {
+  address: string;
+  port: number;
+}
+
+const endpointOf = (field: string | undefined): Endpoint | undefined => {
+  const [hexAddress = "", hexPort = ""] = (field ?? "").split(":");
+  const address = procAddress(hexAddress);
+  return address === undefined ? undefined : { address, port: parseInt(hexPort, 16) };
+};
+
+const same = (a: Endpoint | undefined, b: Endpoint): boolean => a !== undefined && a.address === b.address && a.port === b.port;
+
+/**
+ * The uid of the socket in `table` (the text of /proc/net/tcp or tcp6) that has `local` as its local and `remote` as its remote
+ * address. Both are matched: the same local port can also belong to an old connection to another server (TIME_WAIT, uid 0).
+ */
+export function uidOfConnection(table: string, local: Endpoint, remote: Endpoint): number | undefined {
+  for (const line of table.split("\n").slice(1)) {
+    const fields = line.trim().split(/\s+/);
+    if (!same(endpointOf(fields[1]), local) || !same(endpointOf(fields[2]), remote)) continue;
+    const uid = Number(fields[7]);
+    if (Number.isInteger(uid)) return uid;
+  }
+  return undefined;
+}
+
+const readTable = (path: string): string => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+};
+
+/** True when the peer of this TCP connection runs as this user. False when it cannot be shown (no row, an unreadable table). */
+export function peerIsSelf(socket: Socket): boolean {
+  const { remoteAddress, remotePort, localAddress, localPort } = socket;
+  const self = process.getuid?.();
+  if (remoteAddress === undefined || remotePort === undefined || localAddress === undefined || localPort === undefined || self === undefined) return false;
+  const peer = { address: remoteAddress.replace(IPV4_MAPPED, ""), port: remotePort };
+  const server = { address: localAddress.replace(IPV4_MAPPED, ""), port: localPort };
+  for (const path of [RELAY.ProcTcp, RELAY.ProcTcp6]) {
+    const uid = uidOfConnection(readTable(path), peer, server);
+    if (uid !== undefined) return uid === self;
+  }
+  return false;
+}

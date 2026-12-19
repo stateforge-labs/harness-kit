@@ -45,6 +45,9 @@ export const EnvVar = {
   HeadersHelperTimeoutMs: "HOOK_HEADERS_HELPER_TIMEOUT_MS",
   HeadersCacheDir: "HOOK_HEADERS_CACHE_DIR",
   AgentEntry: "HOOK_AGENT_ENTRY",
+  RelayPort: "HOOK_RELAY_PORT",
+  RelayKeyFile: "HOOK_RELAY_KEY_FILE",
+  RelayPeerCheck: "HOOK_RELAY_PEER_CHECK",
   TestSeams: "HOOK_TEST_SEAMS",
   KeyringTool: "HOOK_KEYRING_TOOL",
   ShimEnvHeaders: "HOOK_SHIM_ENV_HEADERS",
@@ -119,7 +122,7 @@ export const EnvDefault = {
 export const processEnv = (): EnvSource => process.env;
 
 /**
- * The test seams (`HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`) work only when `HOOK_TEST_SEAMS=1`. They are read from the
+ * The test seams (`HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`, `HOOK_RELAY_KEY_FILE`, `HOOK_RELAY_PEER_CHECK`) work only when `HOOK_TEST_SEAMS=1`. They are read from the
  * process environment alone: `client.env` cannot set them.
  */
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -158,6 +161,7 @@ const CLIENT_ENV_KEYS: ReadonlySet<string> = new Set([
   EnvVar.AuthIssuer,
   EnvVar.AuthClientId,
   EnvVar.AuthScope,
+  EnvVar.RelayPort,
 ]);
 const CLIENT_ENV_DIR = "harness-hooks";
 const CLIENT_ENV_NAME = "client.env";
