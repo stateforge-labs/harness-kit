@@ -1,0 +1,24 @@
+group	n_sessions	n_with_tool	p5	p25	p50	p95	<200ms	<600ms	<1s
+A earliest-record/headless(sdk-cli)/all	1060	549	1121	1195	1594	3065	0%	0%	0%
+A earliest-record/headless(sdk-cli)/compact	3	3	626402	3130602	6260853	22176411	0%	33%	33%
+A earliest-record/headless(sdk-cli)/startup	1057	546	1124	1195	1591	3016	0%	0%	0%
+A earliest-record/interactive(cli)/all	345	337	1737	2368	3216	59266	0%	0%	0%
+A earliest-record/interactive(cli)/clear	10	10	9377	16621	18820	8058552	0%	0%	0%
+A earliest-record/interactive(cli)/compact	5	5	31769	145019	676455	210209519	0%	0%	0%
+A earliest-record/interactive(cli)/nohook	14	12	1338	1743	1890	47673	0%	0%	0%
+A earliest-record/interactive(cli)/resume	1	1	82966	82966	82966	82966	0%	0%	0%
+A earliest-record/interactive(cli)/startup	315	309	1765	2372	3143	34523	0%	0%	0%
+A earliest-record/other(claude-desktop)/all	5	5	3891	4351	4383	56614	0%	0%	0%
+A earliest-record/other(claude-desktop)/startup	5	5	3891	4351	4383	56614	0%	0%	0%
+B hook-record/headless(sdk-cli)/all	1060	549	1124	1196	1594	3079	0%	0%	0%
+B hook-record/headless(sdk-cli)/compact	3	3	299900	1478656	2952102	18888722	0%	0%	0%
+B hook-record/headless(sdk-cli)/startup	1057	546	1124	1195	1591	3016	0%	0%	0%
+B hook-record/interactive(cli)/all	331	324	1768	2390	3250	43887	0%	0%	0%
+B hook-record/interactive(cli)/clear	10	10	9281	16546	18721	8058480	0%	0%	0%
+B hook-record/interactive(cli)/compact	5	5	6671	10705	22799	206915856	0%	0%	0%
+B hook-record/interactive(cli)/resume	1	0	-	-	-	-	-	-	-
+B hook-record/interactive(cli)/startup	315	309	1765	2372	3143	34523	0%	0%	0%
+B hook-record/other(claude-desktop)/all	5	5	3891	4351	4383	56614	0%	0%	0%
+B hook-record/other(claude-desktop)/startup	5	5	3891	4351	4383	56614	0%	0%	0%
+codex/all/all	875	845	3119	3761	4194	6206	0%	0%	0%
+bad_lines=24 sessions=1410 subagent_excluded=15096 codex=875
