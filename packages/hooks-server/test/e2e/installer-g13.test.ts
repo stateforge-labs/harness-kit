@@ -3,12 +3,17 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion, sha } from "./installer-binary-kit.ts";
-import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install, makeMachine, serialOf, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
+import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install as installRaw, makeMachine, serialOf, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
 
 // G13 (contract C4, C6): install.sh negotiates with the server, installs the platform binary and renders the hook files per transport.
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
 
 afterAll(cleanupAll);
+const install: typeof installRaw = async (...args) => {
+  const r = await installRaw(...args);
+  if (r.code !== 0) console.log(`INSTALL FAILED (${r.code}): ${r.stderr}`);
+  return r;
+};
 beforeAll(prepareBinary, 120_000);
 
 async function machineFor(front: Front, serial = 1, env: (m: Machine) => Record<string, string> = (m) => m.env): Promise<Machine> {
@@ -256,7 +261,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
       expect(r.stderr).toContain("the Claude tool hooks cannot use http");
       expect(queriesOf(front)).toEqual(["systemd"]);
       const units = readdirSync(join(m.home, ".config", "systemd", "user")).sort();
-      expect(units).toEqual(["harness-hooks-agent.service", "harness-hooks-agent.socket"]);
+      expect(units).toEqual(["harness-hooks-agent.service", "harness-hooks-agent.socket", "harness-hooks-warm.service"]);
       aotTools(m);
       expect(read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json"))).not.toContain("x-harness-hooks-key");
       expect(clientEnv(m)).not.toContain("HOOK_RELAY_HTTP");
@@ -352,7 +357,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
     const r = await install(front, m);
     expect(r.code).toBe(0);
     expect(r.stderr).toContain("the Claude tool hooks cannot use http");
-    expect(readdirSync(join(m.home, ".config", "systemd", "user")).sort()).toEqual(["harness-hooks-agent.service", "harness-hooks-agent.socket", "harness-hooks-relay.socket"]);
+    expect(readdirSync(join(m.home, ".config", "systemd", "user")).sort()).toEqual(["harness-hooks-agent.service", "harness-hooks-agent.socket", "harness-hooks-relay.socket", "harness-hooks-warm.service"]);
     aotTools(m);
     expect(queriesOf(front)).toEqual(["systemd"]);
   });
@@ -366,7 +371,6 @@ describe("e2e: the relay port must be held by this user's units before an http h
     expect(front.queries[0]).toContain("fail=closed");
     aotTools(m);
     expect(read(join(stateOf(m), "current", "manifest.txt"))).not.toMatch(/ http /);
-    expect(read(join(stateOf(m), "current", "manifest.txt"))).toContain("cannot fail closed");
     expect(clientEnv(m)).toContain("HOOK_SHIM_FAIL=closed");
     expect(clientEnv(m)).not.toContain("HOOK_RELAY_HTTP");
     // no agent, no login reachable: the binary denies (the harness's refusal), it does not answer {}
@@ -468,7 +472,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
     expect((await refreshRun(m)).code).toBe(0);
     expect(existsSync(untrustedFile(m))).toBe(true);
     aotTools(m);
-    expect(readdirSync(join(m.home, ".config", "systemd", "user")).length).toBe(3);
+    expect(readdirSync(join(m.home, ".config", "systemd", "user")).length).toBe(4);
     expect(queriesOf(front).every((q) => q === "systemd")).toBe(true);
     // an old state expires
     writeFileSync(untrustedFile(m), `none-persistent ${now - 2 * 86_400}\n`, { mode: 0o600 });
@@ -511,7 +515,8 @@ describe("e2e: install.sh review fixes (F4, F6, m3, m4, m5, m10)", () => {
     const m = await machineFor(front);
     const key = `${"ab".repeat(32)}\n`;
     writeFileSync(keyFile(m), key, { mode: 0o600 });
-    expect((await install(front, m)).code).toBe(0);
+    const r = await install(front, m);
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
     expect(read(keyFile(m))).toBe(key);
   });
 

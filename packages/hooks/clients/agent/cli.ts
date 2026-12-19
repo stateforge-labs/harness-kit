@@ -126,7 +126,7 @@ async function logout(p: Parsed): Promise<number> {
   const store = openStore();
   for (let round = 0; round < 2; round++) {
     // The store is not cleared while the old agent still runs: it would write its tokens back.
-    if (!(await stopAgent(socketDir()))) {
+    if (!(await stopAgent(socketDir(), round > 0))) {
       io.err("the agent is still running and has not stopped; the login was not removed. Try again.");
       return 1;
     }

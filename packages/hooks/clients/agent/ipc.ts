@@ -38,6 +38,7 @@ export function ask(dir: string, request: Record<string, unknown>, timeoutMs = R
 export const agentRunning = (dir: string): Promise<boolean> => probe(socketPath(dir));
 
 const STOP_WAIT_MS = 30_000;
+const STOP_REPLY_MS = 3000;
 const STOP_POLL_MS = 25;
 
 const isPid = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value > 1;
@@ -58,15 +59,16 @@ export function pidAlive(pid: number): boolean {
  * so a connect always succeeds (and starts the service again). An agent that sends no pid (an older one, never activated) is waited for
  * by connecting. Resolves false when the agent is still running at the end of the bound.
  */
-export async function stopAgent(dir: string): Promise<boolean> {
+export async function stopAgent(dir: string, lenient = false): Promise<boolean> {
   const deadline = Date.now() + STOP_WAIT_MS;
   // The reply may come late (an agent that is busy with a refresh): it is waited for within the same bound, and the pid after it.
   let reply: Record<string, unknown>;
   try {
-    reply = await ask(dir, { op: "stop" }, STOP_WAIT_MS);
+    reply = await ask(dir, { op: "stop" }, lenient ? STOP_REPLY_MS : STOP_WAIT_MS);
   } catch (error) {
-    // A refused connection means no agent runs; a missing answer means one runs and has not stopped.
-    return !(error instanceof Error && error.message === ASK_TIMEOUT_MESSAGE);
+    // A refused connection means no agent runs; a missing answer means one runs and has not stopped. A lenient call (the second round of
+    // a logout) takes a socket that accepts but never answers as "nothing runs": a socket unit keeps the socket open without a process.
+    return lenient || !(error instanceof Error && error.message === ASK_TIMEOUT_MESSAGE);
   }
   if (isPid(reply.pid)) {
     while (Date.now() < deadline && pidAlive(reply.pid)) await new Promise((r) => setTimeout(r, STOP_POLL_MS));

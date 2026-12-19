@@ -25,11 +25,11 @@ export const HookReason = {
  *
  * - FIRST: the hook that activated the agent (and any hook that arrives before this budget has run out: it was queued in the socket
  *   while the agent booted). It began before the agent existed, so its deadline counts from the agent process start. End to end:
- *   binary start 14 + activation lead 10 + this budget 85 + answer 4 = about 113 ms.
+ *   this budget 110 + the rest 16 (binary start 14, activation lead and answer, measured: 101 ms end to end for an 85 ms budget) = about 126 ms.
  * - LATER: a hook that arrives after that, counted from its own arrival. End to end: binary start 14 + this budget 110 + answer 4 =
  *   about 128 ms (an `http` hook has about 5 ms instead of 14, so more margin).
  */
-export const FIRST_HOOK_BUDGET_MS = 85;
+export const FIRST_HOOK_BUDGET_MS = 110;
 export const LATER_HOOK_BUDGET_MS = 110;
 
 /** The file `harness-hooks status` and the agent share: the login is needed again (C9). Under `$XDG_STATE_HOME/harness-hooks/`. */

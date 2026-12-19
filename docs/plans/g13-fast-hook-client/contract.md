@@ -215,7 +215,7 @@ inside the 150 ms cold budget.
 
 - The device logs in once (`harness-hooks login`, G12 device flow). Whenever the agent starts with a stored login it begins the
   refresh at once (keyring, else the 0600 file, as G12).
-- A hook that arrives while that refresh runs waits for that same refresh within its own budget (`FIRST_HOOK_BUDGET_MS` 85 from the agent process start for the hook that
+- A hook that arrives while that refresh runs waits for that same refresh within its own budget (`FIRST_HOOK_BUDGET_MS` 110 from the agent process start for the hook that
   activated the agent, `LATER_HOOK_BUDGET_MS` 110 from its own arrival for the others; derivation in the C9 note under C13); when the budget ends first it gets the fallback
   answer (`{}`, reason `warming`, no notice) and the refresh goes on; later hooks use the token.
 - No stored login, the refresh token refused (`invalid_grant`, expired, rotated away), or the keyring unreadable with no file: the
@@ -309,9 +309,9 @@ inside the 150 ms cold budget.
 - C9 as built, warming budgets (a design choice, not an owner decision; replaces the fixed 30 ms of the first W1 fix). Every hook that arrives while the start-up refresh
   runs waits for that same refresh, within its own budget; fail-open answers `{}` only when that budget ends first. Fail closed is unchanged (wait up to the hook timeout, then
   deny). The refresh starts first in an activated agent, before the sockets are checked. Derivation, with the 150 ms cold target as the end-to-end limit as the harness sees it:
-  - `FIRST_HOOK_BUDGET_MS = 85`, counted from the agent process start (`performance.timeOrigin`), for the hook that activated the agent and any hook that arrives before that
-    budget has run out (it was queued in the socket while the agent booted). It began before the agent existed. End to end: binary start 14 + activation lead about 10 +
-    85 + answer 4 = about 113 ms for a command hook; an `http` hook has about 5 ms instead of 14.
+  - `FIRST_HOOK_BUDGET_MS = 110`, counted from the agent process start (`performance.timeOrigin`), for the hook that activated the agent and any hook that arrives before that
+    budget has run out (it was queued in the socket while the agent booted). It began before the agent existed. End to end: this budget 110 + the rest 16 (binary start 14, activation lead and
+    answer; measured: 101 ms end to end for a budget of 85) = about 126 ms for a command hook; an `http` hook has about 5 ms instead of 14.
   - `LATER_HOOK_BUDGET_MS = 110`, counted from the hook's own arrival, for a hook that arrives later. End to end: binary start 14 + 110 + answer 4 = about 128 ms.
   Measured end-to-end numbers per token endpoint delay are in the report of the fix round (warming table), not here.
 

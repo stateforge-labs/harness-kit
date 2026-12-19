@@ -199,6 +199,20 @@ describe("e2e: /install/manifest negotiation", () => {
     expect((await get("manifest?os=linux&arch=x64&manager=SYSTEMD")).status).toBe(400);
   });
 
+  test("E: fail=closed gives the binary for every event, with the reason, even with a systemd manager; a bad or repeated value is 400", async () => {
+    const { get } = await serve();
+    const doc = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353", manager: "systemd", fail: "closed" })));
+    expect(doc.activation).toBe("systemd");
+    for (const [event, c] of Object.entries(doc.harnesses.claude.events) as Array<[string, { transport: string }]>) {
+      expect([event, c.transport]).toEqual([event, "aot"]);
+    }
+    expect(doc.harnesses.claude.events.PreToolUse.reason).toContain("cannot fail closed");
+    const open = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353", manager: "systemd", fail: "open" })));
+    expect(open.harnesses.claude.events.PreToolUse.transport).toBe("http");
+    expect((await get("manifest?os=linux&arch=x64&fail=closed&fail=closed")).status).toBe(400);
+    expect((await get("manifest?os=linux&arch=x64&fail=CLOSED")).status).toBe(400);
+  });
+
   test("a version below the matrix minimum says why", async () => {
     const { get } = await serve();
     const doc = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.352" })));
