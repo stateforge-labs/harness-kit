@@ -1,4 +1,4 @@
 not logged in
 the identity provider refused the stored login; run 'harness-hooks login'
 relay: listening on 127.0.0.1:49000 (socket from the service manager)
-login needed: refresh_refused since 2026-12-19T20:19:26.225Z; run 'harness-hooks login'
+login needed: refresh_refused since 2026-12-19T20:25:30.285Z; run 'harness-hooks login'

@@ -4,4 +4,4 @@ login: no working keyring: the refresh token is in a 0600 file under the config 
 login: logged in as alice
 state file before: absent
 state file after: present mode 600
-content: refresh_refused 2026-12-19T20:19:26.225Z
+content: refresh_refused 2026-12-19T20:25:30.285Z

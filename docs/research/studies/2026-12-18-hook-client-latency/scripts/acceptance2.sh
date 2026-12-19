@@ -72,7 +72,7 @@ act_cleanup() { # always: disable and remove the units and the drop-in, reload, 
   svc disable --now "$PREFIX-agent.socket" "$PREFIX-relay.socket" >/dev/null 2>&1 || true
   svc stop "$PREFIX-agent.service" >/dev/null 2>&1 || true
   rm -f "${UDIR:?}/${PREFIX:?}-agent.socket" "${UDIR:?}/${PREFIX:?}-relay.socket" "${UDIR:?}/${PREFIX:?}-agent.service"
-  rm -rf "${UDIR:?}/${PREFIX:?}-agent.service.d"
+  rm -rf "${UDIR:?}/${PREFIX:?}-agent.service.d" "${UDIR:?}/${PREFIX:?}-agent.socket.d" "${UDIR:?}/${PREFIX:?}-relay.socket.d"
   svc daemon-reload >/dev/null 2>&1 || true
   svc reset-failed >/dev/null 2>&1 || true
   # the socket files outlive their units, and an agent started on demand after a failed activation outlives them too
@@ -112,6 +112,8 @@ DROP
   # the HOOK_UNIT_PREFIX seam also renames the socket directory (%t/<prefix>/agent.sock), but the agent expects %t/harness-hooks/agent.sock:
   # point the sandbox unit at the real path (no real agent uses it, checked above)
   sed -i "s#%t/$PREFIX/agent.sock#%t/harness-hooks/agent.sock#" "$UDIR/$PREFIX-agent.socket"
+  # the test restarts the units every few seconds: no start rate limit on the sockets either
+  for u in agent relay; do mkdir -p "$UDIR/$PREFIX-$u.socket.d"; printf '[Unit]\nStartLimitIntervalSec=0\n' >"$UDIR/$PREFIX-$u.socket.d/test.conf"; done
   svc daemon-reload
   svc stop "$PREFIX-agent.socket" "$PREFIX-relay.socket" "$PREFIX-agent.service" >/dev/null 2>&1 || true
   rmdir "$RT/$PREFIX" 2>/dev/null || true
@@ -125,10 +127,15 @@ DROP
   } 2>&1 | mask >"$WORK/act-units.txt"
 }
 
-svc_stop() { # the service stops, the sockets keep listening
-  svc stop "$PREFIX-agent.service" >/dev/null 2>&1 || true
-  local i; for i in $(seq 50); do [ "$(svc is-active "$PREFIX-agent.service" 2>/dev/null)" != active ] && break; sleep 0.05; done
+svc_stop() { # the service is inactive and both sockets listen with nothing pending. Stopping the service alone does not do it: from the
+  # fourth cycle on, systemd started the service again within 250 ms of every `systemctl --user stop <service>` (journal in acceptance2-activation-notes.txt),
+  # so the sockets are stopped with it and started again.
+  svc stop "$PREFIX-agent.socket" "$PREFIX-relay.socket" "$PREFIX-agent.service" >/dev/null 2>&1 || true
+  rm -f "${RT:?}/harness-hooks/agent.sock"
+  svc reset-failed >/dev/null 2>&1 || true
+  svc start "$PREFIX-agent.socket" "$PREFIX-relay.socket" >/dev/null 2>&1 || echo "WARNING: sockets did not start" >&2
   [ "$(svc is-active "$PREFIX-agent.socket")" = active ] || echo "WARNING: agent.socket not active" >&2
+  [ "$(svc is-active "$PREFIX-agent.service")" != active ] || echo "WARNING: service still active" >&2
   sleep 0.3
 }
 probe() { # <event> <session id>  -> ms, rc, answer
