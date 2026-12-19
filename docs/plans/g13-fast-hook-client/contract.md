@@ -274,3 +274,19 @@ inside the 150 ms cold budget.
   reason and time) and removes the refresh stamps. While that file exists `install.sh` sends `manager=none`. The file is removed by hand.
 - Open gap: while the socket unit is down and a Claude session of the same user still posts to the port, another user can bind it until the next `SessionStart`.
   A listener of the same uid is not detected. The relay key file is replaced by a rename, so the agent that reads it at start sees the new key at its next start.
+
+### C13. Review fixes, other findings (2026-12-19)
+
+- C1 addendum: op `hook` may carry `"failClosed":true` (the client's `HOOK_SHIM_FAIL=closed`; the relay sets it from the agent's own setting). While the start-up
+  refresh runs, such a hook waits for the token up to the hook timeout and is denied only if it is still missing; others get `{}` after `FIRST_HOOK_WAIT_MS`.
+- The `stop` reply is `{"ok":true,"pid":<n>}`. Stopping waits for that process to exit (an agent that sends no pid is waited for by connecting). `install.sh` stops
+  the service with `systemctl --user stop` when the units exist, and leaves the sockets.
+- Relay: at most 32 open connections; one read of `/proc/net/tcp(6)` is shared for 5 ms (a miss in a shared read is read again once); the body has 30 s from the
+  end of its head; the chunks of a body are joined once. Shutdown stops accepting, waits up to 2 s for requests in flight, then closes.
+- `hook` always exits 0 (a bad harness name prints the usage line and answers `{}`); stdin is read inside the deadline; the locks the process holds are removed when the
+  deadline wins. The direct call does not follow redirects (a 3xx fails open).
+- `install.sh`: a same-serial update replaces the files one by one by rename; a refresh whose manifest equals the installed one downloads nothing; a rollback to a
+  bundle that runs on the shim is refused before the swap when no node or bun is on PATH; the relay key is made by temp file and `link`, an empty key file is made again;
+  `<out>.new.<pid>` and `<out>.old.<pid>` of a render whose pid is gone are removed at the next render. The issuer charset has no `@`; the loopback test accepts only
+  `http://127.0.0.1` or `http://localhost` with an optional `:<digits>` and a path.
+- Not changed, open: F7 (the relay key copied into Claude Code's plugin cache), F8 (an unsigned manifest), m9 (a binary replaced on disk after load).

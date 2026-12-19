@@ -464,7 +464,7 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
   `{"issuer","client_id","refresh_token"}`. `HOOK_TOKEN_STORE=file|keyring` forces one. On macOS the secret goes to `security -i` on stdin, never argv.
 - **Socket protocol** (one newline-delimited JSON request per connection): `token` returns `{"ok":true,"authorization":"Bearer <jwt>","exp"}`
   or `{"ok":false,"reason":"not_logged_in"|"refresh_failed"}`; `status` returns the user and `exp`; `set` takes the tokens from a login;
-  `forget` drops the access token, so the next `token` refreshes (the shim sends it after a 401 or 403); `stop` exits the agent; `hook` (G13)
+  `forget` drops the access token, so the next `token` refreshes (the shim sends it after a 401 or 403); `stop` exits the agent (the reply carries its `pid`; callers wait for that process to exit, never for the socket to stop answering, because under socket activation a connect always succeeds and starts the service again; on shutdown the agent stops accepting and lets the requests in flight finish, up to 2 s); `hook` (G13)
   relays one hook: `{"op":"hook","harness","body","headers"}` goes in (one line up to 8 MiB; the other ops keep 64 KiB), the agent posts
   `POST <HOOK_URL>/hook/<harness>` with the fresh token over one kept-alive connection, and `{"ok":true,"status","body"}` or
   `{"ok":false,"reason"}` comes back. Only `x-hook-*` claim headers with a safe value are forwarded. The agent never sends the token to a URL
@@ -475,7 +475,7 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
   `Origin` header. On Linux the peer's uid is read once per connection from `/proc/net/tcp` and `/proc/net/tcp6`, and a connection from another
   user is closed; other systems rely on the key. The body limit is 8 MiB. Whatever goes wrong upstream, the answer is 200 with the fallback
   (`{}`, or fail-closed when configured), because a non-2xx would show as a hook error in Claude Code; the login notice goes out as `systemMessage`,
-  once per session. With no port, a bad key file or a port in use, there is no listener and `harness-hooks status` says why. The token never
+  once per session. At most 32 connections stay open (the rest are closed at once), one read of the TCP tables serves the connections of a few ms, and a body must be complete 30 s after its head. With `HOOK_SHIM_FAIL=closed` the first hook after a start waits for the first refresh up to the hook timeout, otherwise it gets `{}` after about 100 ms. With no port, a bad key file or a port in use, there is no listener and `harness-hooks status` says why. The token never
   reaches the hook file or the harness: the file holds the relay key, which is useless without a process running as the user on that host.
 - **Shim order**: `HOOK_HEADERS_HELPER` from the process environment if set (developer install only); else the agent; else a static
   `HOOK_TOKEN` only in the loopback developer setup. With no token the hook answers its fallback and shows one notice per harness session
