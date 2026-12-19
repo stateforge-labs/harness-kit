@@ -18,6 +18,9 @@ const RUNTIME_DIR = dirname(Bun.which("bun") ?? process.execPath);
 export const BOOTSTRAP_SH = join(SERVER_DIR, "..", "..", "docs", "install-bootstrap.sh");
 export const REAL_BUILD = existsSync(BUILD_SCRIPT);
 
+/** Commands of the service managers; makeMachine puts a stub that fails for each on the machine's PATH. */
+export const USER_MANAGER_COMMANDS = ["systemctl", "loginctl", "launchctl"];
+
 const cleanups: Array<() => unknown> = [];
 /** Agents and fake servers: stopped all at once, before any directory is removed (a machine's agent lives in its runtime dir). */
 const stoppers: Array<() => Promise<unknown>> = [];
@@ -115,6 +118,8 @@ export interface Front {
   tamper(path: string | null, body?: string): void;
   /** Answers 502 for these install paths. */
   fail(paths: string[]): void;
+  /** The `activation` line of manifest.txt, added when the server did not send one (undefined: left as the server sent it). */
+  activation: "systemd" | "none" | undefined;
   /** Delays every manifest answer. */
   delayMs: number;
   requests: string[];
@@ -126,7 +131,7 @@ export async function startFront(): Promise<Front> {
   let tamperPath: string | null = null;
   let tamperBody = "";
   let failing: string[] = [];
-  const state = { delayMs: 0 };
+  const state = { delayMs: 0, activation: undefined as "systemd" | "none" | undefined };
   const requests: string[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -152,6 +157,11 @@ export async function startFront(): Promise<Front> {
       out.delete("content-encoding");
       out.delete("content-length");
       if (tamperPath !== null && rel === tamperPath && upstream.status === 200) return new Response(tamperBody, { status: 200, headers: out });
+      if (state.activation && rel === "manifest.txt" && upstream.status === 200 && req.method === "GET") {
+        // Contract C11: the server names the activation. A line the server already sent is kept; otherwise this stand-in adds it.
+        const text = await upstream.text();
+        return new Response(/^activation /m.test(text) ? text : `${text.replace(/\n*$/, "\n")}activation ${state.activation}\n`, { status: 200, headers: out });
+      }
       return new Response(req.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: out });
     },
   });
@@ -181,6 +191,12 @@ export async function startFront(): Promise<Front> {
     },
     fail(paths) {
       failing = paths;
+    },
+    get activation() {
+      return state.activation;
+    },
+    set activation(v: "systemd" | "none" | undefined) {
+      state.activation = v;
     },
     get delayMs() {
       return state.delayMs;
@@ -233,6 +249,11 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
   const claudeLog = join(bin, "calls.log");
   for (const name of harnesses) {
     writeFileSync(join(bin, name), `#!/bin/sh\n[ "\${1:-}" = --version ] && exit 0\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> '${claudeLog}'\nprintf 'cfg=%s\\n' "\${CLAUDE_CONFIG_DIR:-}" >> '${claudeLog}'\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  // No user manager answers on a test machine: install.sh never touches the units of the host it runs on, whatever PATH holds.
+  for (const name of USER_MANAGER_COMMANDS) {
+    writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n");
     chmodSync(join(bin, name), 0o755);
   }
   const authentik = startFakeAuthentik({ deviceIntervalS: 1 });

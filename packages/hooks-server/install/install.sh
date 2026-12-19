@@ -28,6 +28,10 @@ umask 022
 PROG=install.sh
 PLUGIN_KEY=harness-hooks@harness-hooks
 DEFAULT_CLIENT_ID=mcp-gateway
+# macOS keeps the on-demand start: there is no Mac to test a launchd agent on. The renderer exists (helper launchd-render) and is untested end to end.
+LAUNCHD_ENABLED=0
+UNIT_PREFIX=harness-hooks
+LAUNCHD_LABEL=dev.harness-hooks.agent
 DEFAULT_ENV_HEADERS='ENG_PROJECT=project,ENG_AGENT_ROLE=role'
 LOCK_WAIT_STEPS=300
 STALE_LOCK_MINUTES=5
@@ -49,6 +53,7 @@ APPLY=0
 CHECK=0
 ROLLBACK=0
 REFRESH=0
+UNINSTALL=0
 ALLOW_DOWNGRADE=0
 QUIET=0
 CLAUDE_DIR=
@@ -65,6 +70,7 @@ QUERY=
 M_SERIAL=
 M_VERSION=
 M_PLATFORM=none
+M_ACTIVATION=none
 RELAY_PORT=
 SHIM_NEEDED=1
 
@@ -91,11 +97,15 @@ usage: install.sh --url <https base> --issuer <OIDC issuer url> [--client-id <id
        install.sh --check [--harness ...] [--claude-config-dir <dir>]
        install.sh --rollback [--apply]
        install.sh --refresh [--apply] [--quiet]     (reads HOOK_URL from client.env; the token comes from the login agent)
+       install.sh --uninstall [--claude-config-dir <dir>] [--apply]
 
 --login-file is the 0600 file of a bootstrap login ({"access_token","refresh_token","expires_in"}). Without it the
 script asks the login agent for the token (run 'harness-hooks login' first).
 
 Without --apply the script checks the manifest and prints what it would do. It writes nothing.
+
+--uninstall logs out, stops and removes the socket units, removes the harness wiring this script wrote (other entries are left and
+named), then the state directory, client.env and the relay key. It runs as you and never needs root.
 EOF
 }
 
@@ -115,6 +125,7 @@ while [ "$#" -gt 0 ]; do
     --check) CHECK=1; shift ;;
     --rollback) ROLLBACK=1; shift ;;
     --refresh) REFRESH=1; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
     --allow-downgrade) ALLOW_DOWNGRADE=1; shift ;;
     --quiet) QUIET=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -122,12 +133,18 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-[ $((CHECK + ROLLBACK + REFRESH)) -le 1 ] || die "--check, --rollback and --refresh exclude each other"
+[ $((CHECK + ROLLBACK + REFRESH + UNINSTALL)) -le 1 ] || die "--check, --rollback, --refresh and --uninstall exclude each other"
 
 case ${HOME:-} in /*) ;; *) die "HOME must be an absolute path" ;; esac
 STATE=${XDG_DATA_HOME:-$HOME/.local/share}/harness-hooks
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks
 CLIENT_ENV=${HOOK_CLIENT_ENV:-$CONF/client.env}
+# Test seam: other unit names, so a live test never touches the units of the machine it runs on.
+if [ "${HOOK_TEST_SEAMS:-}" = 1 ] && [ -n "${HOOK_UNIT_PREFIX:-}" ]; then
+  case $HOOK_UNIT_PREFIX in *[!a-z0-9-]* | -*) die "HOOK_UNIT_PREFIX has characters this script does not accept" ;; esac
+  UNIT_PREFIX=$HOOK_UNIT_PREFIX
+  LAUNCHD_LABEL=dev.$UNIT_PREFIX.agent
+fi
 case $STATE in *[!A-Za-z0-9._/+@-]*) die "the state directory path has characters this script does not accept: $STATE" ;; esac
 
 # ---------------------------------------------------------------- small helpers
@@ -294,7 +311,7 @@ installed_path() {
 # $TMP/choices.txt (the choice lines).
 load_manifest() { # <manifest.txt>
   lm_src=$1
-  M_SERIAL=; M_VERSION=; M_PLATFORM=
+  M_SERIAL=; M_VERSION=; M_PLATFORM=; M_ACTIVATION=none
   lm_schema=0
   : >"$TMP/files.txt"; : >"$TMP/unpacked.txt"; : >"$TMP/tree.txt"; : >"$TMP/choices.txt"
   while IFS= read -r lm_line || [ -n "$lm_line" ]; do
@@ -324,6 +341,9 @@ load_manifest() { # <manifest.txt>
           *) warn "the manifest platform is not accepted"; return 1 ;;
         esac
         M_PLATFORM=$2 ;;
+      activation)
+        [ "$#" = 2 ] || { warn "the manifest has a malformed activation line"; return 1; }
+        case $2 in systemd | none) M_ACTIVATION=$2 ;; *) warn "the manifest names an unknown activation: $2"; return 1 ;; esac ;;
       matrix) if [ "$#" != 2 ] || ! is_hex64 "$2"; then warn "the manifest matrix is not a sha256"; return 1; fi ;;
       choice)
         [ "$#" = 5 ] || { warn "the manifest has a malformed choice line"; return 1; }
@@ -838,6 +858,141 @@ shim_needed() { # <manifest.txt>
   grep -q '^choice [a-z]* [A-Za-z]* shim ' "$1"
 }
 
+# ---------------------------------------------------------------- socket activation (contract C10)
+
+systemd_dir() {
+  if [ "${HOOK_TEST_SEAMS:-}" = 1 ] && [ -n "${HOOK_SYSTEMD_USER_DIR:-}" ]; then printf '%s' "$HOOK_SYSTEMD_USER_DIR"; else printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; fi
+}
+launchd_dir() { printf '%s' "$HOME/Library/LaunchAgents"; }
+launchd_plist() { printf '%s/%s.plist' "$(launchd_dir)" "$LAUNCHD_LABEL"; }
+unit_files() { printf '%s-agent.socket %s-relay.socket %s-agent.service' "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX"; }
+unit_sockets() { printf '%s-agent.socket %s-relay.socket' "$UNIT_PREFIX" "$UNIT_PREFIX"; }
+have_unit_files() {
+  for hu_n in $(unit_files); do [ -e "$(systemd_dir)/$hu_n" ] && return 0; done
+  [ -e "$(launchd_plist)" ]
+}
+
+# ACT: systemd | launchd | ondemand. A user manager that answers is the test, not the presence of the command.
+detect_activation() {
+  ACT=ondemand
+  case $(uname -s 2>/dev/null) in
+    Linux) if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then ACT=systemd; fi ;;
+    Darwin) if command -v launchctl >/dev/null 2>&1 && launchctl print "gui/$(id -u)" >/dev/null 2>&1; then ACT=launchd; fi ;;
+  esac
+}
+
+# One line when the agent cannot outlive the user's last session.
+linger_note() { # <say|note>
+  case $(loginctl show-user "$(id -un)" -p Linger 2>/dev/null) in
+    Linger=no) "$1" "systemd: linger is off, so the agent runs only while you have a session (to keep it: loginctl enable-linger $(id -un))" ;;
+  esac
+}
+
+# Renders the units for the installed binary into $TMP/units (systemd) or $TMP/agent.plist (launchd).
+render_units() { # <systemd|launchd>
+  ru_bin=$STATE/current/bin/harness-hooks
+  if [ "$1" = systemd ]; then
+    rm -rf "${TMP:?}/units"
+    js units-render "$STATE" "$ru_bin" "${RELAY_PORT:--}" "$TMP/units" "$UNIT_PREFIX"
+  else
+    js launchd-render "$ru_bin" "${RELAY_PORT:--}" "$(agent_dir)/agent.sock" "$TMP/agent.plist" "$LAUNCHD_LABEL"
+  fi
+}
+
+# Whether the units on disk differ from the render ($TMP/units or $TMP/agent.plist). UNITS_EXIST says whether any is there.
+units_differ() { # <systemd|launchd>
+  ud_diff=0
+  UNITS_EXIST=0
+  if [ "$1" = systemd ]; then
+    for ud_n in $(unit_files); do
+      if [ -f "$TMP/units/$ud_n" ]; then
+        if [ -f "$(systemd_dir)/$ud_n" ]; then UNITS_EXIST=1; cmp -s "$TMP/units/$ud_n" "$(systemd_dir)/$ud_n" || ud_diff=1; else ud_diff=1; fi
+      elif [ -e "$(systemd_dir)/$ud_n" ]; then
+        UNITS_EXIST=1; ud_diff=1
+      fi
+    done
+  elif [ -f "$(launchd_plist)" ]; then
+    UNITS_EXIST=1
+    cmp -s "$TMP/agent.plist" "$(launchd_plist)" || ud_diff=1
+  else
+    ud_diff=1
+  fi
+  [ "$ud_diff" = 1 ]
+}
+
+# Stops and removes the units this script wrote. Quiet when there are none.
+remove_units() {
+  have_unit_files || return 0
+  detect_activation
+  if [ "$ACT" = systemd ]; then
+    # shellcheck disable=SC2046
+    systemctl --user disable --now $(unit_sockets) >/dev/null 2>&1 || true
+    systemctl --user stop "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
+  elif [ "$ACT" = launchd ]; then
+    launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1 || true
+  fi
+  for ru_n in $(unit_files); do rm -f "$(systemd_dir)"/"${ru_n:?}"; done
+  rm -f "$(launchd_dir)"/"${LAUNCHD_LABEL:?}".plist
+  if [ "$ACT" = systemd ]; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
+  say "units: removed"
+}
+
+# Applies a changed render: stop the on-demand agent, (stop the old sockets), write, reload, enable. A failure leaves no units behind.
+apply_units() { # <systemd|launchd>
+  stop_agent
+  au_ok=1
+  if [ "$1" = systemd ]; then
+    if [ "$UNITS_EXIST" = 1 ]; then
+      # shellcheck disable=SC2046
+      systemctl --user stop $(unit_sockets) "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
+    fi
+    mkdir -p "$(systemd_dir)"
+    for au_n in $(unit_files); do
+      if [ -f "$TMP/units/$au_n" ]; then put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0; else rm -f "$(systemd_dir)"/"${au_n:?}"; fi
+    done
+    if [ "$au_ok" = 1 ]; then systemctl --user daemon-reload >/dev/null 2>&1 || au_ok=0; fi
+    if [ "$au_ok" = 1 ]; then
+      au_socks=$UNIT_PREFIX-agent.socket
+      [ -f "$TMP/units/$UNIT_PREFIX-relay.socket" ] && au_socks="$au_socks $UNIT_PREFIX-relay.socket"
+      # shellcheck disable=SC2086
+      systemctl --user enable --now $au_socks >/dev/null 2>&1 || au_ok=0
+    fi
+  else
+    mkdir -p "$(launchd_dir)" "$(agent_dir)" && chmod 700 "$(agent_dir)"
+    if [ "$UNITS_EXIST" = 1 ]; then launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1 || true; fi
+    put_file "$TMP/agent.plist" "$(launchd_plist)" 600 || au_ok=0
+    if [ "$au_ok" = 1 ]; then launchctl bootstrap "gui/$(id -u)" "$(launchd_plist)" >/dev/null 2>&1 || au_ok=0; fi
+  fi
+  if [ "$au_ok" = 1 ]; then
+    say "units: $1 sockets enabled (the OS starts the agent on the first hook)"
+    if [ "$1" = systemd ]; then linger_note say; fi
+    return 0
+  fi
+  warn "could not enable the $1 units; the agent starts on demand"
+  remove_units
+}
+
+# After the files of a run are written: the units follow the installed binary and the relay port. Nothing changed, nothing called.
+manage_units() {
+  mu_bin=$STATE/current/bin/harness-hooks
+  if ! is_binary "$mu_bin"; then remove_units; return 0; fi
+  # The server chooses the activation (manifest line `activation`); a missing line means none.
+  if [ "$M_ACTIVATION" != systemd ]; then remove_units; return 0; fi
+  have_helper || return 0
+  mu_kind=
+  case $(uname -s 2>/dev/null) in Linux) mu_kind=systemd ;; Darwin) [ "$LAUNCHD_ENABLED" = 1 ] && mu_kind=launchd ;; esac
+  [ -n "$mu_kind" ] || return 0
+  render_units "$mu_kind" || { warn "cannot render the $mu_kind units"; return 0; }
+  units_differ "$mu_kind" || return 0
+  detect_activation
+  if [ "$ACT" != "$mu_kind" ]; then
+    # No user manager (or one that does not answer): today's on-demand start stays, and nothing is written.
+    say "activation: on demand (no reachable $mu_kind user manager)"
+    return 0
+  fi
+  apply_units "$mu_kind"
+}
+
 # ---------------------------------------------------------------- negotiation and staging
 
 # Asks the server for the manifest of this client and loads it (a server that only has manifest.json is handled too). Needs $TMP/headers.
@@ -1041,6 +1196,7 @@ do_install() {
   if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
   lock_release
   if [ "$SWAPPED" = 1 ]; then stop_agent; fi
+  manage_units
   if [ "$REFRESH" != 1 ]; then
     link_cli
     import_login
@@ -1097,6 +1253,7 @@ do_rollback() {
   render_all
   if wants codex; then wire_codex; fi
   stop_agent
+  manage_units
   if wants claude; then say "claude: run 'claude plugin update $PLUGIN_KEY' to pick up the rolled back plugin."; fi
 }
 
@@ -1106,6 +1263,43 @@ CHECK_FAILS=0
 ok() { printf 'ok: %s\n' "$*"; }
 bad() { printf 'FAIL: %s\n' "$*"; CHECK_FAILS=$((CHECK_FAILS + 1)); }
 note() { printf 'note: %s\n' "$*"; }
+
+# The units (binary path only): the files match a fresh render and the sockets are active.
+check_units() {
+  is_binary "$STATE/current/bin/harness-hooks" || return 0
+  RELAY_PORT=
+  if valid_port "${relay_port:-}"; then RELAY_PORT=$relay_port; fi
+  cu_kind=
+  [ "$M_ACTIVATION" = systemd ] || { note "activation: on demand (the server asks for none)"; return 0; }
+  case $(uname -s 2>/dev/null) in Linux) cu_kind=systemd ;; Darwin) [ "$LAUNCHD_ENABLED" = 1 ] && cu_kind=launchd ;; esac
+  [ -z "$cu_kind" ] || detect_activation
+  if [ -z "$cu_kind" ]; then
+    note "activation: on demand; the first hook starts the agent"
+    return 0
+  fi
+  if [ "$ACT" != "$cu_kind" ]; then
+    note "activation: on demand (no reachable user manager); the first hook starts the agent"
+    if have_unit_files; then bad "units are installed but no user manager answers: ${cu_kind:-none}"; fi
+    return 0
+  fi
+  render_units "$cu_kind" || { bad "cannot render the $cu_kind units"; return 0; }
+  if units_differ "$cu_kind"; then
+    bad "$cu_kind units are missing or differ from this install (run: sh $STATE/current/install.sh --refresh --apply)"
+    return 0
+  fi
+  ok "activation: $cu_kind units match this install"
+  if [ "$cu_kind" = systemd ]; then
+    for cu_s in $(unit_sockets); do
+      [ -f "$TMP/units/$cu_s" ] || continue
+      if [ "$(systemctl --user is-active "$cu_s" 2>/dev/null)" = active ]; then ok "socket $cu_s is active"; else bad "socket $cu_s is not active (run: systemctl --user enable --now $cu_s)"; fi
+    done
+    linger_note note
+  elif launchctl print "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1; then
+    ok "launchd agent $LAUNCHD_LABEL is loaded"
+  else
+    bad "launchd agent $LAUNCHD_LABEL is not loaded (run: launchctl bootstrap gui/$(id -u) $(launchd_plist))"
+  fi
+}
 
 do_check() {
   missing=
@@ -1154,6 +1348,7 @@ do_check() {
     if private_file "$key"; then ok "relay key (mode 600)"; else bad "the relay key $key is missing or open to others"; fi
     if valid_port "${relay_port:-}"; then ok "relay port $relay_port"; else bad "HOOK_RELAY_PORT is not set in client.env"; fi
   fi
+  check_units
   if wants codex; then
     if render_codex && [ -f "$(codex_target)" ] && cmp -s "$TMP/codex-hooks.json" "$(codex_target)"; then ok "codex hooks.json"; else bad "codex: $(codex_target) is missing or differs from the bundle's template"; fi
   fi
@@ -1186,7 +1381,102 @@ do_check() {
   ok "harness-hooks $M_VERSION serial $CUR is installed and matches the manifest"
 }
 
-if [ "$CHECK" = 1 ]; then
+# ---------------------------------------------------------------- uninstall
+
+# <what> <path>... : removes files only with --apply; always says what it does.
+drop() { # <label> <path>
+  if [ "$APPLY" = 1 ]; then rm -f "${2:?}"; say "$1: removed $2"; else say "$1: would remove $2"; fi
+}
+
+do_uninstall() {
+  private_tmp
+  un_cmd=$STATE/current/bin/harness-hooks
+  un_helper=0
+  if [ -d "$STATE" ] && use_installed_helper 2>/dev/null; then un_helper=1; fi
+  un_any=0
+
+  # 1. the login and the running agent (`logout` forgets the login and stops the agent)
+  if [ -x "$un_cmd" ]; then
+    un_any=1
+    if [ "$APPLY" = 1 ]; then
+      if [ -n "$HBIN" ]; then
+        HOOK_CLIENT_ENV=$CLIENT_ENV "$un_cmd" logout </dev/null >/dev/null 2>&1 || true
+      else
+        HOOK_RUNTIME=$(env_file_get HOOK_RUNTIME "$CLIENT_ENV" 2>/dev/null || true) HOOK_CLIENT_ENV=$CLIENT_ENV sh "$un_cmd" logout </dev/null >/dev/null 2>&1 || true
+      fi
+      say "login: logged out and agent stopped"
+    else
+      say "login: would run: harness-hooks logout"
+    fi
+  fi
+
+  # 2. the units
+  if have_unit_files; then
+    un_any=1
+    if [ "$APPLY" = 1 ]; then remove_units; else say "units: would stop and remove $(unit_files) (or $LAUNCHD_LABEL.plist)"; fi
+  fi
+
+  # 3. the wiring this script wrote; anything else is left
+  un_codex=$(codex_target)
+  if [ -f "$un_codex" ] && [ ! -L "$un_codex" ]; then
+    if [ -f "$(rendered_dir)/codex-hooks.json" ] && cmp -s "$(rendered_dir)/codex-hooks.json" "$un_codex"; then
+      un_any=1
+      drop codex "$un_codex"
+    else
+      say "codex: $un_codex is not what install.sh wrote and is left alone. Remove the harness-hooks hooks from it by hand."
+    fi
+  fi
+  un_oc=$(opencode_target)
+  if [ -f "$un_oc" ] && [ ! -L "$un_oc" ]; then
+    if [ -f "$STATE/current/opencode/loader.js" ] && cmp -s "$STATE/current/opencode/loader.js" "$un_oc"; then
+      un_any=1
+      drop opencode "$un_oc"
+    else
+      say "opencode: $un_oc is not what install.sh wrote and is left alone."
+    fi
+  fi
+  un_cdir=$CLAUDE_DIR
+  [ -n "$un_cdir" ] || { [ -f "$STATE/claude-config-dir" ] && un_cdir=$(cat "$STATE/claude-config-dir"); } || true
+  if [ -n "$un_cdir" ] && [ -f "$un_cdir/settings.json" ] && [ ! -L "$un_cdir/settings.json" ] && [ "$un_helper" = 1 ]; then
+    un_mode=
+    [ "$APPLY" = 1 ] || un_mode=check
+    un_res=$(js claude-unmerge "$un_cdir/settings.json" "$(claude_marketplace)" "$STATE/current/claude-marketplace" "$un_mode") || un_res=failed
+    case $un_res in
+      removed) un_any=1; if [ "$APPLY" = 1 ]; then say "claude: removed the harness-hooks entries from $un_cdir/settings.json"; else say "claude: would remove the harness-hooks entries from $un_cdir/settings.json"; fi ;;
+      unchanged) ;;
+      *) say "claude: $un_cdir/settings.json has harness-hooks entries that are not exactly what install.sh wrote and are left alone." ;;
+    esac
+  elif [ -d "$STATE" ] && command -v claude >/dev/null 2>&1; then
+    say "claude: if you added the harness-hooks marketplace to your Claude settings by hand, remove it there (and run: claude plugin uninstall $PLUGIN_KEY)."
+  fi
+  un_link=$HOME/.local/bin/harness-hooks
+  if [ -L "$un_link" ] && [ "$(readlink "$un_link")" = "$un_cmd" ]; then
+    un_any=1
+    drop cli "$un_link"
+  fi
+
+  # 4. the state, client.env and the relay key
+  if [ -d "$STATE" ] || [ -L "$STATE" ]; then
+    un_any=1
+    if [ "$APPLY" = 1 ]; then rm -rf "${STATE:?}"; say "state: removed $STATE"; else say "state: would remove $STATE"; fi
+  fi
+  if [ -f "$CLIENT_ENV" ] || [ -L "$CLIENT_ENV" ]; then un_any=1; drop client.env "$CLIENT_ENV"; fi
+  un_key=$(relay_key_file)
+  if [ -f "$un_key" ] || [ -L "$un_key" ]; then un_any=1; drop relay.key "$un_key"; fi
+  if [ "$APPLY" = 1 ]; then rmdir "$CONF" 2>/dev/null || true; fi
+
+  if [ "$un_any" = 0 ]; then
+    say "nothing to uninstall"
+  elif [ "$APPLY" = 1 ]; then
+    say "uninstalled"
+  else
+    say "re-run with --apply to do it"
+  fi
+}
+
+if [ "$UNINSTALL" = 1 ]; then
+  do_uninstall
+elif [ "$CHECK" = 1 ]; then
   do_check
 elif [ "$ROLLBACK" = 1 ]; then
   do_rollback
