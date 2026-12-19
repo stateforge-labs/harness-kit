@@ -4,19 +4,20 @@ Writes acceptance3-forms-samples.tsv (one row per sample, with load1 and the dis
 Discard rule (acceptance3-discard-rule.md): our-binary samples with no Server-Timing row of the front inside the run window are discarded; never for being slow."""
 import csv, glob, os, subprocess, sys
 work, ev = sys.argv[1:3]
+fv = sys.argv[3] if len(sys.argv) > 3 else "a"
 here = os.path.dirname(os.path.abspath(__file__))
 runs = {}
 for r in csv.reader(open(f"{work}/runs.tsv"), delimiter="\t"):
     runs[(r[2], int(r[3]))] = (int(r[4]), int(r[5]), float(r[6]))
-timing = [(int(r[0]), r[3]) for r in csv.reader(open(f"{work}/server-timing.tsv"), delimiter="\t") if len(r) >= 4]
+timing = [(int(r[0]), r[3]) for r in csv.reader(open(f"{work}/server-timing.tsv"), delimiter="\t") if len(r) >= 4 and r[0].isdigit()]
 OURS = {"fexec", "fshell", "frefresh"}
 rows = []
 for phase in ("fexec", "fshell", "texec", "tshell"):
     for n in range(1, 101):
-        log = f"{work}/logs/claude-a-{phase}-{n:02d}.log"
+        log = f"{work}/logs/claude-{fv}-{phase}-{n:02d}.log"
         if not os.path.exists(log):
             continue
-        out = subprocess.run(["python3", "-I", f"{here}/acceptance-parse-claude.py", "a", str(n), log], capture_output=True, text=True).stdout
+        out = subprocess.run(["python3", "-I", f"{here}/acceptance-parse-claude.py", fv, str(n), log], capture_output=True, text=True).stdout
         ss = [l.split("\t") for l in out.splitlines() if l.split("\t")[3] == "SessionStart"]
         t0, t1, load = runs[(phase, n)]
         st = [t for t, tot in timing if t0 <= t <= t1 + 50 and tot]

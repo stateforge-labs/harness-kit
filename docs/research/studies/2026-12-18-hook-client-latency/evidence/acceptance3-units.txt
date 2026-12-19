@@ -1,0 +1,44 @@
+# unit files written by install.sh (sandbox prefix hh-accept-577339)
+## hh-accept-577339-agent.socket
+[Unit]
+Description=harness-hooks agent socket
+
+[Socket]
+ListenStream=%t/harness-hooks/agent.sock
+SocketMode=0600
+DirectoryMode=0700
+FileDescriptorName=agent
+Service=hh-accept-577339-agent.service
+
+[Install]
+WantedBy=sockets.target
+## hh-accept-577339-relay.socket
+[Unit]
+Description=harness-hooks relay socket (loopback)
+
+[Socket]
+ListenStream=127.0.0.1:20000
+FileDescriptorName=relay
+Service=hh-accept-577339-agent.service
+
+[Install]
+WantedBy=sockets.target
+## hh-accept-577339-agent.service
+[Unit]
+Description=harness-hooks agent (holds the login, relays hooks)
+
+[Service]
+ExecStart=<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks agent
+## drop-in test.conf
+[Unit]
+StartLimitIntervalSec=0
+[Service]
+Environment=HOME=<work>/sb-s/home
+Environment=XDG_CONFIG_HOME=<work>/sb-s<home>
+Environment=XDG_DATA_HOME=<work>/sb-s<home>/share
+Environment=XDG_STATE_HOME=<work>/sb-s<home>/state
+Environment=HOOK_TOKEN_STORE=file
+## is-active / is-enabled
+active
+active
+enabled

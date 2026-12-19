@@ -20,3 +20,28 @@ phase_codex3() { # N Codex sessions, each runs the shell `true` three times: N S
     awk -F'\t' -v OFS='\t' -v r="$(basename "$f" .wrap.tsv | sed 's/.*-//')" '{printf "%s\t%s\t%.3f\t%s\n", r, $2, $3/1000, $4}' "$f" >>"$WORK/codex3.tsv"
   done
 }
+
+# ---- SessionStart forms in the activated sandbox s (units live, HOOK_RELAY_HTTP=1 as on a machine with a systemd user manager: the relay re-check runs)
+make_form_plugins3() {
+  local s bin src n
+  s=$(state_of s); bin=$s/current/bin/harness-hooks; src=$s/rendered/claude-marketplace/harness-hooks
+  for n in fexec fshell texec tshell; do
+    mkdir -p "$WORK/var3/$n"; cp -r "$src/." "$WORK/var3/$n/"
+    python3 -I - "$WORK/var3/$n/hooks/hooks.json" "$n" "$bin" <<'PY'
+import json, sys
+path, name, bin_ = sys.argv[1:4]
+handler = {"fexec": {"command": bin_, "args": ["hook", "claude", "SessionStart"]}, "fshell": {"command": f"{bin_} hook claude SessionStart"},
+           "texec": {"command": "/bin/true", "args": []}, "tshell": {"command": "/bin/true"}}[name]
+json.dump({"hooks": {"SessionStart": [{"hooks": [{"type": "command", **handler, "timeout": 10}]}]}}, open(path, "w"))
+PY
+  done
+}
+form_once3() { claude_once s "$1" "$2" "Reply with the single word ok." --plugin-dir "$WORK/var3/$1"; }
+phase_forms3() { # N runs of each form in rotating order in one run, one warm-up per form first; load1 is recorded at the end of every run
+  local n=${1:-100} i k p
+  make_form_plugins3
+  for p in "${FORM_PHASES[@]}"; do form_once3 "$p" 0; done
+  for i in $(seq "$n"); do
+    for k in 0 1 2 3; do form_once3 "${FORM_PHASES[$(((k + i) % 4))]}" "$i"; done
+  done
+}
