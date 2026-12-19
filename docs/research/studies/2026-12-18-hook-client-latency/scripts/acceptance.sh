@@ -3,7 +3,7 @@
 #   ACCEPT_SCRATCH=<dir for the temp work dir>  bash acceptance.sh all [N_WARM] [N_COLD]
 # phases: setup | claude [N] | codex [N] | direct [N cold] | control [N] | cold [N] | down [N] | collect | teardown   (ACCEPT_WORK=<dir> picks a work dir made by setup)
 # Needs: bun 1.4.4, real claude and codex (logged in), curl, python3, the repository checkout this file is in.
-# Nothing here prints or keeps a token: the sandbox login comes from a fake Authentik, the Codex auth copy is removed by the codex phase.
+# Nothing here prints or keeps a token: the sandbox login comes from a fake Authentik; the real Codex login is only linked (never copied).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -130,10 +130,12 @@ claude_once() { # <a|b> <phase> <n> <prompt> [claude args after the prompt flags
 codex_prepare() { # <a|b>: the installed hooks.json, each command wrapped by the timer; matchers widened so the shell tool fires PostToolUse
   local c=$WORK/sb-$1/home/.codex
   [ -f "$c/hooks.installed.json" ] || cp "$c/hooks.json" "$c/hooks.installed.json"
-  cp "$HOME/.codex/auth.json" "$c/auth.json" && chmod 600 "$c/auth.json"
+  # The real Codex login is linked, never copied: no test copies a real credential.
+  [ -e "$c/auth.json" ] || [ -L "$c/auth.json" ] || ln -s "$HOME/.codex/auth.json" "$c/auth.json"
+  [ -L "$c/auth.json" ] || { echo "$c/auth.json is not a link to the real login; refusing to run (no credential copies)" >&2; exit 1; }
   python3 -I "$HERE/acceptance-codex-hooks.py" "$1" "$c/hooks.installed.json" "$HERE/acceptance-wrap.sh" "$c/hooks.json" --wide-matchers
 }
-codex_cleanup() { local v; for v in a b; do : ; done; }  # no deletes (owner rule): the auth.json copy stays in the run directory
+codex_cleanup() { :; }  # no deletes (owner rule); the auth.json in the run directory is only a link
 
 codex_once() { # <a|b> <phase> <n> <prompt>
   local v=$1 phase=$2 n=$3 prompt=$4 t0 t1 tag
