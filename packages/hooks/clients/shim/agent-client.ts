@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, rmSync } from "node:fs";
 import { createConnection } from "node:net";
 import { AGENT } from "./agent-constants.ts";
 import { agentSettings, ensureDir, noticeOnce, socketDir, takeLock, type AgentSettings } from "./agent-files.ts";
@@ -50,9 +50,27 @@ function ask(socket: string, request: Record<string, unknown>, deadline: number)
   });
 }
 
+// ELF, and Mach-O 64-bit in either byte order: the first four bytes of the compiled binary.
+const EXECUTABLE_MAGIC = [Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.from([0xfe, 0xed, 0xfa, 0xcf])];
+
+/** On the binary path `bin/harness-hooks` is the compiled binary (run directly); on the shim path it is the sh wrapper. */
+function isCompiled(file: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const head = Buffer.alloc(4);
+    return readSync(fd, head, 0, 4, 0) === 4 && EXECUTABLE_MAGIC.some((magic) => magic.equals(head));
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 function startCommand(s: AgentSettings): [string, string[]] | undefined {
   if (s.entry) return existsSync(s.entry) ? [s.runtime || process.execPath, [s.entry, AGENT.AgentCommand]] : undefined;
-  return existsSync(s.wrapper) ? ["sh", [s.wrapper, AGENT.AgentCommand]] : undefined;
+  if (!existsSync(s.wrapper)) return undefined;
+  return isCompiled(s.wrapper) ? [s.wrapper, [AGENT.AgentCommand]] : ["sh", [s.wrapper, AGENT.AgentCommand]];
 }
 
 /** Starts the agent detached (once, under the lock) and asks it, retrying the connection until the deadline. */
