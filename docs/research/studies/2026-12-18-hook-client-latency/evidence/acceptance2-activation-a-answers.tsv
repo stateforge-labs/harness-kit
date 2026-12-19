@@ -1,20 +1,20 @@
-1	93.5	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+1	95.4	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-2	98.3	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+2	86.8	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-3	87.6	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+3	80.5	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-4	90.2	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+4	88.3	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-5	98.8	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+5	102.7	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-6	82.5	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+6	93.7	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-7	109.2	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+7	93.6	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-8	107.3	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+8	82.7	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-9	89.2	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+9	107.7	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
-10	85.9	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+10	75.3	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
 - Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
