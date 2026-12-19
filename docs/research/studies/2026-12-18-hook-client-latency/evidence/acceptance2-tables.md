@@ -23,6 +23,11 @@ Warm samples split by the load average at the end of the run (below / at or abov
 
 | Measure | n | p50 | p95 | max | cold verdict (<= 150 ms, p50 / max) |
 | --- | ---: | ---: | ---: | ---: | --- |
+| binary, SessionStart, the activating hook (direct timer) | 10 | 15.5 | 183.8 | 183.8 | PASS / FAIL |
+| binary, PreToolUse, 0.5 s later (agent warm) | 10 | 14.8 | 113.8 | 113.8 | PASS / PASS |
+| Claude Code, SessionStart (aot, exec form), the activating hook | 10 | 181.0 | 200.0 | 200.0 | FAIL / FAIL |
+| Claude Code, PreToolUse:Bash http right after that SessionStart | 10 | 17.0 | 20.0 | 20.0 | PASS / PASS |
+| Claude Code, PreToolUse:Bash http as the FIRST hook (relay socket activates the service) | 10 | 188.0 | 204.0 | 204.0 | FAIL / FAIL |
 
 #### 3b. Warming: the token endpoint answers a refresh after 335 ms
 
@@ -30,3 +35,45 @@ Binary SessionStart as the first hook, then a PreToolUse 0.6 s later; `server ro
 
 | Measure | n | p50 | p95 | max | verdict |
 | --- | ---: | ---: | ---: | ---: | --- |
+| first hook (answered `{}` while the refresh runs) | 10 | 175.2 | 186.4 | 186.4 | limit 100 ms + overhead 50: FAIL |
+| second hook (token ready) | 10 | 14.2 | 17.9 | 17.9 | PASS p50 |
+
+First hook reached the server in 0 of 10 samples (0 expected: fail-open `{}` answer, reason warming); the second hook was forwarded with the token in 10 of 10.
+
+Claude Code, two http PreToolUse hooks per run, first after the service stopped, same 335 ms delay:
+
+| run | hooks seen | server rows | hook ms |
+| --- | ---: | ---: | --- |
+| 1 | 2 | 0 | 179 112  |
+| 2 | 2 | 0 | 191 112  |
+| 3 | 2 | 0 | 177 115  |
+| 4 | 2 | 0 | 191 111  |
+| 5 | 2 | 0 | 184 110  |
+| 6 | 2 | 0 | 179 112  |
+| 7 | 2 | 0 | 177 110  |
+| 8 | 2 | 0 | 190 114  |
+| 9 | 2 | 0 | 179 101  |
+| 10 | 2 | 0 | 164 102  |
+
+#### 3c. After the refresh token is refused
+
+| step | ms | rc | answer |
+| --- | --- | --- | --- |
+| same-session-1 | 74.6 | 0 | {"systemMessage":"harness-hooks: not logged in; run 'harness-hooks login'"} |
+| same-session-2 | 13.8 | 0 | {} |
+| same-session-3 | 12.2 | 0 | {} |
+| new-session-first | 12.1 | 0 | {"systemMessage":"harness-hooks: not logged in; run 'harness-hooks login'"} |
+| new-session-second | 11.5 | 0 | {} |
+
+#### 3d. Guards on the activated relay (HTTP status; `socket-mode` is the octal mode)
+
+| case | status |
+| --- | --- |
+| valid | 200 |
+| nokey | 403 |
+| wrongkey | 403 |
+| wronghost | 403 |
+| origin | 403 |
+| getmethod | 405 |
+| socket-mode | 600 |
+| socket-dir-mode | 700 |

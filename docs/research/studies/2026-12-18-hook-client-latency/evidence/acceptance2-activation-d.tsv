@@ -1,0 +1,9 @@
+case	status
+valid	200
+nokey	403
+wrongkey	403
+wronghost	403
+origin	403
+getmethod	405
+socket-mode	600
+socket-dir-mode	700

@@ -75,7 +75,9 @@ act_cleanup() { # always: disable and remove the units and the drop-in, reload, 
   rm -rf "${UDIR:?}/${PREFIX:?}-agent.service.d"
   svc daemon-reload >/dev/null 2>&1 || true
   svc reset-failed >/dev/null 2>&1 || true
-  rmdir "$RT/harness-hooks" 2>/dev/null || true
+  # the socket files outlive their units, and an agent started on demand after a failed activation outlives them too
+  rm -f "${RT:?}/harness-hooks/agent.sock" "${RT:?}/${PREFIX:?}/agent.sock"
+  rmdir "$RT/harness-hooks" "$RT/$PREFIX" 2>/dev/null || true
   { echo "# after cleanup: systemctl --user list-unit-files | grep harness"; svc list-unit-files 2>&1 | grep harness || echo "(empty)"; ls "$UDIR" 2>&1 | grep -i harness || echo "(no harness file in $UDIR)"; } | mask >"$WORK/act-cleanup.txt" 2>&1
 }
 
@@ -98,6 +100,8 @@ act_setup() {
   # the drop-in: the user manager starts the service with the sandbox's HOME and XDG dirs; the runtime dir stays the real one
   mkdir -p "$UDIR/$PREFIX-agent.service.d"
   cat >"$UDIR/$PREFIX-agent.service.d/test.conf" <<DROP
+[Unit]
+StartLimitIntervalSec=0
 [Service]
 Environment=HOME=$d/home
 Environment=XDG_CONFIG_HOME=$d/home/.config
@@ -105,8 +109,14 @@ Environment=XDG_DATA_HOME=$d/home/.local/share
 Environment=XDG_STATE_HOME=$d/home/.local/state
 Environment=HOOK_TOKEN_STORE=file
 DROP
+  # the HOOK_UNIT_PREFIX seam also renames the socket directory (%t/<prefix>/agent.sock), but the agent expects %t/harness-hooks/agent.sock:
+  # point the sandbox unit at the real path (no real agent uses it, checked above)
+  sed -i "s#%t/$PREFIX/agent.sock#%t/harness-hooks/agent.sock#" "$UDIR/$PREFIX-agent.socket"
   svc daemon-reload
-  svc stop "$PREFIX-agent.service" 2>/dev/null || true
+  svc stop "$PREFIX-agent.socket" "$PREFIX-relay.socket" "$PREFIX-agent.service" >/dev/null 2>&1 || true
+  rmdir "$RT/$PREFIX" 2>/dev/null || true
+  svc reset-failed >/dev/null 2>&1 || true
+  svc start "$PREFIX-agent.socket" "$PREFIX-relay.socket"
   {
     echo "# unit files written by install.sh (sandbox prefix $PREFIX)"
     for n in agent.socket relay.socket agent.service; do echo "## $PREFIX-$n"; cat "$UDIR/$PREFIX-$n"; done

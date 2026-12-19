@@ -1,0 +1,17 @@
+1	183.8	0	{}
+2	179.0	0	{}
+3	158.4	0	{}
+4	14.9	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+- Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
+5	14.9	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+- Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
+6	15.2	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+- Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
+7	15.8	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+- Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
+8	13.5	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+- Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
+9	15.5	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+- Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you
+10	14.6	0	{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Delegation rules (harness-hooks server):
+- Delegate to a subagent, model haiku (ask the user before using any other model), when: you only need the conclusion of a web/docs fetch or search; a task needs 3+ reads of files you

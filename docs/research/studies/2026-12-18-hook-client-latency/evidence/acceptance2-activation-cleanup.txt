@@ -1,0 +1,3 @@
+# after cleanup: systemctl --user list-unit-files | grep harness
+(empty)
+(no harness file in <home>/.config/systemd/user)
