@@ -846,7 +846,8 @@ describe("warming: hooks during the start-up refresh, by token endpoint delay", 
     const done = outcomes.filter((o) => o.real).map((o) => o.endAt);
     if (done.length > 0) return Math.min(...done);
     for (let i = 0; i < 60; i++) {
-      const probe = await httpTool(r, `${tag}-probe-${i}`, t0, "probe");
+      // a probe that meets a reset keep-alive connection (the host is busy) is sent again: only its answer matters here
+      const probe = await httpTool(r, `${tag}-probe-${i}`, t0, "probe").catch(() => httpTool(r, `${tag}-probe-${i}r`, t0, "probe"));
       if (probe.real) return probe.endAt;
       await Bun.sleep(40);
     }
