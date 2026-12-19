@@ -18,8 +18,11 @@ export const HookReason = {
   Warming: "warming",
 } as const;
 
-/** A hook that arrives while the start-up refresh runs waits at most this long (C9). */
-export const FIRST_HOOK_WAIT_MS = 100;
+/**
+ * A hook that arrives while the start-up refresh runs waits for it until this long after the refresh began (C9, W1), not this long after
+ * the hook arrived: under socket activation the hook has already waited for the agent to boot, and the two waits must not add up.
+ */
+export const FIRST_HOOK_WAIT_MS = 30;
 
 /** The file `harness-hooks status` and the agent share: the login is needed again (C9). Under `$XDG_STATE_HOME/harness-hooks/`. */
 export const LOGIN_NEEDED_FILE = "login-needed";
@@ -54,6 +57,10 @@ export const RELAY = {
   HeadLimitBytes: 16 * 1024,
   /** The whole header block must arrive within this long of its first byte (a client that drips it is cut). */
   HeadDeadlineMs: 10_000,
+  /** At most this many open connections: a flood from another user costs a refusal, not the agent's memory and CPU (F2). */
+  MaxConnections: 32,
+  /** The whole body must arrive within this long of its head (a client that drips it is cut, F3). */
+  BodyDeadlineMs: 30_000,
   PeerCheckOff: "off",
   ProcTcp: "/proc/net/tcp",
   ProcTcp6: "/proc/net/tcp6",

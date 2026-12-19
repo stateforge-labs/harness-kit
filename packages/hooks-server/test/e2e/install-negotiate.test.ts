@@ -44,10 +44,14 @@ interface Wanted {
   transport: string;
   row: string;
 }
-const claudeWants = (current: boolean, hasBinary: boolean): Record<string, Wanted> =>
+// F1: `http` only when the client reported a systemd user manager on Linux; otherwise the tool events use the binary.
+const claudeWants = (current: boolean, hasBinary: boolean, systemd: boolean): Record<string, Wanted> =>
   Object.fromEntries(
     EVENTS.map((event): [string, Wanted] => {
-      if (current && hasBinary) return [event, event === "SessionStart" ? { transport: "aot", row: "claude-sessionstart-aot" } : { transport: "http", row: "claude-tools-http" }];
+      if (current && hasBinary) {
+        if (event === "SessionStart") return [event, { transport: "aot", row: "claude-sessionstart-aot" }];
+        return [event, systemd ? { transport: "http", row: "claude-tools-http" } : { transport: "aot", row: "claude-tools-aot" }];
+      }
       return [event, { transport: "shim", row: "claude-shim" }];
     }),
   );
@@ -77,6 +81,7 @@ const OPENCODE = [
   ["1.19.0", true],
   ["1.18.29", false],
 ] as const;
+const MANAGERS = ["systemd", "none", undefined, "systemd", "launchd"] as const;
 const PLATFORM_CASES: Array<[string, string, string | null]> = [
   ...PLATFORM_LIST.map((p): [string, string, string | null] => [p.split("-")[0]!, p.split("-")[1]!, p]),
   ["freebsd", "x64", null],
@@ -113,12 +118,13 @@ describe("e2e: /install/manifest negotiation", () => {
         const [claude, claudeCurrent] = CLAUDE[i % CLAUDE.length]!;
         const [codex, codexCurrent] = CODEX[i % CODEX.length]!;
         for (const [opencode, opencodeCurrent] of OPENCODE) {
-          const res = await get(query({ os, arch, claude, codex, opencode }));
+          const manager = MANAGERS[cases % MANAGERS.length]!;
+          const res = await get(query({ os, arch, claude, codex, opencode, ...(manager === undefined ? {} : { manager }) }));
           expect(res.status).toBe(200);
           const doc = await manifestOf(res);
           const hasBinary = platform !== null;
           const want = {
-            claude: claudeWants(claudeCurrent, hasBinary),
+            claude: claudeWants(claudeCurrent, hasBinary, hasBinary && os === "linux" && manager === "systemd"),
             codex: codexWants(codexCurrent, hasBinary),
             opencode: opencodeWants(opencodeCurrent),
           };
@@ -170,8 +176,27 @@ describe("e2e: /install/manifest negotiation", () => {
     expect(arm.platform).toBeNull();
     expect(arm.harnesses.claude.events.PreToolUse.transport).toBe("shim");
     expect(arm.harnesses.claude.events.PreToolUse.reason).toContain("no client binary");
-    const x64 = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353" })));
+    const x64 = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353", manager: "systemd" })));
     expect(x64.harnesses.claude.events.PreToolUse.transport).toBe("http");
+  });
+
+  test("F1: the tool events use http only for a Linux client that reported a systemd user manager; the others get the binary", async () => {
+    const { get } = await serve();
+    const tool = async (q: Record<string, string>) => (await manifestOf(await get(query({ claude: "2.1.353", ...q })))).harnesses.claude.events.PreToolUse;
+    expect(await tool({ os: "linux", arch: "x64", manager: "systemd" })).toMatchObject({ transport: "http", row: "claude-tools-http" });
+    const others: Array<Record<string, string>> = [{ os: "linux", arch: "x64", manager: "none" }, { os: "linux", arch: "x64" }, { os: "darwin", arch: "arm64", manager: "systemd" }, { os: "linux", arch: "x64", manager: "launchd" }];
+    for (const q of others) {
+      const c = await tool(q);
+      expect([q, c.transport, c.row]).toEqual([q, "aot", "claude-tools-aot"]);
+      expect(c.reason).toContain("claude-tools-aot");
+    }
+    const doc = await manifestOf(await get(query({ os: "darwin", arch: "arm64", claude: "2.1.353", manager: "systemd" })));
+    expect(doc.activation).toBe("none");
+    const text = await (await get("manifest.txt?os=linux&arch=x64&claude=2.1.353&manager=none")).text();
+    expect(text.split("\n")).toContain("activation none");
+    expect(text.split("\n")).toContain("choice claude PreToolUse aot claude-tools-aot");
+    expect((await get("manifest?os=linux&arch=x64&manager=systemd&manager=none")).status).toBe(400);
+    expect((await get("manifest?os=linux&arch=x64&manager=SYSTEMD")).status).toBe(400);
   });
 
   test("a version below the matrix minimum says why", async () => {
@@ -211,7 +236,7 @@ describe("e2e: /install/manifest negotiation", () => {
 
   test("the text form is one record per line and says what the JSON says", async () => {
     const { get } = await serve();
-    const q = { os: "linux", arch: "arm64", claude: "2.1.353", codex: "0.177.3", opencode: "1.18.30" };
+    const q = { os: "linux", arch: "arm64", claude: "2.1.353", codex: "0.177.3", opencode: "1.18.30", manager: "systemd" };
     const json = await manifestOf(await get(query(q)));
     const res = await get(`manifest.txt?${new URLSearchParams(q)}`);
     expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
@@ -243,11 +268,12 @@ describe("e2e: /install/manifest negotiation", () => {
     expect(unknown.split("\n")).toContain("activation none");
   });
 
-  test("activation: systemd for Linux with a binary, none for darwin (on demand until tested on a Mac) and for no binary", async () => {
+  test("activation: systemd for Linux with a binary and a detected user manager, none for darwin (on demand until tested on a Mac) and for no binary", async () => {
     const { get } = await serve();
-    const activation = async (os: string, arch: string) => (await manifestOf(await get(query({ os, arch, claude: "2.1.353" })))).activation;
+    const activation = async (os: string, arch: string, manager = "systemd") => (await manifestOf(await get(query({ os, arch, claude: "2.1.353", manager })))).activation;
     expect(await activation("linux", "x64")).toBe("systemd");
     expect(await activation("linux", "arm64")).toBe("systemd");
+    expect(await activation("linux", "x64", "none")).toBe("none");
     expect(await activation("darwin", "arm64")).toBe("none");
     expect(await activation("darwin", "x64")).toBe("none");
     expect(await activation("freebsd", "x64")).toBe("none");
@@ -359,7 +385,7 @@ describe("e2e: /install/manifest negotiation", () => {
 
   test("the log line for a negotiation holds labels only", async () => {
     const { get, srv } = await serve();
-    await get(query({ os: "linux", arch: "x64", claude: "2.1.353", codex: "0.177.3" }));
+    await get(query({ os: "linux", arch: "x64", claude: "2.1.353", codex: "0.177.3", manager: "systemd" }));
     await get(`manifest?claude=bad`);
     const lines = await waitForLog(srv.logFile, 2);
     const ok = lines.find((l) => l.status === 200 && l.file === "manifest");

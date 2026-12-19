@@ -94,6 +94,13 @@ describe.skipIf(!LIVE)("e2e live: socket activation with the real systemctl --us
     expect(check.stdout).toContain(`ok: socket ${AGENT_SOCKET} is active`);
     expect(check.stdout).toContain(`ok: socket ${RELAY_SOCKET} is active`);
 
+    // The prefix seam moves the unit's socket to %t/<prefix>; point it at the path the sandboxed agent serves, and put the file back before --uninstall.
+    const agentSocketUnit = join(UNIT_DIR, AGENT_SOCKET);
+    const renderedSocketUnit = readFileSync(agentSocketUnit, "utf8");
+    writeFileSync(agentSocketUnit, renderedSocketUnit.replace(/^ListenStream=.*$/m, `ListenStream=${join(runtime, "harness-hooks", "agent.sock")}`), { mode: 0o600 });
+    expect(systemctl("daemon-reload").code).toBe(0);
+    expect(systemctl("restart", AGENT_SOCKET).code).toBe(0);
+
     let answer = "";
     const client = await Bun.connect({
       hostname: "127.0.0.1",
@@ -119,10 +126,13 @@ describe.skipIf(!LIVE)("e2e live: socket activation with the real systemctl --us
       if (!started) await Bun.sleep(100);
     }
     expect(started).not.toBe("");
-    // With the agent that serves inherited sockets (F1) the relay answers in HTTP: this request has no key, so 403.
-    if (answer.startsWith("HTTP/1.1")) expect(answer.startsWith("HTTP/1.1 403")).toBe(true);
+    // The agent serves the inherited sockets: this request has no key, so 403.
+    expect(answer.startsWith("HTTP/1.1 403")).toBe(true);
+    expect(systemctl("show", AGENT_SERVICE, "-p", "Result", "--value").out).toBe("success");
 
     rmSync(DROP_IN, { recursive: true, force: true });
+    writeFileSync(agentSocketUnit, renderedSocketUnit, { mode: 0o600 });
+    expect(systemctl("daemon-reload").code).toBe(0);
     const gone = await sh([join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], m.env);
     expect({ code: gone.code, stderr: gone.stderr }).toEqual({ code: 0, stderr: "" });
     for (const name of [AGENT_SOCKET, RELAY_SOCKET, AGENT_SERVICE]) expect(existsSync(join(UNIT_DIR, name))).toBe(false);

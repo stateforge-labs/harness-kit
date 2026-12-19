@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { emitter } from "../agent/emitter.ts";
+import { portOwner, readTcpTables } from "../agent/listener.ts";
 
 // The JSON work of install.sh, as commands: `harness-hooks install-helper <command> ...` (the binary) or `<node|bun> helper.mjs <command> ...`
 // (the runtime path). Output goes to stdout only where the command says so; a token or the relay key is never printed.
@@ -251,20 +252,41 @@ const socketUp = (sock: string): Promise<boolean> =>
     c.on("error", () => (clearTimeout(timer), resolve(false)));
   });
 
-// agent-stop <socket dir>: tells a running login agent to stop and waits (up to 30 s) until its socket stops answering. The next hook
-// starts an agent from the bundle that is current then. Never fails and never prints.
+const pidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+// agent-stop <socket dir>: tells a running login agent to stop and waits (up to 30 s) until that process has exited, by the pid in its reply.
+// A connect proves nothing under socket activation (it always succeeds and starts the service again), so only an agent that sends no pid
+// is waited for by connecting. Never fails and never prints. The next hook starts an agent from the bundle that is current then.
 async function agentStop(dir: string): Promise<void> {
   const sock = join(dir, SOCKET_NAME);
-  if (!(await socketUp(sock))) return;
-  await new Promise<void>((resolve) => {
+  const reply = await new Promise<string>((resolve) => {
+    let text = "";
     const c = createConnection(sock);
+    const timer = setTimeout(() => (c.destroy(), resolve(text)), STOP_REPLY_MS);
     c.on("connect", () => c.write('{"op":"stop"}\n'));
-    c.on("data", () => c.destroy());
-    c.on("close", () => resolve());
-    c.on("error", () => resolve());
-    setTimeout(() => (c.destroy(), resolve()), STOP_REPLY_MS);
+    c.on("data", (chunk) => (text += chunk.toString("utf8")));
+    c.on("close", () => (clearTimeout(timer), resolve(text)));
+    c.on("error", () => (clearTimeout(timer), resolve("")));
   });
+  if (reply === "") return;
+  let pid: unknown;
+  try {
+    pid = (JSON.parse(reply.split("\n")[0] ?? "") as { pid?: unknown }).pid;
+  } catch {
+    pid = undefined;
+  }
   const end = Date.now() + AGENT_STOP_WAIT_MS;
+  if (typeof pid === "number" && Number.isInteger(pid) && pid > 1) {
+    while (Date.now() < end && pidAlive(pid)) await sleep(POLL_MS);
+    return;
+  }
   while (Date.now() < end && (await socketUp(sock))) await sleep(POLL_MS);
 }
 
@@ -415,6 +437,7 @@ function claudeRender(argv: string[]): void {
   const pluginText = `${JSON.stringify({ ...pluginDoc, version }, null, 2)}\n`;
   // Built beside the target and moved in, so a reader never sees a half-written marketplace.
   // The tree is built in the temporary directory first and compared, so a run that changes nothing touches nothing.
+  removeStaleRenders(outDir as string);
   const fresh = mkdtempSync(join(tmpdir(), "harness-hooks-render-"));
   const next = `${outDir}.new.${process.pid}`;
   const old = `${outDir}.old.${process.pid}`;
@@ -431,6 +454,24 @@ function claudeRender(argv: string[]): void {
     out(version);
   } finally {
     rmSync(fresh, { recursive: true, force: true });
+  }
+}
+
+// A render that died between its renames leaves `<out>.new.<pid>` (it holds the relay key) or `<out>.old.<pid>`: removed when that pid is gone.
+function removeStaleRenders(outDir: string): void {
+  const dir = dirname(outDir);
+  if (!existsSync(dir)) return;
+  const base = basename(outDir);
+  for (const name of readdirSync(dir)) {
+    const match = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.(new|old)\\.([0-9]{1,10})$`).exec(name);
+    if (match === null || Number(match[2]) === process.pid) continue;
+    try {
+      process.kill(Number(match[2]), 0);
+      continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") continue;
+    }
+    rmSync(join(dir, name), { recursive: true, force: true });
   }
 }
 
@@ -456,26 +497,30 @@ function codexRender(argv: string[]): void {
 }
 
 // relay-key <file>: makes the relay key (32 random bytes as 64 lowercase hex and a newline, mode 0600) when the file is missing; keeps a valid one.
-// Prints `created` or `kept`, never the key.
+// The key is written to a temp file in the same directory and linked to its name, so a reader (or a crash) never meets a half-written key;
+// an empty file (left by an older run) is made again. Prints `created` or `kept`, never the key.
 function relayKey(file: string): void {
   mkdirSync(dirname(file), { recursive: true, mode: DIR_MODE });
-  let fd: number;
+  const existing = lstatSync(file, { throwIfNoEntry: false });
+  if (existing !== undefined && existing.isFile() && existing.size === 0 && (uid() === undefined || existing.uid === uid())) rmSync(file, { force: true });
+  const tmp = `${file}.tmp.${process.pid}`;
   try {
-    fd = openSync(file, "wx", FILE_MODE);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") return fail(`cannot create ${file}`);
-    const st = lstatSync(file);
-    if (!st.isFile() || (uid() !== undefined && st.uid !== uid()) || (st.mode & GROUP_OTHER_BITS) !== 0) return fail(`${file} must be a regular file of yours with mode 600`);
-    readRelayKey(file);
-    return out("kept");
-  }
-  try {
-    writeFileSync(fd, `${randomBytes(KEY_BYTES).toString("hex")}\n`);
+    rmSync(tmp, { force: true });
+    writeFileSync(tmp, `${randomBytes(KEY_BYTES).toString("hex")}\n`, { mode: FILE_MODE, flag: "wx" });
+    chmodSync(tmp, FILE_MODE);
+    try {
+      linkSync(tmp, file);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") return fail(`cannot create ${file}`);
+      const st = lstatSync(file);
+      if (!st.isFile() || (uid() !== undefined && st.uid !== uid()) || (st.mode & GROUP_OTHER_BITS) !== 0) return fail(`${file} must be a regular file of yours with mode 600`);
+      readRelayKey(file);
+      return out("kept");
+    }
+    out("created");
   } finally {
-    closeSync(fd);
+    rmSync(tmp, { force: true });
   }
-  chmodSync(file, FILE_MODE);
-  out("created");
 }
 
 const portFree = (port: number): Promise<boolean> =>
@@ -494,6 +539,13 @@ async function freePort(first: string, tries: string | undefined): Promise<void>
     if (await portFree(port)) return out(String(port));
   }
   fail(`no free port in ${start}-${Math.min(start + count - 1, PORT_MAX)}`);
+}
+
+// port-owner <port>: `none` when nobody listens on 127.0.0.1:<port>, `self` when only this user does, `other` when another uid does
+// (Linux: the TCP tables; elsewhere `none`).
+async function portOwnerCommand(port: string): Promise<void> {
+  const tables = process.platform === "linux" ? await readTcpTables() : [];
+  out(portOwner(tables, validPort(port)));
 }
 
 // units-render <state> <binary> <port|-> <out dir> [<unit prefix>]: the systemd user units (contract C10), files 0600, in <out dir> (made 0700).
@@ -607,6 +659,7 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "units-render": unitsRender(a); break;
       case "launchd-render": launchdRender(a); break;
       case "claude-unmerge": claudeUnmerge(a[0] ?? "", a[1] ?? "", a[2] === "-" ? undefined : a[2], a[3] === "check"); break;
+      case "port-owner": await portOwnerCommand(a[0] ?? ""); break;
       case "free-port": await freePort(a[0] ?? "", a[1]); break;
       default: fail("unknown install-helper command");
     }

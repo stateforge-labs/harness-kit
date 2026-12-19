@@ -36,9 +36,10 @@ DEFAULT_ENV_HEADERS='ENG_PROJECT=project,ENG_AGENT_ROLE=role'
 LOCK_WAIT_STEPS=300
 STALE_LOCK_MINUTES=5
 VERSION_TIMEOUT_S=5
-RELAY_PORT_BASE=41000
+# Below the Linux ephemeral range (32768+): 1000 user slots of 8 ports, so every port is below 28000.
+RELAY_PORT_BASE=20000
 RELAY_PORT_SPAN=8
-RELAY_PORT_USERS=2000
+RELAY_PORT_USERS=1000
 RELAY_PORT_MIN=1024
 RELAY_PORT_MAX=65535
 HTTP_NOT_FOUND=404
@@ -71,6 +72,9 @@ M_SERIAL=
 M_VERSION=
 M_PLATFORM=none
 M_ACTIVATION=none
+MANAGER=none
+FORCE_NO_MANAGER=0
+RELAY_WHY=
 RELAY_PORT=
 SHIM_NEEDED=1
 
@@ -185,9 +189,21 @@ safe_env_file() {
   return 0
 }
 
+# http://127.0.0.1 or http://localhost, then nothing, a path, or :<digits> and then nothing or a path (no userinfo, no query).
 is_loopback_url() {
   case $1 in
-    http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) return 0 ;;
+    http://127.0.0.1*) il_rest=${1#http://127.0.0.1} ;;
+    http://localhost*) il_rest=${1#http://localhost} ;;
+    *) return 1 ;;
+  esac
+  case $il_rest in
+    '' | /*) return 0 ;;
+    :*)
+      il_port=${il_rest#:}
+      il_port=${il_port%%/*}
+      case $il_port in '' | *[!0-9]*) return 1 ;; esac
+      [ "${#il_port}" -le 5 ]
+      return ;;
   esac
   return 1
 }
@@ -457,7 +473,26 @@ harness_version() {
   return 0
 }
 
-# QUERY=os=..&arch=..&claude=..: the selected harnesses with their versions, 0 for one whose version cannot be read (the server then chooses the shim).
+# The file the binary writes at SessionStart when the relay port is not held by this user's units (contract C11): the client then asks
+# for no `http` hook until someone removes it.
+relay_state_file() { printf '%s/harness-hooks/relay-untrusted' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+
+# MANAGER=systemd only when this is Linux, a user manager answers (detected, never typed), the relay port was not found taken, and no
+# earlier try with systemd failed. The server chooses `http` hooks only for systemd (F1).
+detect_manager() {
+  MANAGER=none
+  [ "$P_OS" = linux ] || return 0
+  if [ -e "$(relay_state_file)" ]; then
+    say "relay: $(relay_state_file) exists (the loopback port was not held by your units); the Claude tool hooks use the binary"
+    return 0
+  fi
+  if [ "$FORCE_NO_MANAGER" = 1 ]; then return 0; fi
+  detect_activation
+  if [ "$ACT" = systemd ]; then MANAGER=systemd; fi
+  return 0
+}
+
+# QUERY=os=..&arch=..&claude=..&manager=..: the selected harnesses with their versions, 0 for one whose version cannot be read (the server then chooses the shim).
 build_query() {
   QUERY="os=$P_OS&arch=$P_ARCH"
   for bq_h in claude codex opencode; do
@@ -465,6 +500,8 @@ build_query() {
     bq_v=$(harness_version "$bq_h")
     QUERY="$QUERY&$bq_h=${bq_v:-0}"
   done
+  detect_manager
+  QUERY="$QUERY&manager=$MANAGER"
 }
 
 private_tmp() {
@@ -537,6 +574,15 @@ agent_dir() {
 
 # Stops a running login agent after a swap and waits for it to go, so the next hook (or the login that follows) starts the agent of the new bundle.
 stop_agent() {
+  if have_unit_files && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    # The sockets stay: a connect would only start the service again, so nothing is probed. Stopped by its own `stop` op (it finishes a
+    # refresh in flight first), then the unit is stopped so its state is settled.
+    if systemctl --user is-active --quiet "$UNIT_PREFIX-agent.service" >/dev/null 2>&1; then
+      js agent-stop "$(agent_dir)" || true
+      systemctl --user stop "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
+    fi
+    return 0
+  fi
   js agent-stop "$(agent_dir)" || true
 }
 
@@ -693,7 +739,9 @@ prepare_relay() {
   js relay-key "$(relay_key_file)" >/dev/null || die "cannot make the relay key $(relay_key_file)"
   if [ -z "$RELAY_PORT" ]; then
     pr_start=$((RELAY_PORT_BASE + ($(id -u) % RELAY_PORT_USERS) * RELAY_PORT_SPAN))
-    RELAY_PORT=$(js free-port "$pr_start") || die "no free port from $pr_start for the relay"
+    # Test seam: tests on one host share one user slot of 8 ports, so a machine may start elsewhere in the range.
+    if [ "${HOOK_TEST_SEAMS:-}" = 1 ] && valid_port "${HOOK_RELAY_PORT_BASE:-}"; then pr_start=$HOOK_RELAY_PORT_BASE; fi
+    RELAY_PORT=$(js free-port "$pr_start" "$RELAY_PORT_SPAN") || die "no free port from $pr_start for the relay"
   fi
 }
 
@@ -806,10 +854,11 @@ write_client_env() {
     if [ "$SHIM_NEEDED" = 1 ]; then printf 'HOOK_RUNTIME=%s\n' "$RT"; fi
     if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
     if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
+    if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\n'; fi
     if [ -f "$CLIENT_ENV" ]; then
       while IFS= read -r we_line || [ -n "$we_line" ]; do
         case $we_line in
-          HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | HOOK_BIN=* | HOOK_RELAY_PORT=* | '# written by harness-hooks'*) ;;
+          HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | HOOK_BIN=* | HOOK_RELAY_PORT=* | HOOK_RELAY_HTTP=* | '# written by harness-hooks'*) ;;
           *) printf '%s\n' "$we_line" ;;
         esac
       done <"$CLIENT_ENV"
@@ -851,6 +900,9 @@ render_all() {
   if wants claude; then render_claude; fi
   write_client_env
 }
+
+# Whether the installed manifest gives a Claude event the `http` transport (a hook that posts the relay key to the loopback port).
+claude_uses_http() { grep -q '^choice claude [A-Za-z]* http ' "$(current_manifest)"; }
 
 # Whether this bundle's hooks need the runtime: a platform without a binary, or an event that stays on the shim.
 shim_needed() { # <manifest.txt>
@@ -933,7 +985,12 @@ remove_units() {
   fi
   for ru_n in $(unit_files); do rm -f "$(systemd_dir)"/"${ru_n:?}"; done
   rm -f "$(launchd_dir)"/"${LAUNCHD_LABEL:?}".plist
-  if [ "$ACT" = systemd ]; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
+  if [ "$ACT" = systemd ]; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    # A unit that ended failed stays listed after its file is gone until its state is reset.
+    # shellcheck disable=SC2046
+    systemctl --user reset-failed $(unit_files) >/dev/null 2>&1 || true
+  fi
   say "units: removed"
 }
 
@@ -946,8 +1003,13 @@ apply_units() { # <systemd|launchd>
       # shellcheck disable=SC2046
       systemctl --user stop $(unit_sockets) "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
     fi
+    if [ -f "$TMP/units/$UNIT_PREFIX-relay.socket" ] && [ -n "$RELAY_PORT" ] && [ "$(js port-owner "$RELAY_PORT" 2>/dev/null)" != none ]; then
+      warn "the relay port $RELAY_PORT is already held by another process"
+      au_ok=0
+    fi
     mkdir -p "$(systemd_dir)"
     for au_n in $(unit_files); do
+      [ "$au_ok" = 1 ] || break
       if [ -f "$TMP/units/$au_n" ]; then put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0; else rm -f "$(systemd_dir)"/"${au_n:?}"; fi
     done
     if [ "$au_ok" = 1 ]; then systemctl --user daemon-reload >/dev/null 2>&1 || au_ok=0; fi
@@ -970,6 +1032,17 @@ apply_units() { # <systemd|launchd>
   fi
   warn "could not enable the $1 units; the agent starts on demand"
   remove_units
+}
+
+# 0 when this user's socket unit holds the relay port and no other user owns it. RELAY_WHY says why not. Only the units' own listener may
+# receive the key an `http` hook sends: Claude Code does not authenticate the server (F1).
+relay_ready() {
+  RELAY_WHY=
+  if [ "$M_ACTIVATION" != systemd ] || [ -z "$RELAY_PORT" ]; then RELAY_WHY="no user manager holds the relay port"; return 1; fi
+  if [ ! -f "$(systemd_dir)/$UNIT_PREFIX-relay.socket" ]; then RELAY_WHY="the relay socket unit is not installed"; return 1; fi
+  if ! systemctl --user is-active --quiet "$UNIT_PREFIX-relay.socket" >/dev/null 2>&1; then RELAY_WHY="the relay socket unit is not active"; return 1; fi
+  if [ "$(js port-owner "$RELAY_PORT" 2>/dev/null)" = other ]; then RELAY_WHY="the relay port $RELAY_PORT belongs to another user"; return 1; fi
+  return 0
 }
 
 # After the files of a run are written: the units follow the installed binary and the relay port. Nothing changed, nothing called.
@@ -1070,6 +1143,119 @@ stage_files() {
 
 # ---------------------------------------------------------------- install, refresh
 
+SYNC_BIN=0
+STAGED=1
+
+# Makes <to> hold what <from> holds: each file by a temp file and a rename (a running binary is replaced, never half-written), then the
+# files that are gone from <from> removed. Sets SYNC_BIN=1 when bin/harness-hooks changed.
+sync_tree() { # <from> <to>
+  (cd "$1" && find . -type f | sed 's|^\./||' | sort) >"$TMP/sync.new"
+  (cd "$2" && find . -type f | sed 's|^\./||' | sort) >"$TMP/sync.old"
+  while IFS= read -r sy_p; do
+    mkdir -p "$2/$(dirname "$sy_p")"
+    if [ -f "$2/$sy_p" ] && [ ! -L "$2/$sy_p" ] && cmp -s "$1/$sy_p" "$2/$sy_p"; then continue; fi
+    if [ -x "$1/$sy_p" ]; then sy_mode=755; else sy_mode=644; fi
+    put_file "$1/$sy_p" "$2/$sy_p" "$sy_mode" || return 1
+    if [ "$sy_p" = bin/harness-hooks ]; then SYNC_BIN=1; fi
+  done <"$TMP/sync.new"
+  while IFS= read -r sy_p; do
+    grep -qxF -- "$sy_p" "$TMP/sync.new" || rm -f "${2:?}/$sy_p"
+  done <"$TMP/sync.old"
+  find "$2" -depth -type d -empty -exec rmdir {} + 2>/dev/null || true
+}
+
+# Stage, swap, render, wire and set up the units for the manifest that was negotiated.
+install_pass() {
+  # Everything is verified in a private temporary directory first; state is written only after it all checks out.
+  st_rc=0
+  CUR=$(installed_serial) || CUR=
+  if [ -n "$CUR" ] && [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$CUR" "$TMP/tree.txt" "$TMP/manifest.txt"; then
+    # The installed bundle is this manifest, file for file: nothing is downloaded (the daily refresh costs one manifest request).
+    mkdir "$TMP/stage"
+    STAGED=0
+  else
+    STAGED=1
+    stage_files || st_rc=$?
+  fi
+  if [ "$st_rc" = 2 ]; then
+    warn "the binary for $M_PLATFORM does not run on this machine; using the shim"
+    rm -rf "${TMP:?}/stage"
+    P_OS=unknown; P_ARCH=unknown
+    negotiate
+    STAGED=1
+    stage_files || die "cannot stage the bundle. Nothing was written."
+  fi
+
+  CUR=$(installed_serial) || CUR=
+  SWAPPED=0
+  if [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$M_SERIAL" "$TMP/tree.txt" "$TMP/manifest.txt"; then
+    # Nothing to write for the version itself: no lock, no directory touched.
+    say "version $M_SERIAL: unchanged"
+  else
+    if ! lock_acquire "$( [ "$REFRESH" = 1 ] && echo 0 || echo "$LOCK_WAIT_STEPS" )"; then
+      if [ "$REFRESH" = 1 ]; then say "refresh: another install or refresh holds the lock; skipped"; exit 0; fi
+      die "another install holds $STATE/lock. Nothing was written."
+    fi
+
+    CUR=$(installed_serial) || CUR=
+    if [ -n "$CUR" ] && [ "$M_SERIAL" -lt "$CUR" ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
+      die "the installed serial moved to $CUR while this run was verifying. Nothing was written."
+    fi
+
+    mkdir -p "$STATE/versions"
+    rm -rf "${STATE:?}"/versions/.stage-*
+    target=$STATE/versions/$M_SERIAL
+    SWAPPED=0
+    if [ -d "$target" ] && tree_matches "$target" "$TMP/tree.txt" "$TMP/manifest.txt"; then
+      say "version $M_SERIAL: unchanged"
+    else
+      [ "$STAGED" = 1 ] || die "the installed bundle changed while this run was checking it. Nothing was written."
+      if [ -d "$target" ]; then
+        # The same serial with another manifest (a harness was upgraded): replaced file by file, each by a rename, so `current/bin`
+        # never goes missing while a hook runs. A new binary makes the running agent stale, so it is stopped like after a swap.
+        SYNC_BIN=0
+        sync_tree "$TMP/stage" "$target" || die "cannot update $target"
+        if [ "$SYNC_BIN" = 1 ]; then SWAPPED=1; fi
+      else
+        STAGE_DIR=$STATE/versions/.stage-$$
+        cp -R "$TMP/stage" "$STAGE_DIR"
+        mv "$STAGE_DIR" "$target"
+        STAGE_DIR=
+      fi
+      say "version $M_SERIAL: wrote $target"
+    fi
+    if [ "$CUR" != "$M_SERIAL" ]; then
+      if [ -n "$CUR" ]; then link_swap previous "versions/$CUR"; fi
+      link_swap current "versions/$M_SERIAL"
+      SWAPPED=1
+      say "current: now serial $M_SERIAL${CUR:+ (previous: $CUR)}"
+    fi
+    # keep the current and the previous version only
+    keep_a=$(readlink "$STATE/current" 2>/dev/null || true)
+    keep_b=$(readlink "$STATE/previous" 2>/dev/null || true)
+    for v in "$STATE"/versions/*; do
+      [ -d "$v" ] || continue
+      case "versions/$(basename "$v")" in "$keep_a" | "$keep_b") ;; *) rm -rf "${v:?}" ;; esac
+    done
+
+  fi
+  # From here the installed bundle is the one that runs (its helper, its template, its manifest).
+  use_installed_helper || die "the installed bundle has no install helper"
+  CLAUDE_CHANGED=0
+  render_all
+  record_file harnesses "$SEL"
+  record_file negotiated "$QUERY"
+  if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
+  rm -f "${STATE:?}"/no-runtime
+
+  if wants codex; then wire_codex; fi
+  if wants opencode; then wire_opencode; fi
+  if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
+  lock_release
+  if [ "$SWAPPED" = 1 ]; then stop_agent; fi
+  manage_units
+}
+
 do_install() {
   if [ "$REFRESH" = 1 ]; then
     if ! installed_serial >/dev/null; then say "refresh: nothing is installed; skipped"; exit 0; fi
@@ -1086,7 +1272,7 @@ do_install() {
     [ -n "$URL" ] || die "--url is required"
     [ -n "$ISSUER" ] || die "--issuer is required (the OIDC issuer URL, for example https://<authentik>/application/o/mcp-gateway/)"
     [ -n "$CLIENT_ID" ] || CLIENT_ID=$DEFAULT_CLIENT_ID
-    case $ISSUER$CLIENT_ID in *[!A-Za-z0-9._~:/%+@-]*) die "--issuer and --client-id have characters this script does not accept" ;; esac
+    case $ISSUER$CLIENT_ID in *[!A-Za-z0-9._~:/%+-]*) die "--issuer and --client-id have characters this script does not accept" ;; esac
     case $ISSUER in
       https://*) ;;
       *) is_loopback_url "$ISSUER" || die "--issuer must be https (http is only for 127.0.0.1 and localhost)" ;;
@@ -1125,78 +1311,20 @@ do_install() {
     return 0
   fi
 
-  # Everything is verified in a private temporary directory first; state is written only after it all checks out.
-  st_rc=0
-  stage_files || st_rc=$?
-  if [ "$st_rc" = 2 ]; then
-    warn "the binary for $M_PLATFORM does not run on this machine; using the shim"
+  install_pass
+  # `http` hooks post the relay key to a loopback port: only the units' own listener may hold it. Otherwise ask again without a user manager
+  # (the tool events then use the binary) and render again.
+  if wants claude && claude_uses_http && ! relay_ready; then
+    warn "the Claude tool hooks cannot use http: $RELAY_WHY; using the binary for them"
+    p1_swapped=$SWAPPED; p1_cur=$CUR
+    FORCE_NO_MANAGER=1
     rm -rf "${TMP:?}/stage"
-    P_OS=unknown; P_ARCH=unknown
     negotiate
-    stage_files || die "cannot stage the bundle. Nothing was written."
+    install_pass
+    if claude_uses_http; then warn "the server chose http again; the hooks stay as rendered"; fi
+    if [ "$p1_swapped" = 1 ]; then SWAPPED=1; fi
+    CUR=$p1_cur
   fi
-
-  CUR=$(installed_serial) || CUR=
-  SWAPPED=0
-  if [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$M_SERIAL" "$TMP/tree.txt" "$TMP/manifest.txt"; then
-    # Nothing to write for the version itself: no lock, no directory touched.
-    say "version $M_SERIAL: unchanged"
-  else
-    if ! lock_acquire "$( [ "$REFRESH" = 1 ] && echo 0 || echo "$LOCK_WAIT_STEPS" )"; then
-      if [ "$REFRESH" = 1 ]; then say "refresh: another install or refresh holds the lock; skipped"; exit 0; fi
-      die "another install holds $STATE/lock. Nothing was written."
-    fi
-
-    CUR=$(installed_serial) || CUR=
-    if [ -n "$CUR" ] && [ "$M_SERIAL" -lt "$CUR" ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
-      die "the installed serial moved to $CUR while this run was verifying. Nothing was written."
-    fi
-
-    mkdir -p "$STATE/versions"
-    rm -rf "${STATE:?}"/versions/.stage-*
-    target=$STATE/versions/$M_SERIAL
-    SWAPPED=0
-    if [ -d "$target" ] && tree_matches "$target" "$TMP/tree.txt" "$TMP/manifest.txt"; then
-      say "version $M_SERIAL: unchanged"
-    else
-      STAGE_DIR=$STATE/versions/.stage-$$
-      cp -R "$TMP/stage" "$STAGE_DIR"
-      if [ -d "$target" ]; then mv "$target" "$STATE/versions/.old-$$"; fi
-      mv "$STAGE_DIR" "$target"
-      STAGE_DIR=
-      rm -rf "${STATE:?}"/versions/.old-$$
-      say "version $M_SERIAL: wrote $target"
-    fi
-    if [ "$CUR" != "$M_SERIAL" ]; then
-      if [ -n "$CUR" ]; then link_swap previous "versions/$CUR"; fi
-      link_swap current "versions/$M_SERIAL"
-      SWAPPED=1
-      say "current: now serial $M_SERIAL${CUR:+ (previous: $CUR)}"
-    fi
-    # keep the current and the previous version only
-    keep_a=$(readlink "$STATE/current" 2>/dev/null || true)
-    keep_b=$(readlink "$STATE/previous" 2>/dev/null || true)
-    for v in "$STATE"/versions/*; do
-      [ -d "$v" ] || continue
-      case "versions/$(basename "$v")" in "$keep_a" | "$keep_b") ;; *) rm -rf "${v:?}" ;; esac
-    done
-
-  fi
-  # From here the installed bundle is the one that runs (its helper, its template, its manifest).
-  use_installed_helper || die "the installed bundle has no install helper"
-  CLAUDE_CHANGED=0
-  render_all
-  record_file harnesses "$SEL"
-  record_file negotiated "$QUERY"
-  if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
-  rm -f "${STATE:?}"/no-runtime
-
-  if wants codex; then wire_codex; fi
-  if wants opencode; then wire_opencode; fi
-  if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
-  lock_release
-  if [ "$SWAPPED" = 1 ]; then stop_agent; fi
-  manage_units
   if [ "$REFRESH" != 1 ]; then
     link_cli
     import_login
@@ -1235,6 +1363,12 @@ do_rollback() {
   load_installed_manifest "$STATE/$prev" || die "the previous manifest is not valid"
   tree_matches "$STATE/$prev" "$TMP/tree.txt" || die "the previous version does not match its manifest. Nothing was changed."
   CUR=$(installed_serial) || die "nothing is installed"
+  # A bundle whose hooks run on the shim needs node or bun; a binary-only host that has neither cannot go back to one.
+  rb_man=$STATE/$prev/manifest.txt
+  [ -f "$rb_man" ] || rb_man=$TMP/installed-manifest.txt
+  if shim_needed "$rb_man" && [ -z "$RT" ] && ! find_runtime; then
+    die "the previous version runs its hooks on the shim, which needs node 22+ or bun, and neither is on PATH. Nothing was changed."
+  fi
   if [ "$APPLY" != 1 ]; then
     say "would roll back: current serial $CUR -> $prev (serial $M_SERIAL). Re-run with --apply."
     return 0

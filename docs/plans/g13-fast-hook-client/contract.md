@@ -134,13 +134,13 @@ export interface CapabilityRow {
   latency: { p50Ms: number; p95Ms: number; kind: "measured" | "derived"; study: string };
 }
 export const MATRIX: readonly CapabilityRow[];
-export function choose(input: { platform: string | null; versions: Partial<Record<"claude" | "codex" | "opencode", string>> }):
+export function choose(input: { platform: string | null; activation: "systemd" | "none"; versions: Partial<Record<"claude" | "codex" | "opencode", string>> }):
   Record<string, { version: string; events: Record<string, { transport: Transport; row: string; reason: string }> }>;
 ```
 
 Rows are in order of preference; the first row whose harness, event and `minVersion` match and whose transport is possible wins
 (`http` and `aot` need a platform binary; `shim` is always possible; `plugin` is OpenCode only). Rows for the eng event set (study
-F10): Claude `SubagentStart|PreToolUse|PostToolUse|SubagentStop` -> `http`, Claude `SessionStart` -> `aot`, Codex all eng events ->
+F10): Claude `SubagentStart|PreToolUse|PostToolUse|SubagentStop` -> `http` (only with activation `systemd`), then `claude-tools-aot` (the binary in exec form, as SessionStart; latency derived from the Codex aot numbers), Claude `SessionStart` -> `aot`, Codex all eng events ->
 `aot`, OpenCode -> `plugin`, and `shim` rows for every harness and event as the last resort. `minVersion` = the checked version until
 an older one is checked.
 
@@ -157,7 +157,7 @@ an older one is checked.
 - Codex: `$CODEX_HOME/hooks.json` with `aot` -> `"<STATE>/current/bin/harness-hooks hook codex <Event>"`, `shim` -> today's command.
 - OpenCode: unchanged.
 - Key: made once with the binary's `install-helper relay-key` (or `/dev/urandom` + `od` when no binary) if missing; never printed.
-- Port: `HOOK_RELAY_PORT` kept if set; else the first free port from `41000 + (uid % 2000) * 8` upward, checked with
+- Port: `HOOK_RELAY_PORT` kept if set; else the first free port from `20000 + (uid % 1000) * 8` (at most 8 tries, every port below 28000, under the Linux ephemeral range), checked with
   `install-helper free-port` (binary path only).
 - Records `$STATE/negotiated` (the query string sent). `--refresh` detects versions again; a changed query or a new serial applies.
 - After a swap the agent is stopped (as today), so the next hook starts the new binary's agent. The shim and the OpenCode plugin start
@@ -215,7 +215,7 @@ inside the 150 ms cold budget.
 
 - The device logs in once (`harness-hooks login`, G12 device flow). Whenever the agent starts with a stored login it begins the
   refresh at once (keyring, else the 0600 file, as G12).
-- A hook that arrives while that refresh runs waits at most `FIRST_HOOK_WAIT_MS` (100) from its arrival; then it gets the fallback
+- A hook that arrives while that refresh runs waits until `FIRST_HOOK_WAIT_MS` (30, as built: W1) after the refresh began, not after the hook arrived; then it gets the fallback
   answer (`{}`, reason `warming`, no notice) and the refresh goes on; later hooks use the token.
 - No stored login, the refresh token refused (`invalid_grant`, expired, rotated away), or the keyring unreadable with no file: the
   agent cannot run a device flow (no terminal). It answers `not_logged_in` with `definitive`, writes `$XDG_STATE_HOME/harness-hooks/login-needed`
@@ -260,3 +260,37 @@ inside the 150 ms cold budget.
   and the login-needed state are the same. The agent bundle run by node (the shim path on a Node runtime) keeps a `node:net` listener
   (`listen-node.ts`) because node cannot take an inherited fd; the compiled binary and Bun use `Bun.listen` only. An inherited op-socket
   fd that fails validation makes the agent exit 1 with the reason on stderr (the service manager logs it; hooks fail open).
+
+### C12. Review fix F1: `http` hooks need a listener that is ours (2026-12-19)
+
+- The text and JSON manifest query gain `manager=systemd|none`. `install.sh` sends what it detected (`systemctl --user show-environment` answers, Linux),
+  never a typed value; a missing value is `none`. `chooseActivation(platform, manager)` is `systemd` only for a `linux-*` platform with a binary and
+  `manager=systemd`. `choose()` takes the activation; the `claude-tools-http` row fits only then; `claude-tools-aot` follows it.
+- After the units are written, `install.sh` renders an `http` hook only when the relay socket unit is installed and active and the owner of the port in
+  `/proc/net/tcp(6)` is this user (`install-helper port-owner`). A port that another process already holds fails the units; any failure ends in a new negotiation
+  with `manager=none` and a printed reason, never in an `http` hook.
+- `client.env` gains `HOOK_RELAY_HTTP=1` when a Claude event uses `http`. At every Claude `SessionStart` the binary reads the TCP tables; a missing or foreign
+  listener gives one notice per session (the once-per-session stamp), replaces the relay key, writes `$XDG_STATE_HOME/harness-hooks/relay-untrusted` (0600,
+  reason and time) and removes the refresh stamps. While that file exists `install.sh` sends `manager=none`. The file is removed by hand.
+- Open gap: while the socket unit is down and a Claude session of the same user still posts to the port, another user can bind it until the next `SessionStart`.
+  A listener of the same uid is not detected. The relay key file is replaced by a rename, so the agent that reads it at start sees the new key at its next start.
+
+### C13. Review fixes, other findings (2026-12-19)
+
+- C1 addendum: op `hook` may carry `"failClosed":true` (the client's `HOOK_SHIM_FAIL=closed`; the relay sets it from the agent's own setting). While the start-up
+  refresh runs, such a hook waits for the token up to the hook timeout and is denied only if it is still missing; others get `{}` after `FIRST_HOOK_WAIT_MS`.
+- The `stop` reply is `{"ok":true,"pid":<n>}`. Stopping waits for that process to exit (an agent that sends no pid is waited for by connecting). `install.sh` stops
+  the service with `systemctl --user stop` when the units exist, and leaves the sockets.
+- Relay: at most 32 open connections; one read of `/proc/net/tcp(6)` is shared for 5 ms (a miss in a shared read is read again once); the body has 30 s from the
+  end of its head; the chunks of a body are joined once. Shutdown stops accepting, waits up to 2 s for requests in flight, then closes.
+- `hook` always exits 0 (a bad harness name prints the usage line and answers `{}`); stdin is read inside the deadline; the locks the process holds are removed when the
+  deadline wins. The direct call does not follow redirects (a 3xx fails open).
+- `install.sh`: a same-serial update replaces the files one by one by rename; a refresh whose manifest equals the installed one downloads nothing; a rollback to a
+  bundle that runs on the shim is refused before the swap when no node or bun is on PATH; the relay key is made by temp file and `link`, an empty key file is made again;
+  `<out>.new.<pid>` and `<out>.old.<pid>` of a render whose pid is gone are removed at the next render. The issuer charset has no `@`; the loopback test accepts only
+  `http://127.0.0.1` or `http://localhost` with an optional `:<digits>` and a path.
+- Not changed, open: F7 (the relay key copied into Claude Code's plugin cache), F8 (an unsigned manifest), m9 (a binary replaced on disk after load).
+- C9 as built, W1 (a design choice, not an owner decision): the fail-open wait of a first hook is anchored at the start of the agent's refresh, not at the hook's
+  arrival. Measured with systemd activation and a 335 ms token endpoint, an anchor at arrival gave p50 174 ms (boot 60-75 ms plus the 100 ms wait) against the
+  150 ms cold target; `FIRST_HOOK_WAIT_MS` is 30, so an activating hook ends about 105-135 ms after it began on that host. A hook that arrives later than
+  30 ms after the refresh began gets `{}` at once while the refresh still runs. Fail closed is unchanged (wait up to the hook timeout, then deny).

@@ -14,6 +14,7 @@ import { clientVersion } from "../../src/env.ts";
 import type { AgentSettings } from "../shim/agent-files.ts";
 import { DIRECT_LOCK_NAME, DIRECT_LOCK_POLL_MS, HTTP_FORBIDDEN, HTTP_OK, HTTP_UNAUTHORIZED } from "./constants.ts";
 import { HookFailure } from "./hook.ts";
+import { dropLock, holdLock } from "./held-locks.ts";
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -41,6 +42,7 @@ async function storedLoginToken(agent: AgentSettings, deadline: number): Promise
     if (Date.now() >= deadline) throw new HookFailure("timeout");
     await sleep(DIRECT_LOCK_POLL_MS);
   }
+  holdLock(lock);
   try {
     const stored = await store.load(settings.issuer).catch(() => undefined);
     if (stored === undefined) throw new HookFailure("no stored login", noLoginNotice({ reason: "not_logged_in" }));
@@ -58,6 +60,7 @@ async function storedLoginToken(agent: AgentSettings, deadline: number): Promise
     }
   } finally {
     await releaseLock(lock);
+    dropLock(lock);
   }
 }
 
@@ -84,7 +87,7 @@ export async function directHook(harness: string, body: string, env: ShimEnv, ag
   const { headers, helper } = await within(requestHeaders(env, agent, deadline), deadline);
   let res: Response;
   try {
-    res = await fetch(`${env.url}/hook/${harness}`, { method: "POST", headers, body, signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) });
+    res = await fetch(`${env.url}/hook/${harness}`, { method: "POST", headers, body, redirect: "manual", signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) });
   } catch (err) {
     throw new HookFailure(err instanceof Error && err.name === TIMEOUT_ERROR_NAME ? "timeout" : "server unreachable");
   }

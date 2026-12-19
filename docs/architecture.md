@@ -464,7 +464,7 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
   `{"issuer","client_id","refresh_token"}`. `HOOK_TOKEN_STORE=file|keyring` forces one. On macOS the secret goes to `security -i` on stdin, never argv.
 - **Socket protocol** (one newline-delimited JSON request per connection): `token` returns `{"ok":true,"authorization":"Bearer <jwt>","exp"}`
   or `{"ok":false,"reason":"not_logged_in"|"refresh_failed"}`; `status` returns the user and `exp`; `set` takes the tokens from a login;
-  `forget` drops the access token, so the next `token` refreshes (the shim sends it after a 401 or 403); `stop` exits the agent; `hook` (G13)
+  `forget` drops the access token, so the next `token` refreshes (the shim sends it after a 401 or 403); `stop` exits the agent (the reply carries its `pid`; callers wait for that process to exit, never for the socket to stop answering, because under socket activation a connect always succeeds and starts the service again; on shutdown the agent stops accepting and lets the requests in flight finish, up to 2 s); `hook` (G13)
   relays one hook: `{"op":"hook","harness","body","headers"}` goes in (one line up to 8 MiB; the other ops keep 64 KiB), the agent posts
   `POST <HOOK_URL>/hook/<harness>` with the fresh token over one kept-alive connection, and `{"ok":true,"status","body"}` or
   `{"ok":false,"reason"}` comes back. Only `x-hook-*` claim headers with a safe value are forwarded. The agent never sends the token to a URL
@@ -475,7 +475,7 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
   `Origin` header. On Linux the peer's uid is read once per connection from `/proc/net/tcp` and `/proc/net/tcp6`, and a connection from another
   user is closed; other systems rely on the key. The body limit is 8 MiB. Whatever goes wrong upstream, the answer is 200 with the fallback
   (`{}`, or fail-closed when configured), because a non-2xx would show as a hook error in Claude Code; the login notice goes out as `systemMessage`,
-  once per session. With no port, a bad key file or a port in use, there is no listener and `harness-hooks status` says why. The token never
+  once per session. At most 32 connections stay open (the rest are closed at once), one read of the TCP tables serves the connections of a few ms, and a body must be complete 30 s after its head. With `HOOK_SHIM_FAIL=closed` the first hook after a start waits for the first refresh up to the hook timeout, otherwise it gets `{}` 30 ms after the agent began its refresh (not after the hook arrived: under socket activation the hook has already waited for the agent to boot). With no port, a bad key file or a port in use, there is no listener and `harness-hooks status` says why. The token never
   reaches the hook file or the harness: the file holds the relay key, which is useless without a process running as the user on that host.
 - **Shim order**: `HOOK_HEADERS_HELPER` from the process environment if set (developer install only); else the agent; else a static
   `HOOK_TOKEN` only in the loopback developer setup. With no token the hook answers its fallback and shows one notice per harness session
@@ -553,7 +553,7 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   It also renders what depends on the transports and the key, outside the bundle: `$STATE/rendered/claude-marketplace/` (directory 0700, files
   0600; plugin version `<bundle version>-<12 hex of the sha256 of hooks.json>`), `$CODEX_HOME/hooks.json` and the OpenCode files. It makes
   `$CONF/relay.key` once (64 hex characters, 0600, never printed), picks `HOOK_RELAY_PORT` (kept if set, else the first free port from
-  `41000 + (uid % 2000) * 8` upward) and records the query it sent in `$STATE/negotiated`. A Claude settings entry that is exactly what a pre-G13
+  `20000 + (uid % 1000) * 8` upward, at most 8 ports, always below the Linux ephemeral range) and records the query it sent in `$STATE/negotiated`. A Claude settings entry that is exactly what a pre-G13
   install wrote (`$STATE/current/claude-marketplace`) moves to the rendered marketplace; any other `harness-hooks` entry is left alone and the block is printed.
 - **Client config** (`$CONF/client.env`, `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks/`, override `HOOK_CLIENT_ENV`): lines `KEY=value`,
   never sourced and never shell-expanded. The keys read are `HOOK_URL`, `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`, `HOOK_AUTH_SCOPE`,
@@ -591,17 +591,28 @@ work into one long-lived agent and one compiled client (study `docs/research/stu
 **The matrix** (`packages/hooks/src/capabilities/matrix.ts`, exported as `MATRIX` and `choose`) is the one place for harness facts. A row is one harness, a set of
 events and a transport, with its minimum and checked version, its doc source and access date, how the token gets in, what the harness does on failure and the
 measured or derived latency. `choose` takes the platform and the harness versions and, per event, returns the first row (in order of preference) whose version fits and whose
-transport is possible: `http` and `aot` need a binary for the platform, `shim` always works, `plugin` is OpenCode's.
+transport is possible: `http` and `aot` need a binary for the platform, `http` also needs the client to report a systemd user manager (`manager=systemd` in the
+query, detected by `install.sh`), `shim` always works, `plugin` is OpenCode's. Claude Code does not authenticate an http hook's server, so the key header may
+go only to a port that the user's own socket unit holds; macOS and a Linux client without a user manager get `aot` (`claude-tools-aot`) for the tool events.
 
 | Harness | Events | Transport | Failure |
 | --- | --- | --- | --- |
-| Claude Code (2.1.353 checked) | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http` to the agent's loopback listener, `timeout` 5 | non-blocking, fails open |
+| Claude Code (2.1.353 checked) | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http` to the agent's loopback listener, `timeout` 5 (only with a systemd user manager) | non-blocking, fails open |
+| Claude Code | the same four events without a user manager | `aot`, as `SessionStart` | exit 0 with `{}` |
 | Claude Code | `SessionStart` | `aot`: `harness-hooks hook claude SessionStart` (exec form, no shell) | exit 0 with `{}` |
 | Codex (0.177.4 checked) | every eng event | `aot` | exit 0 with `{}` |
 | OpenCode (1.18.30 checked) | plugin hooks | `plugin`, in process, unchanged | the plugin returns null |
 | every harness | every event | `shim`: the last resort for an unknown platform or a version older than the rows | `{}`, or fail-closed with `HOOK_SHIM_FAIL=closed` |
 
-**The route.** `GET /install/manifest?os=<linux|darwin>&arch=<x64|arm64>&claude=<v>&codex=<v>&opencode=<v>` (JSON, `schema: 2`) and `GET /install/manifest.txt?...`
+**Who may hold the relay port.** `install.sh` renders an `http` hook only when the relay socket unit is active and the owner uid of the port in
+`/proc/net/tcp` and `tcp6` is this user (else it asks again with `manager=none` and says why). At every Claude `SessionStart` the binary reads the same tables
+(started with the hook, awaited after it); a missing listener or another uid's listener gives one notice per session, replaces the relay key, writes
+`$XDG_STATE_HOME/harness-hooks/relay-untrusted` and makes the refresh due, which then negotiates `manager=none` (the file stays until it is removed).
+**The gap that remains:** the socket unit is down (a logout without linger, or before the user manager starts) while a Claude session of the same user
+still posts to the port. Until the next `SessionStart` any other user can then bind it and read the key and the payloads of those hooks. A same-uid process is not
+detected at all (it can read the key file anyway).
+
+**The route.** `GET /install/manifest?os=<linux|darwin>&arch=<x64|arm64>&manager=<systemd|none>&claude=<v>&codex=<v>&opencode=<v>` (JSON, `schema: 2`) and `GET /install/manifest.txt?...`
 (the same query; one record per line, which `install.sh` parses with `case` patterns, so it needs no JSON parser). A harness that is absent is left out. A version
 must match `^[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.]+)?$` and be at most 40 characters, and a repeated or bad value gives 400. An unknown OS or CPU, or a bundle built
 without that platform's binary, gives `platform: null` (`platform none`): the shim for everything. The answer holds the platform, a sha256 of the matrix rows used, a

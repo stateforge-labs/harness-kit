@@ -5,6 +5,7 @@ import { shimEnv, type ShimEnv } from "../../src/env.ts";
 import { AGENT } from "../shim/agent-constants.ts";
 import { agentSettings, ensureDir, noticeOnce, takeLock, type AgentSettings } from "../shim/agent-files.ts";
 import { envClaimHeaders } from "../shim/claims.ts";
+import { dropHeldLocks, dropLock, holdLock } from "./held-locks.ts";
 import { noLoginNotice } from "../shim/agent-constants.ts";
 import {
   COMPILED_PREFIX,
@@ -95,6 +96,7 @@ async function askStarting(agent: AgentSettings, request: string, deadline: numb
   const entryMissing = agent.entry !== "" && !(await Bun.file(agent.entry).exists());
   const locked = !entryMissing && takeLock(agent.lock);
   let exited = false;
+  if (locked) holdLock(agent.lock);
   try {
     if (locked) {
       const child = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env, detached: true, onExit: () => void (exited = true) });
@@ -106,7 +108,10 @@ async function askStarting(agent: AgentSettings, request: string, deadline: numb
       await sleep(AGENT.RetryMs);
     }
   } finally {
-    if (locked) rmSync(agent.lock, { recursive: true, force: true });
+    if (locked) {
+      rmSync(agent.lock, { recursive: true, force: true });
+      dropLock(agent.lock);
+    }
   }
 }
 
@@ -140,7 +145,7 @@ function fromReply(reply: Reply): string | undefined {
 async function viaAgent(harness: string, body: string, env: ShimEnv, agent: AgentSettings, deadline: number): Promise<string | undefined> {
   if (!agent.secureUrl) throw new HookFailure("the hook URL is not https", noLoginNotice({ reason: AGENT.ReasonInsecureUrl }));
   if (!ensureDir(agent.dir)) return undefined;
-  const request = JSON.stringify({ op: OP_HOOK, harness, body, headers: envClaimHeaders(env) });
+  const request = JSON.stringify({ op: OP_HOOK, harness, body, headers: envClaimHeaders(env), ...(env.failClosed ? { failClosed: true } : {}) });
   const first = await ask(agent.socket, request, deadline);
   if (first.status !== ReplyStatus.Down) return fromReply(first);
   const direct = Math.min(DIRECT_BUDGET_MS, Math.floor(env.timeoutMs / 2));
@@ -183,26 +188,55 @@ async function announce(harness: string, body: string, out: string, agent: Agent
   }
 }
 
-/** Runs one hook: stdin payload -> the answer text. Never throws, never takes longer than the deadline. */
-export async function runHook(harness: string): Promise<string> {
+/** The relay notice (see relay-watch.ts) added to an answer as `systemMessage`; the answer when there is none or it is late. */
+async function withRelayNotice(out: string, watch: Promise<string | undefined> | undefined, deadline: number): Promise<string> {
+  if (watch === undefined) return out;
+  const notice = await Promise.race([watch, sleep(Math.max(0, deadline - Date.now())).then((): undefined => undefined)]);
+  if (notice === undefined) return out;
+  try {
+    const answer: unknown = JSON.parse(out);
+    if (!isObject(answer)) return out;
+    const before = typeof answer.systemMessage === "string" && answer.systemMessage !== "" ? `${answer.systemMessage}\n` : "";
+    return JSON.stringify({ ...answer, systemMessage: `${before}${notice}` });
+  } catch {
+    return out;
+  }
+}
+
+/**
+ * Runs one hook: stdin payload -> the answer text. Never throws, never takes longer than the deadline (the stdin read is inside it:
+ * a harness that leaves stdin open gets the fallback answer, not a hang).
+ */
+export async function runHook(harness: string, event?: string): Promise<string> {
   let body = "";
   let env: ShimEnv | undefined;
   let agent: AgentSettings | undefined;
+  let watch: Promise<string | undefined> | undefined;
+  let deadline = Date.now();
   try {
-    env = shimEnv();
-    agent = agentSettings();
-    const deadline = Date.now() + env.timeoutMs;
-    body = await Bun.stdin.text();
+    const shim = shimEnv();
+    const settings = agentSettings();
+    env = shim;
+    agent = settings;
+    deadline = Date.now() + shim.timeoutMs;
     const expired = sleep(Math.max(0, deadline - Date.now())).then((): never => {
       throw new HookFailure("timeout");
     });
     expired.catch(() => undefined);
-    const answer = forward(harness, body, env, agent, deadline);
+    const answer = (async (): Promise<string> => {
+      body = await Bun.stdin.text();
+      if (harness === FAIL_CLOSED_HARNESSES.claude && event === SESSION_START) {
+        watch = import("./relay-watch.ts").then((m) => m.watchRelay(body, settings)).catch((): undefined => undefined);
+      }
+      return forward(harness, body, shim, settings, deadline);
+    })();
     answer.catch(() => undefined);
-    return await Promise.race([answer, expired]);
+    return await withRelayNotice(await Promise.race([answer, expired]), watch, deadline);
   } catch (err) {
+    dropHeldLocks();
     let out = await fallback(harness, body, env).catch(() => EMPTY_ANSWER);
     if (err instanceof HookFailure && err.notice && agent) out = await announce(harness, body, out, agent, err.notice).catch(() => out);
+    out = await withRelayNotice(out, watch, deadline).catch(() => out);
     if (env?.debug) await Bun.write(Bun.stderr, `harness-hooks hook: failing ${env.failClosed ? "closed" : "open"} (${err instanceof HookFailure ? err.message : "unexpected error"})\n`);
     return out;
   }

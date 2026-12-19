@@ -123,6 +123,8 @@ export interface Front {
   /** Delays every manifest answer. */
   delayMs: number;
   requests: string[];
+  /** The query string of every manifest.txt request. */
+  queries: string[];
 }
 
 export async function startFront(): Promise<Front> {
@@ -133,12 +135,14 @@ export async function startFront(): Promise<Front> {
   let failing: string[] = [];
   const state = { delayMs: 0, activation: undefined as "systemd" | "none" | undefined };
   const requests: string[] = [];
+  const queries: string[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
       requests.push(`${req.method} ${url.pathname}`);
+      if (url.pathname.endsWith("/manifest.txt")) queries.push(url.search);
       if (!gw) return new Response("down", { status: 502 });
       const rel = url.pathname.replace(/^\/hooks\/install\//, "");
       const isManifest = rel === "manifest.json" || rel === "manifest.txt";
@@ -205,6 +209,7 @@ export async function startFront(): Promise<Front> {
       state.delayMs = v;
     },
     requests,
+    queries,
   };
 }
 
@@ -290,9 +295,18 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
       HOOK_AGENT_IDLE_S: "300",
       HOOK_AUTH_POLL_SCALE: "0.01",
       HOOK_TEST_SEAMS: "1",
+      // The user's own slot is 8 ports; machines of one run start at a random slot so they do not fill it (install.sh test seam).
+      HOOK_RELAY_PORT_BASE: String(20_000 + 8 * Math.floor(Math.random() * 1000)),
     },
   };
   return machine;
+}
+
+/** A user manager that answers: `systemctl --user show-environment` works, units are "active", everything else succeeds. install.sh then reports `manager=systemd`. */
+export function workingUserManager(m: Machine): void {
+  writeFileSync(join(m.bin, "systemctl"), '#!/bin/sh\n[ "$1" = --user ] || exit 1\ncase $2 in show-environment) echo "HOME=$HOME" ;; is-active) echo active ;; esac\nexit 0\n');
+  writeFileSync(join(m.bin, "loginctl"), "#!/bin/sh\necho Linger=yes\n");
+  for (const name of ["systemctl", "loginctl"]) chmodSync(join(m.bin, name), 0o755);
 }
 
 export interface Ran {

@@ -532,7 +532,7 @@ describe("the agent's login when the OS starts it (C9)", () => {
     return { reason: text.split(" ")[0]!, mode: (await stat(path)).mode & 0o777 };
   };
 
-  test("a slow token endpoint: the first hook gets {} after about 100 ms (no notice) while the refresh goes on; the next one is forwarded with the token", async () => {
+  test("a slow token endpoint: the first hook gets {} within FIRST_HOOK_WAIT_MS of the refresh start (no notice) while the refresh goes on; the next one is forwarded with the token", async () => {
     const r = await rig();
     r.fake.refreshDelayMs = 700;
     const agent = await r.box.startCli(["agent"]);
@@ -545,8 +545,7 @@ describe("the agent's login when the OS starts it (C9)", () => {
     const waited = performance.now() - t0;
     expect(first.status).toBe(200);
     expect(first.body).toBe("{}");
-    expect(waited).toBeGreaterThan(90);
-    expect(waited).toBeLessThan(450);
+    expect(waited).toBeLessThan(150);
     expect(seen).toHaveLength(0);
     expect(await stateFile(r)).toBeUndefined();
     await eventually(async () => (r.fake.grants("refresh_token").length === 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
@@ -554,6 +553,59 @@ describe("the agent's login when the OS starts it (C9)", () => {
     expect(second.status).toBe(200);
     expect(seen).toHaveLength(1);
     expect(seen[0]!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
+  });
+
+  test("W1: an activated agent with a 335 ms token endpoint answers the first hook {} within the 150 ms cold target (boot and wait do not add up); the second gets the token", async () => {
+    const r = await rig();
+    r.fake.refreshDelayMs = 335;
+    await activator(r, [binary, "agent"]);
+    const t0 = performance.now();
+    const first = await relayPost(r, "w1-1");
+    const ms = performance.now() - t0;
+    console.log(`W1 first hook under activation with a 335 ms token endpoint: ${ms.toFixed(0)} ms`);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({});
+    expect(ms).toBeLessThan(150);
+    expect(seen).toHaveLength(0);
+    await eventually(async () => (r.fake.grants("refresh_token").length === 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
+    const second = await relayPost(r, "w1-1");
+    expect(second.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
+  });
+
+  test("m6, fail closed: the first hook waits for the token (not 100 ms) and is forwarded, not denied", async () => {
+    const r = await rig({ env: { HOOK_SHIM_FAIL: "closed", HOOK_SHIM_DENY_REASON: "closed for test" } });
+    r.fake.refreshDelayMs = 700;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    const http = await eventually(async () => Http.open(r.port).catch(() => undefined));
+    const t0 = performance.now();
+    http.send(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${r.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: ${JSON.stringify(payload("fc-1")).length}\r\n\r\n${JSON.stringify(payload("fc-1"))}`);
+    const first = await http.response();
+    const waited = performance.now() - t0;
+    expect(first.status).toBe(200);
+    expect(first.body).not.toContain("closed for test");
+    expect(waited).toBeGreaterThan(500);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
+  });
+
+  test("m6, fail closed: a refresh that outlasts the hook timeout ends in the deny answer", async () => {
+    const r = await rig({ env: { HOOK_SHIM_FAIL: "closed", HOOK_SHIM_DENY_REASON: "closed for test", HOOK_SHIM_TIMEOUT_MS: "900" } });
+    r.fake.refreshDelayMs = 4000;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    const http = await eventually(async () => Http.open(r.port).catch(() => undefined));
+    const t0 = performance.now();
+    http.send(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${r.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: ${JSON.stringify(payload("fc-2")).length}\r\n\r\n${JSON.stringify(payload("fc-2"))}`);
+    const first = await http.response();
+    const waited = performance.now() - t0;
+    expect(first.status).toBe(200);
+    expect(first.body).toContain("closed for test");
+    expect(waited).toBeGreaterThan(800);
+    expect(waited).toBeLessThan(2500);
+    expect(seen).toHaveLength(0);
   });
 
   test("the refresh token is refused: the state is written (0600), the answer is definitive, the notice shows once per session, a login removes it", async () => {
@@ -628,3 +680,124 @@ describe("the agent's login when the OS starts it (C9)", () => {
     expect(await run("bin-2")).toEqual({ systemMessage: NOTICE });
   });
 });
+
+// G13 review M1: under socket activation a connect always succeeds (and starts the service again), so stopping the agent must wait for
+// the process to exit, not for the socket to stop answering. Before the fix `logout` and `agent-stop` waited the full 30 s per round.
+describe("stopping the agent under socket activation (M1)", () => {
+  const STOP_BUDGET_MS = 8_000;
+  /** The socket stays open after the agent exits, as a socket unit keeps it: a background `sleep` inherits the listening fds and outlives the agent. */
+  const holder = (): string[] => ["sh", "-c", 'sleep 25 & exec "$@"', "sh", binary, "agent"];
+
+  const timed = async <T>(work: Promise<T>): Promise<{ value: T; ms: number }> => {
+    const t0 = performance.now();
+    const value = await work;
+    return { value, ms: performance.now() - t0 };
+  };
+  const pidOf = async (r: Rig): Promise<number> => {
+    const reply = await r.box.ask({ op: "stop" });
+    expect(typeof reply.pid).toBe("number");
+    return reply.pid as number;
+  };
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  test("the stop reply names the agent's pid, and that process exits", async () => {
+    const r = await rig();
+    await activator(r, holder());
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    const pid = await pidOf(r);
+    await eventually(async () => (alive(pid) ? undefined : true));
+  }, 60_000);
+
+  test("harness-hooks logout returns in seconds while the socket still accepts connections", async () => {
+    const r = await rig();
+    await activator(r, holder());
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    const { value, ms } = await timed(r.box.cli(["logout"]));
+    expect(value.code).toBe(0);
+    expect(ms).toBeLessThan(STOP_BUDGET_MS);
+    // The login is gone from the store.
+    expect(await readFile(join(r.box.configDir, "refresh-token"), "utf8").catch(() => "")).toBe("");
+  }, 90_000);
+
+  test("install-helper agent-stop (what install.sh runs after a swap) returns in seconds and the agent has exited", async () => {
+    const r = await rig();
+    await activator(r, holder());
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    const proc = Bun.spawn([binary, "install-helper", "agent-stop", r.box.socketDir], { env: r.box.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const { ms } = await timed(proc.exited);
+    expect(ms).toBeLessThan(STOP_BUDGET_MS);
+    // The holder still accepts connections, but nothing serves them: the agent process is gone.
+    await expect(r.box.ask({ op: "status" })).rejects.toBeDefined();
+  }, 90_000);
+});
+
+// The same with a real `systemd --user` socket unit (transient, unique name): the next connection after a stop starts a new agent, and after
+// a logout that agent has no refresh token, so it records login-needed and does not resurrect the old login. Skipped where no user manager runs.
+const userManager = Bun.spawnSync(["systemctl", "--user", "show-environment"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+if (!userManager) console.log("skipped: the real systemd --user checks of agent-activation.test.ts need a running user manager");
+
+describe.skipIf(!userManager)("stopping the agent under a real systemd --user socket unit (M1)", () => {
+  const unit = `hh-m1-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  const ctl = (...args: string[]): { code: number; out: string } => {
+    const p = Bun.spawnSync(["systemctl", "--user", ...args], { stdout: "pipe", stderr: "pipe" });
+    return { code: p.exitCode ?? 1, out: p.stdout.toString().trim() };
+  };
+  afterEach(() => {
+    if (!unit.startsWith("hh-m1-")) return;
+    ctl("stop", `${unit}.socket`, `${unit}.service`);
+    ctl("reset-failed", `${unit}.socket`, `${unit}.service`);
+  });
+
+  test("logout and the stop op return in seconds; the next connection starts an agent with no login and records login-needed", async () => {
+    const r = await rig();
+    mkdirSync(r.box.socketDir, { recursive: true, mode: 0o700 });
+    const env = Object.entries(r.box.env).flatMap(([k, v]) => [`--setenv=${k}=${v}`]);
+    const run = Bun.spawnSync(
+      ["systemd-run", "--user", `--unit=${unit}`, `--socket-property=ListenStream=${r.box.socket}`, "--socket-property=SocketMode=0600", "--socket-property=DirectoryMode=0700", "--socket-property=FileDescriptorName=agent", ...env, binary, "agent"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect({ code: run.exitCode, err: run.stderr.toString() }).toMatchObject({ code: 0 });
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    expect(ctl("is-active", `${unit}.service`).out).toBe("active");
+
+    const t0 = performance.now();
+    const out = await r.box.cli(["logout"]);
+    const ms = performance.now() - t0;
+    expect(out.code).toBe(0);
+    expect(ms).toBeLessThan(STOP_BUDGET);
+
+    expect(await readFile(join(r.box.configDir, "refresh-token"), "utf8").catch(() => "")).toBe("");
+    // The socket is still there: the next connection starts a fresh agent, which finds no refresh token.
+    const status = await r.box.ask({ op: "status" });
+    expect(status).toMatchObject({ ok: false, reason: "not_logged_in" });
+    await eventually(async () => ((await readFile(loginNeededPath(r), "utf8").catch(() => "")).startsWith("not_logged_in ") ? true : undefined));
+    expect(seen).toHaveLength(0);
+
+    const stopped = await timedStop(r);
+    expect(stopped).toBeLessThan(STOP_BUDGET);
+    await eventually(async () => (ctl("is-active", `${unit}.service`).out === "active" ? undefined : true));
+  }, 120_000);
+});
+
+const STOP_BUDGET = 8_000;
+async function timedStop(r: Rig): Promise<number> {
+  const t0 = performance.now();
+  const reply = await r.box.ask({ op: "stop" });
+  const pid = reply.pid as number;
+  for (let i = 0; i < 2000; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      break;
+    }
+    await Bun.sleep(25);
+  }
+  return performance.now() - t0;
+}

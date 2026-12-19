@@ -34,19 +34,35 @@ while [ "$n" -gt 0 ]; do
   esac
 done
 [ -n "$ISSUER" ] || { echo "install-bootstrap: --issuer <OIDC issuer URL> is required (for example https://<authentik>/application/o/mcp-gateway/)" >&2; exit 1; }
+# http://127.0.0.1 or http://localhost, then nothing, a path, or :<digits> and then nothing or a path.
+is_loopback_url() {
+  case $1 in
+    http://127.0.0.1*) il_rest=${1#http://127.0.0.1} ;;
+    http://localhost*) il_rest=${1#http://localhost} ;;
+    *) return 1 ;;
+  esac
+  case $il_rest in
+    '' | /*) return 0 ;;
+    :*)
+      il_port=${il_rest#:}
+      il_port=${il_port%%/*}
+      case $il_port in '' | *[!0-9]*) return 1 ;; esac
+      [ "${#il_port}" -le 5 ]
+      return ;;
+  esac
+  return 1
+}
 case $GW in
   *[!A-Za-z0-9._~:/%+-]*) echo "install-bootstrap: the gateway URL has a character outside [A-Za-z0-9._~:/%+-]" >&2; exit 1 ;;
 esac
 case $GW in
   https://*) PROTO=https ;;
-  http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) PROTO=http ;;
-  *) echo "install-bootstrap: the gateway URL must be https (http only for 127.0.0.1 and localhost)" >&2; exit 1 ;;
+  *) if is_loopback_url "$GW"; then PROTO=http; else echo "install-bootstrap: the gateway URL must be https (http only for 127.0.0.1 and localhost)" >&2; exit 1; fi ;;
 esac
 case $ISSUER in
   *[!A-Za-z0-9._~:/%+-]*) echo "install-bootstrap: the issuer URL has a character outside [A-Za-z0-9._~:/%+-]" >&2; exit 1 ;;
   https://*) IPROTO=https ;;
-  http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) IPROTO=http ;;
-  *) echo "install-bootstrap: the issuer URL must be https (http only for 127.0.0.1 and localhost)" >&2; exit 1 ;;
+  *) if is_loopback_url "$ISSUER"; then IPROTO=http; else echo "install-bootstrap: the issuer URL must be https (http only for 127.0.0.1 and localhost)" >&2; exit 1; fi ;;
 esac
 case $ISSUER in */) ;; *) ISSUER=$ISSUER/ ;; esac
 case $CLIENT_ID in *[!A-Za-z0-9._~:/%+@-]* | '') echo "install-bootstrap: HOOK_AUTH_CLIENT_ID has a character this script does not accept" >&2; exit 1 ;; esac

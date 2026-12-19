@@ -22,6 +22,8 @@ export interface ConnHandler {
 export type ListenTarget = { unix: string; /** The umask the socket file is created under. */ umask: number } | { hostname: string; port: number } | { fd: number };
 
 export interface Listener {
+  /** Stops accepting; the open connections stay until they end or `stop`. */
+  drain(): void;
   /** Stops accepting and closes the open connections. */
   stop(): void;
 }
@@ -125,7 +127,7 @@ export async function listen(target: ListenTarget, handler: ConnHandler): Promis
   const previous = "unix" in target ? process.umask(target.umask) : undefined;
   try {
     const listener = bun.listen("unix" in target ? { unix: target.unix, socket } : "fd" in target ? { fd: target.fd, socket } : { hostname: target.hostname, port: target.port, socket });
-    return { stop: () => listener.stop(true) };
+    return { drain: () => listener.stop(false), stop: () => listener.stop(true) };
   } finally {
     if (previous !== undefined) process.umask(previous);
   }

@@ -24,6 +24,7 @@ let server: RunningServer;
 let front: ReturnType<typeof Bun.serve>;
 const seen: Seen[] = [];
 let forcedStatus = 0;
+let upstreamDelayMs = 0;
 
 beforeAll(async () => {
   server = await startServer();
@@ -34,6 +35,7 @@ beforeAll(async () => {
       const url = new URL(req.url);
       const text = await req.text();
       seen.push({ path: url.pathname, headers: Object.fromEntries(req.headers.entries()), bytes: Buffer.byteLength(text) });
+      if (upstreamDelayMs) await Bun.sleep(upstreamDelayMs);
       if (forcedStatus) return new Response("refused", { status: forcedStatus });
       return await fetch(`${server.base}${url.pathname}`, { method: req.method, headers: { "content-type": "application/json" }, body: text });
     },
@@ -48,6 +50,7 @@ const live: Array<{ box: Sandbox; fake: FakeAuthentik; occupied: Array<ReturnTyp
 afterEach(async () => {
   seen.length = 0;
   forcedStatus = 0;
+  upstreamDelayMs = 0;
   for (const l of live.splice(0)) {
     await l.box.cleanup();
     await l.fake.stop();
@@ -363,4 +366,80 @@ describe("harness-hooks status relay line", () => {
     expect(result.stdout).toBe("not logged in\n");
     expect(result.stderr).toContain("relay: key file missing or unsafe");
   });
+});
+
+// G13 review F2, F3, m7: the relay's limits and its shutdown.
+describe("relay: connection cap, body deadline, graceful shutdown", () => {
+  const open = (port: number): Promise<{ conn: ReturnType<typeof createConnection>; closed: () => boolean }> =>
+    new Promise((resolve, reject) => {
+      let closed = false;
+      const conn = createConnection(port, "127.0.0.1");
+      conn.on("error", () => undefined);
+      conn.on("close", () => (closed = true));
+      conn.on("connect", () => resolve({ conn, closed: () => closed }));
+      conn.on("timeout", reject);
+    });
+
+  test("F2: at most 32 connections stay open; the rest are closed at once, and the relay serves again when they go", async () => {
+    const m = await machine();
+    const opened = [];
+    for (let i = 0; i < 40; i++) opened.push(await open(m.port));
+    await Bun.sleep(400);
+    const stayed = opened.filter((c) => !c.closed()).length;
+    expect(stayed).toBe(32);
+    for (const c of opened) c.conn.destroy();
+    await Bun.sleep(200);
+    expect((await relayPost(m, payload("cap-1"))).status).toBe(200);
+  }, 30_000);
+
+  test("F3: a body that does not arrive within the deadline closes the connection; a body that does arrive is answered", async () => {
+    const m = await machine({ env: { HOOK_RELAY_BODY_DEADLINE_MS: "700" } });
+    const slow = await open(m.port);
+    slow.conn.write(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${m.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: 1000\r\n\r\n0123456789`);
+    await Bun.sleep(300);
+    expect(slow.closed()).toBe(false);
+    await eventually(async () => (slow.closed() ? true : undefined), 5000);
+    // A body that is complete inside the deadline, sent in pieces, is answered.
+    const body = JSON.stringify(payload("body-1"));
+    const ok = await open(m.port);
+    let answer = "";
+    ok.conn.on("data", (d) => (answer += d.toString("latin1")));
+    ok.conn.write(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${m.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body.slice(0, 20)}`);
+    await Bun.sleep(150);
+    ok.conn.write(body.slice(20));
+    await eventually(async () => (answer.startsWith("HTTP/1.1 200") ? true : undefined), 5000);
+  }, 30_000);
+
+  test("F3: a 4 MiB body written in small pieces is answered in good time", async () => {
+    const m = await machine();
+    const body = JSON.stringify({ ...(payload("big-1") as Record<string, unknown>), pad: "x".repeat(4 * MIB) });
+    const c = await open(m.port);
+    c.conn.setNoDelay(true);
+    let answer = "";
+    c.conn.on("data", (d) => (answer += d.toString("latin1")));
+    const t0 = performance.now();
+    c.conn.write(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${m.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n`);
+    const bytes = Buffer.from(body);
+    for (let at = 0; at < bytes.length; at += 512) {
+      c.conn.write(bytes.subarray(at, at + 512));
+      if (at % (512 * 256) === 0) await Bun.sleep(0);
+    }
+    await eventually(async () => (answer.startsWith("HTTP/1.1 200") ? true : undefined), 20_000);
+    expect(performance.now() - t0).toBeLessThan(20_000);
+  }, 60_000);
+
+  test("m7: stopping the agent lets the hook that is being answered finish on its keep-alive connection", async () => {
+    const m = await machine();
+    upstreamDelayMs = 700;
+    const body = JSON.stringify(payload("drain-1"));
+    const c = await open(m.port);
+    let answer = "";
+    c.conn.on("data", (d) => (answer += d.toString("latin1")));
+    c.conn.write(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${m.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+    await Bun.sleep(250);
+    expect((await m.box.ask({ op: "stop" })).ok).toBe(true);
+    await eventually(async () => (answer.includes("HTTP/1.1 200") ? true : undefined), 5000);
+    expect(answer).toContain("HTTP/1.1 200");
+    await eventually(async () => ((await m.box.agentUp()) ? undefined : true), 10_000);
+  }, 30_000);
 });

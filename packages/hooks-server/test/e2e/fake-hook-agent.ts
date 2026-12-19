@@ -90,6 +90,6 @@ if (import.meta.main && process.argv[2] === "agent") {
   const runtime = process.env.XDG_RUNTIME_DIR;
   const dir = runtime ? join(runtime, "harness-hooks") : join(process.env.TMPDIR || "/tmp", `harness-hooks-${process.getuid?.() ?? 0}`);
   setTimeout(() => process.exit(0), Number(process.env.FAKE_AGENT_IDLE_MS ?? "30000")).unref?.();
-  startFakeHookAgent({ dir, upstream: process.env.FAKE_AGENT_UPSTREAM, notLoggedIn: process.env.FAKE_AGENT_NOT_LOGGED_IN === "1", log: process.env.FAKE_AGENT_LOG, onStop: () => process.exit(0) });
+  startFakeHookAgent({ dir, upstream: process.env.FAKE_AGENT_UPSTREAM, ...(process.env.FAKE_AGENT_NEVER === "1" ? { delayMs: Infinity } : {}), notLoggedIn: process.env.FAKE_AGENT_NOT_LOGGED_IN === "1", log: process.env.FAKE_AGENT_LOG, onStop: () => process.exit(0) });
   if (process.env.FAKE_AGENT_LOG) appendFileSync(process.env.FAKE_AGENT_LOG, "started\n");
 }

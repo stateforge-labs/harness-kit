@@ -19,6 +19,7 @@ export interface RelayConfig {
   keyFile: string;
   peerCheck: boolean;
   headDeadlineMs: number;
+  bodyDeadlineMs: number;
 }
 
 export interface RelayStatus {
@@ -39,6 +40,8 @@ export interface RelayDeps {
 
 export interface Relay {
   status: RelayStatus;
+  /** Stops accepting; the connections that exist stay. */
+  drain(): void;
   close(): Promise<void>;
 }
 
@@ -53,6 +56,7 @@ export function relayConfig(source: EnvSource = withClientFile()): RelayConfig {
     peerCheck: !(seams && source[EnvVar.RelayPeerCheck] === RELAY.PeerCheckOff),
     // A test seam shortens the header deadline (only with HOOK_TEST_SEAMS=1).
     headDeadlineMs: seams && Number(source[EnvVar.RelayHeadDeadlineMs]) > 0 ? Number(source[EnvVar.RelayHeadDeadlineMs]) : RELAY.HeadDeadlineMs,
+    bodyDeadlineMs: seams && Number(source[EnvVar.RelayBodyDeadlineMs]) > 0 ? Number(source[EnvVar.RelayBodyDeadlineMs]) : RELAY.BodyDeadlineMs,
   };
 }
 
@@ -94,18 +98,24 @@ interface ConnState {
   head?: { harness: string; headers: Readonly<Record<string, string>>; length: number; close: boolean };
   busy: boolean;
   closed: boolean;
+  /** Chunks that arrived and are not yet joined into `buffer` (joined once per request, not per chunk). */
+  parts: Buffer[];
+  /** Bytes in `buffer` and `parts`. */
+  total: number;
   /** The peer-uid check has passed (or is off); nothing is read before that. */
   peerOk: boolean;
   timer?: ReturnType<typeof setTimeout>;
   /** Runs from the first byte of a head until it is complete. */
   headTimer?: ReturnType<typeof setTimeout>;
+  /** Runs from the end of a head until its body is complete. */
+  bodyTimer?: ReturnType<typeof setTimeout>;
 }
 
 /** Starts the loopback listener when the key and the port allow it (on `inheritedFd` when the service manager passed one). Never throws. */
 export async function startRelay(config: RelayConfig, deps: RelayDeps, inheritedFd?: number): Promise<Relay> {
   const configured = await configuredState(config);
   const { key, ...status } = configured;
-  const none: Relay = { status, close: async () => undefined };
+  const none: Relay = { status, drain: () => undefined, close: async () => undefined };
   if (key === undefined || config.port === undefined) return none;
   const port = config.port;
   const keyDigest = digest(key);
@@ -123,6 +133,7 @@ export async function startRelay(config: RelayConfig, deps: RelayDeps, inherited
   const refuse = (conn: Conn, state: ConnState, status: number): void => {
     clearTimeout(state.timer);
     clearTimeout(state.headTimer);
+    clearTimeout(state.bodyTimer);
     state.closed = true;
     conn.write(response(status));
     conn.end();
@@ -135,7 +146,7 @@ export async function startRelay(config: RelayConfig, deps: RelayDeps, inherited
   };
 
   const answer = async (harness: string, headers: Readonly<Record<string, string>>, body: string): Promise<string> => {
-    const reply: Record<string, unknown> = await deps.forward({ harness, body, headers: claimHeaders(headers) }).catch(() => ({ ok: false, reason: HookReason.Unreachable }));
+    const reply: Record<string, unknown> = await deps.forward({ harness, body, headers: claimHeaders(headers), ...(deps.fail.failClosed ? { failClosed: true } : {}) }).catch(() => ({ ok: false, reason: HookReason.Unreachable }));
     if (reply.ok === true && reply.status === STATUS_OK && typeof reply.body === "string" && isJsonObject(reply.body.trim())) return reply.body.trim();
     return answerFailure(harness, body, reply.reason, reply.definitive);
   };
@@ -166,19 +177,36 @@ export async function startRelay(config: RelayConfig, deps: RelayDeps, inherited
     state.headTimer = undefined;
     state.head = { harness: match[1]!, headers: parsed.headers, length, close: parsed.close };
     state.buffer = state.buffer.subarray(end + HEAD_END.length);
+    state.total = state.buffer.length;
     return true;
   };
 
+  /** Joins the chunks that arrived since the last call. Done once per head and once per body, never per chunk of a body. */
+  const flatten = (state: ConnState): void => {
+    if (state.parts.length === 0) return;
+    state.buffer = Buffer.concat([state.buffer, ...state.parts]);
+    state.parts = [];
+  };
+
   const advance = (conn: Conn, state: ConnState): void => {
-    while (state.peerOk && !state.busy && !state.closed && state.buffer.length > 0) {
-      if (state.head === undefined && !readHead(conn, state)) {
-        if (!state.closed) state.headTimer ??= setTimeout(() => conn.destroy(), config.headDeadlineMs);
-        return;
+    while (state.peerOk && !state.busy && !state.closed && state.total > 0) {
+      if (state.head === undefined) {
+        flatten(state);
+        if (!readHead(conn, state)) {
+          if (!state.closed) state.headTimer ??= setTimeout(() => conn.destroy(), config.headDeadlineMs);
+          return;
+        }
+        // The body has its own deadline from the end of the head: a client that drips it does not hold the connection.
+        state.bodyTimer ??= setTimeout(() => conn.destroy(), config.bodyDeadlineMs);
       }
       const { head } = state;
-      if (head === undefined || state.buffer.length < head.length) return;
+      if (head === undefined || state.total < head.length) return;
+      flatten(state);
+      clearTimeout(state.bodyTimer);
+      state.bodyTimer = undefined;
       const body = state.buffer.toString("utf8", 0, head.length);
       state.buffer = state.buffer.subarray(head.length);
+      state.total = state.buffer.length;
       state.head = undefined;
       state.busy = true;
       clearTimeout(state.timer);
@@ -201,13 +229,14 @@ export async function startRelay(config: RelayConfig, deps: RelayDeps, inherited
 
   if (inheritedFd !== undefined) {
     const why = checkRelayFd(inheritedFd, port);
-    if (why !== undefined) return { status: { state: RelayState.InheritedInvalid, port, reason: why }, close: async () => undefined };
+    if (why !== undefined) return { status: { state: RelayState.InheritedInvalid, port, reason: why }, drain: () => undefined, close: async () => undefined };
   }
   let listener: Listener;
   try {
     listener = await listen(inheritedFd === undefined ? { hostname: RELAY.Host, port } : { fd: inheritedFd }, {
       open(conn) {
-        const state: ConnState = { buffer: Buffer.alloc(0), busy: false, closed: false, peerOk: false };
+        if (states.size >= RELAY.MaxConnections) return conn.destroy();
+        const state: ConnState = { buffer: Buffer.alloc(0), parts: [], total: 0, busy: false, closed: false, peerOk: false };
         states.set(conn, state);
         arm(conn, state);
         // Once per connection (C2). What the client sends meanwhile waits in the buffer.
@@ -221,9 +250,10 @@ export async function startRelay(config: RelayConfig, deps: RelayDeps, inherited
       data(conn, chunk) {
         const state = states.get(conn);
         if (state === undefined || state.closed) return;
-        state.buffer = Buffer.concat([state.buffer, chunk]);
+        state.parts.push(Buffer.from(chunk));
+        state.total += chunk.length;
         // A request that is being answered keeps the next one waiting here; the buffer never grows past one head and one body.
-        if (state.buffer.length > RELAY.HeadLimitBytes + RELAY.BodyLimitBytes) return conn.destroy();
+        if (state.total > RELAY.HeadLimitBytes + RELAY.BodyLimitBytes) return conn.destroy();
         if (!state.busy) arm(conn, state);
         advance(conn, state);
       },
@@ -232,16 +262,18 @@ export async function startRelay(config: RelayConfig, deps: RelayDeps, inherited
         if (state !== undefined) {
           clearTimeout(state.timer);
           clearTimeout(state.headTimer);
+          clearTimeout(state.bodyTimer);
           state.closed = true;
         }
         states.delete(conn);
       },
     });
   } catch (error) {
-    return { status: { state: (error as NodeJS.ErrnoException).code === "EADDRINUSE" ? RelayState.PortInUse : RelayState.Failed, port }, close: async () => undefined };
+    return { status: { state: (error as NodeJS.ErrnoException).code === "EADDRINUSE" ? RelayState.PortInUse : RelayState.Failed, port }, drain: () => undefined, close: async () => undefined };
   }
   return {
     status: { state: RelayState.Listening, port, ...(inheritedFd === undefined ? {} : { inherited: true }) },
+    drain: () => listener.drain(),
     close: async () => listener.stop(),
   };
 }
