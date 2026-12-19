@@ -12,6 +12,10 @@ export const PLATFORM_OS = { linux: "linux", darwin: "darwin" } as const;
 export const PLATFORM_ARCH = { x64: "x64", arm64: "arm64" } as const;
 
 /** The platforms a client binary is built for, as `<os>-<arch>`. */
+/** How the agent is started (contract C10, C11): by the user's service manager on the first connection, or on demand by a hook. */
+export const Activation = { Systemd: "systemd", None: "none" } as const;
+export type Activation = (typeof Activation)[keyof typeof Activation];
+
 export const PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 

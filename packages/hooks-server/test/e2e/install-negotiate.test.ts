@@ -218,12 +218,12 @@ describe("e2e: /install/manifest negotiation", () => {
     const text = await res.text();
     expect(text.endsWith("\n")).toBe(true);
     const lines = text.slice(0, -1).split("\n");
-    const records = { schema: "", version: "", serial: "", platform: "", matrix: "" };
+    const records = { schema: "", version: "", serial: "", platform: "", activation: "", matrix: "" };
     const choices: Record<string, Record<string, { transport: string; row: string }>> = {};
     const files: Array<{ path: string; sha256: string; size: number; unpacked_sha256?: string; unpacked_size?: number }> = [];
     for (const line of lines) {
       let m: RegExpExecArray | null;
-      if ((m = /^(schema|version|serial|platform|matrix) ([^ ]+)$/.exec(line))) records[m[1] as keyof typeof records] = m[2]!;
+      if ((m = /^(schema|version|serial|platform|activation|matrix) ([^ ]+)$/.exec(line))) records[m[1] as keyof typeof records] = m[2]!;
       else if ((m = /^choice (claude|codex|opencode) ([A-Za-z.]+) (http|aot|plugin|shim) ([a-z0-9-]+)$/.exec(line))) (choices[m[1]!] ??= {})[m[2]!] = { transport: m[3]!, row: m[4]! };
       else if ((m = /^file ([0-9a-f]{64}) ([0-9]+) ([A-Za-z0-9._\/-]+)$/.exec(line))) files.push({ sha256: m[1]!, size: Number(m[2]), path: m[3]! });
       else if ((m = /^unpacked ([0-9a-f]{64}) ([0-9]+) ([A-Za-z0-9._\/-]+)$/.exec(line))) {
@@ -233,12 +233,24 @@ describe("e2e: /install/manifest negotiation", () => {
         f!.unpacked_size = Number(m[2]);
       } else throw new Error(`unparseable line: ${line}`);
     }
-    expect(records).toEqual({ schema: "2", version: json.version, serial: String(json.serial), platform: json.platform, matrix: json.matrix });
+    expect(records).toEqual({ schema: "2", version: json.version, serial: String(json.serial), platform: json.platform, activation: json.activation, matrix: json.matrix });
+    expect(json.activation).toBe("systemd");
     expect(choices).toEqual(Object.fromEntries(Object.entries(json.harnesses as Record<string, any>).map(([h, v]) => [h, Object.fromEntries(Object.entries(v.events).map(([e, c]: [string, any]) => [e, { transport: c.transport, row: c.row }]))])));
     expect(files).toEqual(json.files);
     expect(files.find((f) => f.path === "bin/linux-arm64/harness-hooks.gz")?.unpacked_size).toBeGreaterThan(0);
     const unknown = await (await get("manifest.txt?os=sunos&arch=sparc&codex=0.177.4")).text();
     expect(unknown.split("\n")).toContain("platform none");
+    expect(unknown.split("\n")).toContain("activation none");
+  });
+
+  test("activation: systemd for Linux with a binary, none for darwin (on demand until tested on a Mac) and for no binary", async () => {
+    const { get } = await serve();
+    const activation = async (os: string, arch: string) => (await manifestOf(await get(query({ os, arch, claude: "2.1.353" })))).activation;
+    expect(await activation("linux", "x64")).toBe("systemd");
+    expect(await activation("linux", "arm64")).toBe("systemd");
+    expect(await activation("darwin", "arm64")).toBe("none");
+    expect(await activation("darwin", "x64")).toBe("none");
+    expect(await activation("freebsd", "x64")).toBe("none");
   });
 
   test("the JSON carries the bundle's identity and unpacked fields only for .gz files", async () => {

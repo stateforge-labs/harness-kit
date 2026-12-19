@@ -65,6 +65,7 @@ QUERY=
 M_SERIAL=
 M_VERSION=
 M_PLATFORM=none
+M_ACTIVATION=none
 RELAY_PORT=
 SHIM_NEEDED=1
 
@@ -294,7 +295,7 @@ installed_path() {
 # $TMP/choices.txt (the choice lines).
 load_manifest() { # <manifest.txt>
   lm_src=$1
-  M_SERIAL=; M_VERSION=; M_PLATFORM=
+  M_SERIAL=; M_VERSION=; M_PLATFORM=; M_ACTIVATION=none
   lm_schema=0
   : >"$TMP/files.txt"; : >"$TMP/unpacked.txt"; : >"$TMP/tree.txt"; : >"$TMP/choices.txt"
   while IFS= read -r lm_line || [ -n "$lm_line" ]; do
@@ -325,6 +326,10 @@ load_manifest() { # <manifest.txt>
         esac
         M_PLATFORM=$2 ;;
       matrix) if [ "$#" != 2 ] || ! is_hex64 "$2"; then warn "the manifest matrix is not a sha256"; return 1; fi ;;
+      activation)
+        if [ "$#" != 2 ]; then warn "the manifest activation is not accepted"; return 1; fi
+        # shellcheck disable=SC2034 # read by the activation step (contract C10, item F2)
+        case $2 in systemd | none) M_ACTIVATION=$2 ;; *) warn "the manifest activation is not accepted"; return 1 ;; esac ;;
       choice)
         [ "$#" = 5 ] || { warn "the manifest has a malformed choice line"; return 1; }
         case $2 in claude | codex | opencode) ;; *) warn "the manifest names an unknown harness: $2"; return 1 ;; esac

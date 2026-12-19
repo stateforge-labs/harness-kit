@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ClaudeHook } from "../adapters/claude/names.ts";
 import {
   ACCESSED,
+  Activation,
   ANY_VERSION,
   binaryPath,
   CheckedVersion,
@@ -17,7 +18,7 @@ import {
   Transport,
 } from "./constants.ts";
 
-export { Transport, HarnessName, PLATFORMS, binaryPath };
+export { Activation, Transport, HarnessName, PLATFORMS, binaryPath };
 
 export interface CapabilityRow {
   id: string;
@@ -211,4 +212,12 @@ let sha: string | undefined;
 export function matrixSha256(): string {
   sha ??= createHash("sha256").update(JSON.stringify(MATRIX)).digest("hex");
   return sha;
+}
+
+/**
+ * The agent's start for a platform (contract C11): systemd socket activation on Linux with a client binary; on demand everywhere else.
+ * macOS stays on demand until the launchd path is tested on a Mac.
+ */
+export function chooseActivation(platform: string | null): Activation {
+  return platform !== null && platform.startsWith(`${PLATFORM_OS.linux}-`) ? Activation.Systemd : Activation.None;
 }
