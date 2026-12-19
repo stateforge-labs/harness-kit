@@ -10,6 +10,7 @@ import { openStore, StoreError } from "./store.ts";
 import { clientVersion, shimEnv } from "../../src/env.ts";
 import { configuredState, relayConfig, type RelayStatus } from "./relay.ts";
 import { RelayState } from "./relay-constants.ts";
+import { clearLoginNeeded, loginNeededFile, readLoginNeeded } from "./login-needed.ts";
 
 const USAGE = `usage: harness-hooks <command>
   login [--browser] [--no-browser] [--issuer <url>] [--client-id <id>]
@@ -62,6 +63,7 @@ async function finishLogin(settings: AuthSettings, tokens: ReturnType<typeof tok
     if (where === "file") io.err("no working keyring: the refresh token is in a 0600 file under the config directory");
   }
   const dir = socketDir();
+  await clearLoginNeeded(loginNeededFile());
   await ensureAgent(dir, settings, { refreshAtStart: false });
   const answer = await ask(dir, { op: "set", access_token: tokens.accessToken, refresh_token: tokens.refreshToken, expires_in: expiresIn, issuer: settings.issuer, client_id: settings.clientId });
   if (answer.ok !== true) throw new Error("the agent refused the tokens");
@@ -109,6 +111,7 @@ async function logout(p: Parsed): Promise<number> {
     await stopAgent(socketDir());
     await store.clear(settings.issuer);
   }
+  await clearLoginNeeded(loginNeededFile());
   io.out("logged out");
   return 0;
 }
@@ -117,7 +120,9 @@ async function logout(p: Parsed): Promise<number> {
 export function relayLine(relay: RelayStatus): string {
   switch (relay.state) {
     case RelayState.Listening:
-      return `relay: listening on 127.0.0.1:${relay.port}`;
+      return `relay: listening on 127.0.0.1:${relay.port}${relay.inherited === true ? " (socket from the service manager)" : ""}`;
+    case RelayState.InheritedInvalid:
+      return `relay: the inherited socket is not served (${relay.reason ?? "unexpected socket"})`;
     case RelayState.KeyUnsafe:
       return "relay: key file missing or unsafe";
     case RelayState.PortInUse:
@@ -142,9 +147,16 @@ async function relayStatus(): Promise<void> {
   io.err(configured.state === RelayState.Listening ? `relay: not listening (no agent is running; it listens on 127.0.0.1:${configured.port} once one starts)` : relayLine(configured));
 }
 
+/** The login-needed state the agent recorded (C9), on stderr. */
+async function loginNeededStatus(): Promise<void> {
+  const needed = await readLoginNeeded(loginNeededFile());
+  if (needed !== undefined) io.err(`login needed: ${needed.reason} since ${needed.since}; run 'harness-hooks login'`);
+}
+
 async function status(p: Parsed): Promise<number> {
   const code = await statusLine(p);
   await relayStatus();
+  await loginNeededStatus();
   return code;
 }
 

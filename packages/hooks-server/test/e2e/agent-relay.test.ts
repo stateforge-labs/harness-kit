@@ -162,7 +162,8 @@ describe("agent socket op hook", () => {
 
   test("answers not_logged_in when there is no login, and sends nothing upstream", async () => {
     const m = await machine({ loggedIn: false });
-    expect(await m.box.ask(hookRequest(payload("op-3")))).toEqual({ ok: false, reason: "not_logged_in" });
+    // The agent started with no stored login: only a new login helps (C9), so the answer is definitive.
+    expect(await m.box.ask(hookRequest(payload("op-3")))).toEqual({ ok: false, reason: "not_logged_in", definitive: true });
     expect(seen).toHaveLength(0);
   });
 

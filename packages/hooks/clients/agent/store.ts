@@ -29,24 +29,33 @@ export interface TokenStore {
   /** Stores in the keyring when a round trip works, else in the 0600 file; returns where it went. */
   save(stored: Stored): Promise<StoreKind>;
   clear(issuer: string): Promise<void>;
+  /** True when the last `load` could not read the keyring (the tool is missing, timed out or failed with a message), not merely found nothing. */
+  keyringUnreadable(): boolean;
 }
 
 interface ToolResult {
   code: number | null;
   stdout: string;
+  stderr: string;
   missing: boolean;
 }
+
+/** The keyring cannot be read (as opposed to holding nothing for this issuer). */
+class KeyringUnreadable extends Error {}
+
+const STDERR_KEEP = 512;
 
 function runTool(command: string, args: string[], stdin?: string): Promise<ToolResult> {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(command, args, { stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "ignore"] });
+      child = spawn(command, args, { stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
     } catch {
-      resolve({ code: null, stdout: "", missing: true });
+      resolve({ code: null, stdout: "", stderr: "", missing: true });
       return;
     }
     let stdout = "";
+    let stderr = "";
     let done = false;
     const finish = (r: ToolResult): void => {
       if (done) return;
@@ -56,11 +65,12 @@ function runTool(command: string, args: string[], stdin?: string): Promise<ToolR
     };
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      finish({ code: null, stdout: "", missing: false });
+      finish({ code: null, stdout: "", stderr: "", missing: false });
     }, TOOL_TIMEOUT_MS);
     child.stdout?.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
-    emitter(child).on("error", (error: NodeJS.ErrnoException) => finish({ code: null, stdout: "", missing: error.code === "ENOENT" }));
-    emitter(child).on("close", (code: number | null) => finish({ code, stdout, missing: false }));
+    child.stderr?.on("data", (chunk: Buffer) => (stderr = (stderr + chunk.toString("utf8")).slice(0, STDERR_KEEP)));
+    emitter(child).on("error", (error: NodeJS.ErrnoException) => finish({ code: null, stdout: "", stderr: "", missing: error.code === "ENOENT" }));
+    emitter(child).on("close", (code: number | null) => finish({ code, stdout, stderr, missing: false }));
     if (stdin !== undefined) {
       child.stdin?.on("error", () => undefined);
       child.stdin?.end(stdin);
@@ -83,6 +93,8 @@ const secretTool: Keyring = {
   },
   async get(issuer) {
     const r = await runTool("secret-tool", ["lookup", "service", SERVICE, "issuer", issuer]);
+    // An item that is not there is silent (exit 1, no message); a keyring that cannot be reached says why on stderr.
+    if (r.missing || r.code === null || (r.code !== 0 && r.stderr.trim() !== "")) throw new KeyringUnreadable();
     return r.code === 0 && r.stdout !== "" ? r.stdout : undefined;
   },
   async drop(issuer) {
@@ -102,6 +114,7 @@ const macSecurity: Keyring = {
   },
   async get(issuer) {
     const r = await runTool("security", ["find-generic-password", "-s", SERVICE, "-a", issuer, "-w"]);
+    if (r.missing || r.code === null) throw new KeyringUnreadable();
     const value = r.stdout.replace(/\n$/, "");
     return r.code === 0 && value !== "" ? value : undefined;
   },
@@ -175,13 +188,25 @@ export function openStore(source: EnvSource = processEnv()): TokenStore {
   const keyring: Keyring | undefined = platform === "darwin" ? macSecurity : platform === "linux" ? secretTool : undefined;
   const useKeyring = forced !== "file" && keyring !== undefined;
 
+  let unreadable = false;
+
   async function fromKeyring(issuer: string): Promise<Stored | undefined> {
+    unreadable = false;
     if (!useKeyring) return undefined;
-    const secret = await keyring.get(issuer);
-    return secret === undefined ? undefined : parseStored(secret, issuer);
+    try {
+      const secret = await keyring.get(issuer);
+      return secret === undefined ? undefined : parseStored(secret, issuer);
+    } catch (error) {
+      if (!(error instanceof KeyringUnreadable)) throw error;
+      unreadable = true;
+      return undefined;
+    }
   }
 
+  const readBack = async (issuer: string): Promise<string | undefined> => (await keyring?.get(issuer)?.catch(() => undefined)) ?? undefined;
+
   return {
+    keyringUnreadable: () => unreadable,
     async load(issuer) {
       const kept = await fromKeyring(issuer);
       if (kept !== undefined && kept.issuer === issuer) return kept;
@@ -190,7 +215,7 @@ export function openStore(source: EnvSource = processEnv()): TokenStore {
     async save(stored) {
       if (useKeyring) {
         const secret = JSON.stringify({ client_id: stored.client_id, refresh_token: stored.refresh_token });
-        if ((await keyring.put(stored.issuer, secret)) && (await keyring.get(stored.issuer)) === secret) {
+        if ((await keyring.put(stored.issuer, secret)) && (await readBack(stored.issuer)) === secret) {
           await rm(file, { force: true });
           return "keyring";
         }

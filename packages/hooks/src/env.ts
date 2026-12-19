@@ -48,6 +48,7 @@ export const EnvVar = {
   RelayPort: "HOOK_RELAY_PORT",
   RelayKeyFile: "HOOK_RELAY_KEY_FILE",
   RelayPeerCheck: "HOOK_RELAY_PEER_CHECK",
+  RelayHeadDeadlineMs: "HOOK_RELAY_HEAD_DEADLINE_MS",
   TestSeams: "HOOK_TEST_SEAMS",
   KeyringTool: "HOOK_KEYRING_TOOL",
   ShimEnvHeaders: "HOOK_SHIM_ENV_HEADERS",

@@ -94,7 +94,7 @@ The token is sent only to an `https` gateway URL (or `http` on `127.0.0.1`, `loc
 **Environment.** The clients read the process environment, and `client.env` only for `HOOK_URL`, `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`,
 `HOOK_AUTH_SCOPE`, `HOOK_RUNTIME` (shim path only), `HOOK_BIN` and `HOOK_RELAY_PORT` (binary path only), `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS` and `HOOK_PLUGIN_TIMEOUT_MS`. The process environment wins, so do not
 set client variables in a project-level settings `env` block. `HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`,
-`HOOK_RELAY_KEY_FILE` and `HOOK_RELAY_PEER_CHECK` are test seams and do nothing unless `HOOK_TEST_SEAMS=1` is set too; never set any of them, or `HOOK_HEADERS_HELPER`, in a shared file
+`HOOK_RELAY_KEY_FILE`, `HOOK_RELAY_PEER_CHECK` and `HOOK_RELAY_HEAD_DEADLINE_MS` (the 10 s limit for a request head to arrive) are test seams and do nothing unless `HOOK_TEST_SEAMS=1` is set too; never set any of them, or `HOOK_HEADERS_HELPER`, in a shared file
 ([ADR 0007](docs/decisions/0007-one-authentik-login-per-person-a-local-agent-holds-the-token.md#environment-what-the-clients-read-and-the-test-seams)).
 A relative `XDG_RUNTIME_DIR` is ignored.
 
