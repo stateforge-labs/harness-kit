@@ -44,7 +44,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(existsSync(join(stateOf(m), "current", "bin", PLATFORM))).toBe(false);
     const env = clientEnv(m);
     expect(env).toContain(`HOOK_BIN=${bin}\n`);
-    expect(env).toMatch(/^HOOK_RELAY_PORT=(4[1-9][0-9]{3}|5[0-9]{4}|6[0-5][0-9]{3})$/m);
+    expect(env).toMatch(/^HOOK_RELAY_PORT=2[0-7][0-9]{3}$/m);
     expect(env).not.toContain("HOOK_RUNTIME");
     expect(read(join(stateOf(m), "negotiated"))).toContain(`os=${PLATFORM.split("-")[0]}&arch=${PLATFORM.split("-")[1]}&claude=${CLAUDE_VERSION}&codex=${CODEX_VERSION}`);
     expect(m.logged).toBe(true);
@@ -201,6 +201,20 @@ describe("e2e: the relay port must be held by this user's units before an http h
     }
   };
 
+  test("the relay port comes from the user's slot of 8 ports below the ephemeral range (20000 + (uid % 1000) * 8)", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    const { HOOK_RELAY_PORT_BASE: _seam, ...env } = m.env;
+    m.env = env;
+    const r = await install(front, m);
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+    const port = Number(clientEnv(m).match(/^HOOK_RELAY_PORT=(\d+)$/m)![1]);
+    const first = 20_000 + ((process.getuid?.() ?? 0) % 1000) * 8;
+    expect(port).toBeGreaterThanOrEqual(first);
+    expect(port).toBeLessThan(first + 8);
+    expect(port).toBeLessThan(28_000);
+  });
+
   test("a client without a reachable user manager gets the binary for the tool events and no relay key", async () => {
     const front = await startFront();
     const m = await machineFor(front);
@@ -223,7 +237,8 @@ describe("e2e: the relay port must be held by this user's units before an http h
       expect(r.code).toBe(0);
       expect(r.stderr).toContain(`the relay port ${held.port} is already held by another process`);
       expect(r.stderr).toContain("the Claude tool hooks cannot use http");
-      expect(read(join(stateOf(m), "negotiated"))).toContain("&manager=systemd");
+      expect(front.queries.map((q) => /manager=(\w+)/.exec(q)?.[1])).toEqual(["systemd", "none"]);
+      expect(read(join(stateOf(m), "negotiated"))).toContain("&manager=none");
       aotTools(m);
       expect(read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json"))).not.toContain("x-harness-hooks-key");
       expect(clientEnv(m)).not.toContain("HOOK_RELAY_HTTP");
@@ -277,7 +292,12 @@ describe("e2e: the relay port must be held by this user's units before an http h
     const m = await machineFor(front);
     expect((await install(front, m)).code).toBe(0);
     const bin = join(stateOf(m), "current", "bin", "harness-hooks");
-    const run = (event: string) => Bun.spawnSync([bin, "hook", "claude", event], { env: m.env, stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: `down-${event}` })), stdout: "pipe", stderr: "pipe" });
+    // No socket unit holds the port (the on-demand agent of this machine would, so the table the check reads is an empty one).
+    const procNet = temp("proc-net-empty");
+    const head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+    writeFileSync(join(procNet, "tcp"), head);
+    writeFileSync(join(procNet, "tcp6"), head);
+    const run = (event: string) => Bun.spawnSync([bin, "hook", "claude", event], { env: { ...m.env, HOOK_PROC_NET_DIR: procNet }, stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: `down-${event}` })), stdout: "pipe", stderr: "pipe" });
     const tool = run("PreToolUse");
     expect(tool.exitCode).toBe(0);
     expect(existsSync(join(m.home, ".local", "state", "harness-hooks", "relay-untrusted"))).toBe(false);

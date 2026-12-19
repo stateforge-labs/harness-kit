@@ -295,6 +295,8 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
       HOOK_AGENT_IDLE_S: "300",
       HOOK_AUTH_POLL_SCALE: "0.01",
       HOOK_TEST_SEAMS: "1",
+      // The user's own slot is 8 ports; machines of one run start at a random slot so they do not fill it (install.sh test seam).
+      HOOK_RELAY_PORT_BASE: String(20_000 + 8 * Math.floor(Math.random() * 1000)),
     },
   };
   return machine;

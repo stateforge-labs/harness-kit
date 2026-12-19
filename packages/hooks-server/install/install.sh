@@ -739,6 +739,8 @@ prepare_relay() {
   js relay-key "$(relay_key_file)" >/dev/null || die "cannot make the relay key $(relay_key_file)"
   if [ -z "$RELAY_PORT" ]; then
     pr_start=$((RELAY_PORT_BASE + ($(id -u) % RELAY_PORT_USERS) * RELAY_PORT_SPAN))
+    # Test seam: tests on one host share one user slot of 8 ports, so a machine may start elsewhere in the range.
+    if [ "${HOOK_TEST_SEAMS:-}" = 1 ] && valid_port "${HOOK_RELAY_PORT_BASE:-}"; then pr_start=$HOOK_RELAY_PORT_BASE; fi
     RELAY_PORT=$(js free-port "$pr_start" "$RELAY_PORT_SPAN") || die "no free port from $pr_start for the relay"
   fi
 }
