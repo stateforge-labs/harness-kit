@@ -757,7 +757,7 @@ wire_claude() {
     return 0
   fi
   mkdir -p "$CLAUDE_DIR"
-  wcl_result=$(js claude-merge "$wcl_file" "$(claude_marketplace)") || { warn "claude: cannot edit $wcl_file"; print_claude_block; return 0; }
+  wcl_result=$(js claude-merge "$wcl_file" "$(claude_marketplace)" "$STATE/current/claude-marketplace") || { warn "claude: cannot edit $wcl_file"; print_claude_block; return 0; }
   case $wcl_result in
     wrote) say "claude: wrote $wcl_file" ;;
     unchanged) say "claude: unchanged $wcl_file" ;;

@@ -263,8 +263,9 @@ async function agentStop(dir: string): Promise<void> {
   while (Date.now() < end && (await socketUp(sock))) await sleep(POLL_MS);
 }
 
-// claude-merge <settings.json> <marketplace path>: wrote | unchanged | differs
-function claudeMerge(file: string, marketplace: string): void {
+// claude-merge <settings.json> <marketplace path> [<earlier marketplace path>]: wrote | unchanged | differs. An entry that is exactly what an
+// earlier install wrote for <earlier marketplace path> (before G13: the bundle's own marketplace) is moved to the new path.
+function claudeMerge(file: string, marketplace: string, earlier?: string): void {
   const want = desired(marketplace);
   let cur: Json = {};
   let mode = FILE_MODE;
@@ -285,8 +286,9 @@ function claudeMerge(file: string, marketplace: string): void {
   const hasM = mk !== undefined && Object.hasOwn(mk as Json, NAME);
   const hasP = ep !== undefined && Object.hasOwn(ep as Json, PLUGIN_KEY);
   if (hasM || hasP) {
-    const same = hasM && hasP && JSON.stringify((mk as Json)[NAME]) === JSON.stringify(want.extraKnownMarketplaces[NAME]) && (ep as Json)[PLUGIN_KEY] === true;
-    return out(same ? "unchanged" : "differs");
+    const entryIs = (path: string): boolean => hasM && hasP && JSON.stringify((mk as Json)[NAME]) === JSON.stringify(desired(path).extraKnownMarketplaces[NAME]) && (ep as Json)[PLUGIN_KEY] === true;
+    if (entryIs(marketplace)) return out("unchanged");
+    if (!earlier || !entryIs(earlier)) return out("differs");
   }
   const next = { ...cur, extraKnownMarketplaces: { ...(mk as Json | undefined), ...want.extraKnownMarketplaces }, enabledPlugins: { ...(ep as Json | undefined), ...want.enabledPlugins } };
   const tmp = join(dirname(file), `.settings.json.tmp.${process.pid}`);
@@ -497,7 +499,7 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "agent-headers": await agentHeaders(a[0] ?? "", a[1] ?? "", a[2] ?? "", a[3] ?? ""); break;
       case "agent-stop": await agentStop(a[0] ?? ""); break;
       case "claude-block": out(JSON.stringify(desired(a[0] ?? ""), null, 2)); break;
-      case "claude-merge": claudeMerge(a[0] ?? "", a[1] ?? ""); break;
+      case "claude-merge": claudeMerge(a[0] ?? "", a[1] ?? "", a[2]); break;
       case "plugin-versions": return pluginVersions(a[0] ?? "");
       case "claude-render": claudeRender(a); break;
       case "codex-render": codexRender(a); break;

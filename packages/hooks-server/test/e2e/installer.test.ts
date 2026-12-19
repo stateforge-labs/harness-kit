@@ -84,6 +84,23 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     expect(snapshot(m.home)).toBe(before);
   });
 
+  test("an entry an earlier install wrote for the bundle's marketplace moves to the per-user rendered one; any other entry stays", async () => {
+    const { front, m } = await fresh({ harnesses: ["claude"] });
+    const dir = join(m.home, "agent-claude");
+    mkdirSync(dir, { recursive: true });
+    const entry = (path: string) => ({ source: { source: "directory", path } });
+    const settings = (path: string) => ({ theme: "dark", extraKnownMarketplaces: { "harness-hooks": entry(path) }, enabledPlugins: { "harness-hooks@harness-hooks": true } });
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(settings(`${m.stateDir}/current/claude-marketplace`)));
+    const r = await install(front, m, ["--apply", "--claude-config-dir", dir]);
+    expect(r.stdout).toContain("claude: wrote");
+    const moved = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+    expect(moved).toEqual(settings(`${m.stateDir}/rendered/claude-marketplace`));
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(settings("/elsewhere/marketplace")));
+    const other = await install(front, m, ["--apply", "--claude-config-dir", dir]);
+    expect(other.stdout).toContain("already has other harness-hooks keys");
+    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).toEqual(settings("/elsewhere/marketplace"));
+  });
+
   test("--claude-config-dir merges the two keys; a symlinked settings.json is not touched and the block is printed", async () => {
     const { front, m } = await fresh({ harnesses: ["claude"] });
     const dir = join(m.home, "agent-claude");
