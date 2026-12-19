@@ -215,7 +215,8 @@ inside the 150 ms cold budget.
 
 - The device logs in once (`harness-hooks login`, G12 device flow). Whenever the agent starts with a stored login it begins the
   refresh at once (keyring, else the 0600 file, as G12).
-- A hook that arrives while that refresh runs waits until `FIRST_HOOK_WAIT_MS` (30, as built: W1) after the refresh began, not after the hook arrived; then it gets the fallback
+- A hook that arrives while that refresh runs waits for that same refresh within its own budget (`FIRST_HOOK_BUDGET_MS` 85 from the agent process start for the hook that
+  activated the agent, `LATER_HOOK_BUDGET_MS` 110 from its own arrival for the others; derivation in the C9 note under C13); when the budget ends first it gets the fallback
   answer (`{}`, reason `warming`, no notice) and the refresh goes on; later hooks use the token.
 - No stored login, the refresh token refused (`invalid_grant`, expired, rotated away), or the keyring unreadable with no file: the
   agent cannot run a device flow (no terminal). It answers `not_logged_in` with `definitive`, writes `$XDG_STATE_HOME/harness-hooks/login-needed`
@@ -266,19 +267,34 @@ inside the 150 ms cold budget.
 - The text and JSON manifest query gain `manager=systemd|none`. `install.sh` sends what it detected (`systemctl --user show-environment` answers, Linux),
   never a typed value; a missing value is `none`. `chooseActivation(platform, manager)` is `systemd` only for a `linux-*` platform with a binary and
   `manager=systemd`. `choose()` takes the activation; the `claude-tools-http` row fits only then; `claude-tools-aot` follows it.
-- After the units are written, `install.sh` renders an `http` hook only when the relay socket unit is installed and active and the owner of the port in
-  `/proc/net/tcp(6)` is this user (`install-helper port-owner`). A port that another process already holds fails the units; any failure ends in a new negotiation
-  with `manager=none` and a printed reason, never in an `http` hook.
-- `client.env` gains `HOOK_RELAY_HTTP=1` when a Claude event uses `http`. At every Claude `SessionStart` the binary reads the TCP tables; a missing or foreign
-  listener gives one notice per session (the once-per-session stamp), replaces the relay key, writes `$XDG_STATE_HOME/harness-hooks/relay-untrusted` (0600,
-  reason and time) and removes the refresh stamps. While that file exists `install.sh` sends `manager=none`. The file is removed by hand.
+- `install.sh` decides `HTTP_OK` after the units are in place and BEFORE any hook file is rendered, wired or passed to `claude plugin update` (install, refresh and
+  rollback alike). Proof means: the relay socket unit file is installed, `systemctl --user is-active` says active, and `install-helper port-owner` prints exactly
+  `self` (the owner uid of the port in `/proc/net/tcp(6)` is this user). `none`, `other`, an empty answer or an unreadable table are no proof. Without proof
+  the render turns every `http` choice into the binary, whatever the server answered (the query is the client's own word, so the server cannot enforce it), and
+  prints why. A port that another process holds at `enable` time leaves out the relay socket only: the agent units stay (the cold start does not need the port).
+- A client that fails closed (`HOOK_SHIM_FAIL=closed` in the environment or `client.env`, which now carries that key) sends `fail=closed`; the server then chooses no
+  `http` row (reason in the manifest), and the client demotes by itself too. Claude Code treats a refused connection or a 403 from an `http` hook as non-blocking, so
+  enforcement would be lost; `onFailure: block` is not used (it needs Claude Code 2.1.295 or newer, G11 plan). A fail-closed install has the binary for every event.
+  The relay key of an old session is not accepted after a rotation.
+- `client.env` gains `HOOK_RELAY_HTTP=1` and `HOOK_RELAY_UNIT=<prefix>-relay.socket` when a Claude event uses `http`. At every Claude `SessionStart` the binary
+  reads the TCP tables (started with the hook, awaited after it):
+  - `self`: nothing; an earlier `nobody` sighting is forgotten.
+  - `other` (a foreign uid): one notice per session, which says to restart the open Claude sessions (they still hold the old key); the relay key is replaced; the state
+    `relay-untrusted` (0600, `other <epoch s>`) is written; the refresh is made due and renders the binary for the tool events.
+  - `none` (no listener): the first sighting only writes `relay-seen-none` (the time) and starts `systemctl --user start <prefix>-relay.socket` once, detached, outside the hook's
+    time: a unit that was only restarting heals itself. No key is replaced and no notice shows. A later sighting at least 10 minutes after the first, or the next
+    refresh's proof, that still finds no listener writes the state `none-persistent` and shows a notice.
+- The state is never a reason to drop the units: it stops only the `http` hooks (the proof at the refresh decides). A good proof removes it, `--uninstall` removes it and the
+  sighting, and a state older than 24 h expires and is proved again.
+- Open between a `none` sighting and the switch: the port has no listener while an `http` hook with the key is still registered, so another user can bind it and receive
+  the key and the payloads of that session until the later sighting or the refresh switches to the binary (at least 10 minutes, or the next refresh).
 - Open gap: while the socket unit is down and a Claude session of the same user still posts to the port, another user can bind it until the next `SessionStart`.
   A listener of the same uid is not detected. The relay key file is replaced by a rename, so the agent that reads it at start sees the new key at its next start.
 
 ### C13. Review fixes, other findings (2026-12-19)
 
 - C1 addendum: op `hook` may carry `"failClosed":true` (the client's `HOOK_SHIM_FAIL=closed`; the relay sets it from the agent's own setting). While the start-up
-  refresh runs, such a hook waits for the token up to the hook timeout and is denied only if it is still missing; others get `{}` after `FIRST_HOOK_WAIT_MS`.
+  refresh runs, such a hook waits for the token up to the hook timeout and is denied only if it is still missing; others get `{}` when their own warming budget (C9) ends.
 - The `stop` reply is `{"ok":true,"pid":<n>}`. Stopping waits for that process to exit (an agent that sends no pid is waited for by connecting). `install.sh` stops
   the service with `systemctl --user stop` when the units exist, and leaves the sockets.
 - Relay: at most 32 open connections; one read of `/proc/net/tcp(6)` is shared for 5 ms (a miss in a shared read is read again once); the body has 30 s from the
@@ -290,7 +306,11 @@ inside the 150 ms cold budget.
   `<out>.new.<pid>` and `<out>.old.<pid>` of a render whose pid is gone are removed at the next render. The issuer charset has no `@`; the loopback test accepts only
   `http://127.0.0.1` or `http://localhost` with an optional `:<digits>` and a path.
 - Not changed, open: F7 (the relay key copied into Claude Code's plugin cache), F8 (an unsigned manifest), m9 (a binary replaced on disk after load).
-- C9 as built, W1 (a design choice, not an owner decision): the fail-open wait of a first hook is anchored at the start of the agent's refresh, not at the hook's
-  arrival. Measured with systemd activation and a 335 ms token endpoint, an anchor at arrival gave p50 174 ms (boot 60-75 ms plus the 100 ms wait) against the
-  150 ms cold target; `FIRST_HOOK_WAIT_MS` is 30, so an activating hook ends about 105-135 ms after it began on that host. A hook that arrives later than
-  30 ms after the refresh began gets `{}` at once while the refresh still runs. Fail closed is unchanged (wait up to the hook timeout, then deny).
+- C9 as built, warming budgets (a design choice, not an owner decision; replaces the fixed 30 ms of the first W1 fix). Every hook that arrives while the start-up refresh
+  runs waits for that same refresh, within its own budget; fail-open answers `{}` only when that budget ends first. Fail closed is unchanged (wait up to the hook timeout, then
+  deny). The refresh starts first in an activated agent, before the sockets are checked. Derivation, with the 150 ms cold target as the end-to-end limit as the harness sees it:
+  - `FIRST_HOOK_BUDGET_MS = 85`, counted from the agent process start (`performance.timeOrigin`), for the hook that activated the agent and any hook that arrives before that
+    budget has run out (it was queued in the socket while the agent booted). It began before the agent existed. End to end: binary start 14 + activation lead about 10 +
+    85 + answer 4 = about 113 ms for a command hook; an `http` hook has about 5 ms instead of 14.
+  - `LATER_HOOK_BUDGET_MS = 110`, counted from the hook's own arrival, for a hook that arrives later. End to end: binary start 14 + 110 + answer 4 = about 128 ms.
+  Measured end-to-end numbers per token endpoint delay are in the report of the fix round (warming table), not here.

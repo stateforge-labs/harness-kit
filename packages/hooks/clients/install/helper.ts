@@ -32,7 +32,6 @@ const LOCK_STALE_MS = 10_000;
 const AGENT_STOP_WAIT_MS = 30_000;
 const POLL_MS = 50;
 const SOCKET_PROBE_MS = 2_000;
-const STOP_REPLY_MS = 3_000;
 const REPLY_LIMIT = 16_384;
 const EXIT_NOT_LOGGED_IN = 3;
 const HOOK_TIMEOUT_S = 10;
@@ -269,7 +268,7 @@ async function agentStop(dir: string): Promise<void> {
   const reply = await new Promise<string>((resolve) => {
     let text = "";
     const c = createConnection(sock);
-    const timer = setTimeout(() => (c.destroy(), resolve(text)), STOP_REPLY_MS);
+    const timer = setTimeout(() => (c.destroy(), resolve(text)), AGENT_STOP_WAIT_MS);
     c.on("connect", () => c.write('{"op":"stop"}\n'));
     c.on("data", (chunk) => (text += chunk.toString("utf8")));
     c.on("close", () => (clearTimeout(timer), resolve(text)));
@@ -285,6 +284,7 @@ async function agentStop(dir: string): Promise<void> {
   const end = Date.now() + AGENT_STOP_WAIT_MS;
   if (typeof pid === "number" && Number.isInteger(pid) && pid > 1) {
     while (Date.now() < end && pidAlive(pid)) await sleep(POLL_MS);
+    if (pidAlive(pid)) process.stderr.write("the agent did not exit in time\n");
     return;
   }
   while (Date.now() < end && (await socketUp(sock))) await sleep(POLL_MS);
@@ -548,6 +548,8 @@ async function freePort(first: string, tries: string | undefined): Promise<void>
 // (Linux: the TCP tables; elsewhere `none`).
 async function portOwnerCommand(port: string): Promise<void> {
   const tables = process.platform === "linux" ? await readTcpTables() : [];
+  // No readable table is no answer (an `none` would be taken as "nobody listens"): the caller treats it as no proof.
+  if (process.platform === "linux" && tables.every((table) => table === "")) return fail("port-owner: cannot read the TCP tables");
   out(portOwner(tables, validPort(port)));
 }
 

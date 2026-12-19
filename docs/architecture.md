@@ -475,7 +475,7 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
   `Origin` header. On Linux the peer's uid is read once per connection from `/proc/net/tcp` and `/proc/net/tcp6`, and a connection from another
   user is closed; other systems rely on the key. The body limit is 8 MiB. Whatever goes wrong upstream, the answer is 200 with the fallback
   (`{}`, or fail-closed when configured), because a non-2xx would show as a hook error in Claude Code; the login notice goes out as `systemMessage`,
-  once per session. At most 32 connections stay open (the rest are closed at once), one read of the TCP tables serves the connections of a few ms, and a body must be complete 30 s after its head. With `HOOK_SHIM_FAIL=closed` the first hook after a start waits for the first refresh up to the hook timeout, otherwise it gets `{}` 30 ms after the agent began its refresh (not after the hook arrived: under socket activation the hook has already waited for the agent to boot). With no port, a bad key file or a port in use, there is no listener and `harness-hooks status` says why. The token never
+  once per session. At most 32 connections stay open (the rest are closed at once), one read of the TCP tables serves the connections of a few ms, and a body must be complete 30 s after its head. Every hook that arrives while the start-up refresh runs waits for it within its own budget: the hook that activated the agent until 85 ms after the agent process started, a later hook 110 ms after its own arrival (both keep the hook's end-to-end time under the 150 ms cold target; `{}` only when the budget ends first). With `HOOK_SHIM_FAIL=closed` such a hook waits for the refresh up to the hook timeout, then is denied. With no port, a bad key file or a port in use, there is no listener and `harness-hooks status` says why. The token never
   reaches the hook file or the harness: the file holds the relay key, which is useless without a process running as the user on that host.
 - **Shim order**: `HOOK_HEADERS_HELPER` from the process environment if set (developer install only); else the agent; else a static
   `HOOK_TOKEN` only in the loopback developer setup. With no token the hook answers its fallback and shows one notice per harness session
@@ -604,13 +604,16 @@ go only to a port that the user's own socket unit holds; macOS and a Linux clien
 | OpenCode (1.18.30 checked) | plugin hooks | `plugin`, in process, unchanged | the plugin returns null |
 | every harness | every event | `shim`: the last resort for an unknown platform or a version older than the rows | `{}`, or fail-closed with `HOOK_SHIM_FAIL=closed` |
 
-**Who may hold the relay port.** `install.sh` renders an `http` hook only when the relay socket unit is active and the owner uid of the port in
-`/proc/net/tcp` and `tcp6` is this user (else it asks again with `manager=none` and says why). At every Claude `SessionStart` the binary reads the same tables
-(started with the hook, awaited after it); a missing listener or another uid's listener gives one notice per session, replaces the relay key, writes
-`$XDG_STATE_HOME/harness-hooks/relay-untrusted` and makes the refresh due, which then negotiates `manager=none` (the file stays until it is removed).
-**The gap that remains:** the socket unit is down (a logout without linger, or before the user manager starts) while a Claude session of the same user
-still posts to the port. Until the next `SessionStart` any other user can then bind it and read the key and the payloads of those hooks. A same-uid process is not
-detected at all (it can read the key file anyway).
+**Who may hold the relay port.** `install.sh` renders an `http` hook only with proof, and before anything is rendered: the relay socket unit is active and the owner of the port in
+`/proc/net/tcp` and `tcp6` is exactly this user (`none`, another user, an empty answer are no proof; the tool events then get the binary, whatever the server answered). A client that
+fails closed (`HOOK_SHIM_FAIL=closed`) never gets an `http` hook: Claude Code does not block on a refused or rejected `http` hook. At every Claude `SessionStart` the binary reads the same
+tables (started with the hook, awaited after it). Another user's listener: one notice (restart the open Claude sessions, they hold the old key), the relay key is replaced, the state
+`$XDG_STATE_HOME/harness-hooks/relay-untrusted` (`other <epoch>`) is written and the refresh renders the binary for the tool events. No listener: the first sighting only records the time and
+starts the relay socket unit once; a sighting 10 minutes later (or the next refresh) that still finds none writes `none-persistent` and shows a notice. The state never removes the units; a good
+proof removes it, `--uninstall` removes it, and it expires after 24 h.
+**The gaps that remain:** (1) the socket unit is down (a logout without linger, or before the user manager starts) while a Claude session of the same user still posts to the port; (2) between
+a `none` sighting and the switch (at least 10 minutes, or the next refresh) the port has no listener while an `http` hook with the key is still registered, so another user can bind it and read
+the key and the payloads of those hooks. A same-uid process is not detected at all (it can read the key file anyway).
 
 **The route.** `GET /install/manifest?os=<linux|darwin>&arch=<x64|arm64>&manager=<systemd|none>&claude=<v>&codex=<v>&opencode=<v>` (JSON, `schema: 2`) and `GET /install/manifest.txt?...`
 (the same query; one record per line, which `install.sh` parses with `case` patterns, so it needs no JSON parser). A harness that is absent is left out. A version

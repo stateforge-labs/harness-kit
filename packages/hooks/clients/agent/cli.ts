@@ -108,7 +108,11 @@ async function logout(p: Parsed): Promise<number> {
   // A hook can start a new agent between the stop and the clear, and that agent can store a rotated token, so do it twice.
   const store = openStore();
   for (let round = 0; round < 2; round++) {
-    await stopAgent(socketDir());
+    // The store is not cleared while the old agent still runs: it would write its tokens back.
+    if (!(await stopAgent(socketDir()))) {
+      io.err("the agent is still running and has not stopped; the login was not removed. Try again.");
+      return 1;
+    }
     await store.clear(settings.issuer);
   }
   await clearLoginNeeded(loginNeededFile());

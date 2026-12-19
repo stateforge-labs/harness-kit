@@ -1050,7 +1050,8 @@ apply_units() { # <systemd|launchd>
 relay_ready() {
   RELAY_WHY=
   if fail_closed; then RELAY_WHY="this client fails closed and Claude Code does not block on a refused http hook"; return 1; fi
-  if [ "$M_ACTIVATION" != systemd ] || [ -z "$RELAY_PORT" ]; then RELAY_WHY="no user manager holds the relay port"; return 1; fi
+  if [ "$M_ACTIVATION" != systemd ]; then RELAY_WHY="no user manager holds the relay port"; return 1; fi
+  if [ -z "$RELAY_PORT" ]; then RELAY_WHY="the relay port was held by another process, so the units have no relay socket"; return 1; fi
   if [ ! -f "$(systemd_dir)/$UNIT_PREFIX-relay.socket" ]; then RELAY_WHY="the relay socket unit is not installed"; return 1; fi
   if ! systemctl --user is-active --quiet "$UNIT_PREFIX-relay.socket" >/dev/null 2>&1; then RELAY_WHY="the relay socket unit is not active"; return 1; fi
   rr_owner=$(js port-owner "$RELAY_PORT" 2>/dev/null) || rr_owner=

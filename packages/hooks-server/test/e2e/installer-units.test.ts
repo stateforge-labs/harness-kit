@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLATFORM, bareTools, bundleWithBinary, prepareBinary, setVersion, CLAUDE_VERSION, CODEX_VERSION } from "./installer-binary-kit.ts";
-import { INSTALL_SH, cleanupAll, install, makeMachine, sh, snapshot, startFront, stopAgent, type Front, type Machine } from "./installer-kit.ts";
+import { INSTALL_SH, PROC_TABLE_SH, cleanupAll, install, makeMachine, procNet, sh, snapshot, startFront, stopAgent, type Front, type Machine } from "./installer-kit.ts";
 
 // G13 contract C10: install.sh puts the agent behind systemd user sockets (Linux) or a launchd agent (macOS) on the binary path, keeps
 // them in step with the bundle on refresh, reports them in --check and removes them with --uninstall. CI-able: `systemctl`, `loginctl`
@@ -28,7 +28,7 @@ const LABEL = "dev.harness-hooks.agent";
 const FILE_MODE = 0o600;
 
 const SYSTEMCTL_STUB = `#!/bin/sh
-d=$(dirname "$0")
+${PROC_TABLE_SH}d=$(dirname "$0")
 ud=\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 echo "systemctl $* | files=$(ls "$ud" 2>/dev/null | tr '\\n' ' ')| agent=$([ -S "$XDG_RUNTIME_DIR/harness-hooks/agent.sock" ] && echo up || echo down)" >> "$d/units.log"
 [ -e "$d/systemctl.down" ] && exit 1
@@ -36,7 +36,9 @@ echo "systemctl $* | files=$(ls "$ud" 2>/dev/null | tr '\\n' ' ')| agent=$([ -S 
 case $2 in
   show-environment) echo "HOME=$HOME" ;;
   is-active) if [ -e "$d/inactive" ]; then echo inactive; exit 3; fi; echo active ;;
-  daemon-reload | enable) [ -e "$d/fail-$2" ] && exit 1 ;;
+  daemon-reload) [ -e "$d/fail-$2" ] && exit 1 ;;
+  enable) [ -e "$d/fail-$2" ] && exit 1; table on ;;
+  stop | disable) case "$*" in *.socket*) table off ;; esac ;;
 esac
 exit 0
 `;
@@ -94,6 +96,7 @@ async function machineFor(front: Front, platform = PLATFORM, withStubs = true): 
     stub(m, "loginctl", LOGINCTL_STUB);
     stub(m, "launchctl", LAUNCHCTL_STUB);
   }
+  procNet(m);
   writeFileSync(clientEnvFile(m), `HOOK_RELAY_PORT=${PORT}\n`, { mode: FILE_MODE });
   machines.push(m);
   return m;

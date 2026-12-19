@@ -27,7 +27,7 @@ const root = join(tmpdir(), `hh-act-${crypto.randomUUID().slice(0, 8)}`);
 const binary = join(root, "harness-hooks");
 let server: RunningServer;
 let front: ReturnType<typeof Bun.serve>;
-const seen: { path: string; authorization: string | null }[] = [];
+const seen: { path: string; authorization: string | null; session?: string }[] = [];
 
 beforeAll(async () => {
   if (Bun.which(ACTIVATE) === null) {
@@ -41,8 +41,15 @@ beforeAll(async () => {
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
-      seen.push({ path: url.pathname, authorization: req.headers.get("authorization") });
-      return await fetch(`${server.base}${url.pathname}`, { method: req.method, headers: { "content-type": "application/json" }, body: await req.text() });
+      const text = await req.text();
+      let session: string | undefined;
+      try {
+        session = (JSON.parse(text) as { session_id?: string }).session_id;
+      } catch {
+        session = undefined;
+      }
+      seen.push({ path: url.pathname, authorization: req.headers.get("authorization"), session });
+      return await fetch(`${server.base}${url.pathname}`, { method: req.method, headers: { "content-type": "application/json" }, body: text });
     },
   });
 }, 120_000);
@@ -533,7 +540,7 @@ describe("the agent's login when the OS starts it (C9)", () => {
     return { reason: text.split(" ")[0]!, mode: (await stat(path)).mode & 0o777 };
   };
 
-  test("a slow token endpoint: the first hook gets {} within FIRST_HOOK_WAIT_MS of the refresh start (no notice) while the refresh goes on; the next one is forwarded with the token", async () => {
+  test("a slow token endpoint: the first hook gets {} within its warming budget (no notice) while the refresh goes on; the next one is forwarded with the token", async () => {
     const r = await rig();
     r.fake.refreshDelayMs = 700;
     const agent = await r.box.startCli(["agent"]);
@@ -802,3 +809,82 @@ async function timedStop(r: Rig): Promise<number> {
   }
   return performance.now() - t0;
 }
+
+// Warming (C9 as built): every hook that arrives while the start-up refresh runs waits for it within its own budget. SessionStart is the binary
+// (a command hook: process start included in its time), the tool events are Claude http hooks to the relay. All times are end to end, from
+// before the connect or the spawn.
+describe("warming: hooks during the start-up refresh, by token endpoint delay", () => {
+  const DELAYS = [0, 60, 150, 306, 341, 570, 634];
+  const END_TO_END_MS = 150;
+  const rows: string[] = [];
+  afterAll(() => console.log(`WARMING TABLE (delay ms | scenario | hook: end-to-end ms, answer)\n${rows.join("\n")}`));
+
+  interface Outcome {
+    name: string;
+    ms: number;
+    endAt: number;
+    real: boolean;
+  }
+  const sessionStartBody = (session: string): string => JSON.stringify(variant(fixture("claude", "SessionStart"), {}, session));
+  async function aotSessionStart(r: Rig, session: string, t0: number): Promise<Outcome> {
+    const start = performance.now();
+    const proc = Bun.spawn([binary, "hook", "claude", "SessionStart"], { env: r.box.env, stdin: new Blob([sessionStartBody(session)]), stdout: "pipe", stderr: "pipe" });
+    await new Response(proc.stdout).text();
+    await proc.exited;
+    const end = performance.now();
+    return { name: "SessionStart(aot)", ms: end - start, endAt: end - t0, real: seen.some((x) => x.session === session) };
+  }
+  async function httpTool(r: Rig, session: string, t0: number, name: string): Promise<Outcome> {
+    const start = performance.now();
+    const res = await relayPost(r, session);
+    await res.text();
+    const end = performance.now();
+    return { name, ms: end - start, endAt: end - t0, real: seen.some((x) => x.session === session) };
+  }
+  const line = (delay: number, scenario: string, outcomes: Outcome[]): string =>
+    `${delay} | ${scenario} | ${outcomes.map((o) => `${o.name}: ${o.ms.toFixed(0)} ms ${o.real ? "real" : "{}"}`).join("; ")} | first real at ${(Math.min(...outcomes.filter((o) => o.real).map((o) => o.endAt), Number.POSITIVE_INFINITY)).toFixed(0)} ms after activation`;
+
+  for (const delay of DELAYS) {
+    test(`token endpoint ${delay} ms, (a) SessionStart alone: end to end <= ${END_TO_END_MS} ms`, async () => {
+      const r = await rig();
+      r.fake.refreshDelayMs = delay;
+      await activator(r, [binary, "agent"]);
+      const t0 = performance.now();
+      const out = [await aotSessionStart(r, `wa-${delay}`, t0)];
+      rows.push(line(delay, "a", out));
+      for (const o of out) expect(o.ms).toBeLessThan(END_TO_END_MS);
+      if (delay === 0) expect(out[0]!.real).toBe(true);
+      if (delay >= 570) expect(out[0]!.real).toBe(false);
+    });
+
+    test(`token endpoint ${delay} ms, (b) SessionStart plus 3 parallel PreToolUse 0-50 ms after it: every hook end to end <= ${END_TO_END_MS} ms`, async () => {
+      const r = await rig();
+      r.fake.refreshDelayMs = delay;
+      await activator(r, [binary, "agent"]);
+      const t0 = performance.now();
+      const all: Promise<Outcome>[] = [aotSessionStart(r, `wb-${delay}`, t0)];
+      for (const [i, offset] of [0, 25, 50].entries()) {
+        all.push(Bun.sleep(offset).then(() => httpTool(r, `wb-${delay}-${i}`, t0, `PreToolUse#${i}(+${offset})`)));
+      }
+      const out = await Promise.all(all);
+      rows.push(line(delay, "b", out));
+      for (const o of out) expect(o.ms).toBeLessThan(END_TO_END_MS);
+      if (delay === 0) for (const o of out) expect(o.real).toBe(true);
+      // a hook that was answered {} does not poison the next one: once the refresh is done every hook gets the token
+      await eventually(async () => (r.fake.grants("refresh_token").length >= 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
+      const after = await relayPost(r, `wb-${delay}-after`);
+      await after.text();
+      expect(seen.some((x) => x.session === `wb-${delay}-after`)).toBe(true);
+    });
+  }
+
+  test("a 60 ms token endpoint: the activating hook gets the real answer (a fixed 30 ms wait from the refresh start answered {} although the token was on its way)", async () => {
+    const r = await rig();
+    r.fake.refreshDelayMs = 60;
+    await activator(r, [binary, "agent"]);
+    const t0 = performance.now();
+    const o = await aotSessionStart(r, "w60", t0);
+    expect(o.real).toBe(true);
+    expect(o.ms).toBeLessThan(END_TO_END_MS);
+  });
+});
