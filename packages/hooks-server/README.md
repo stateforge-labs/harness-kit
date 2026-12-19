@@ -278,7 +278,7 @@ SCENARIO=agents10 mise exec k6@2.3.0 -- k6 run load/hook-load.js
 | `GET`/`HEAD /install/<path>` | A bundle file (and the old `manifest.json`) |
 | anything else | `404`, or `405` for the wrong method |
 
-`os` is `linux` or `darwin` and `arch` is `x64` or `arm64` (`install.sh` maps `uname -m`: `x86_64` and `amd64` to `x64`, `aarch64` to `arm64`); any other value means no binary. Each each harness version must look like `2.1.353` (at most 40 characters). A harness left out of
+`os` is `linux` or `darwin` and `arch` is `x64` or `arm64` (`install.sh` maps `uname -m`: `x86_64` and `amd64` to `x64`, `aarch64` to `arm64`); any other value means no binary. Each harness version must look like `2.1.353` (at most 40 characters). A harness left out of
 the query is left out of the answer. A bad or repeated value gives `400`. An unknown platform, or a bundle built without that platform's binary, answers `platform: null` and the shim for every event.
 Admission and cache rules are those of `/install/*`. Every `/hook` answer carries `Server-Timing: total;dur=<ms>` and, when a policy was looked up, `policy;desc="hit"|"miss";dur=<ms>`.
 
