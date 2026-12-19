@@ -110,9 +110,12 @@ file <sha256> <size> <path>
 unpacked <sha256> <size> <path>      (only for .gz files: the sha256 and size after gunzip)
 ```
 
-`files` lists only what this client needs: `install.sh`, the platform's binary (if any), the files of the chosen transports (shim files
-only when some event uses `shim`; the OpenCode plugin when OpenCode is present; the Claude marketplace template when Claude is
-present). The old `GET /install/manifest.json` stays as it is (G11 clients).
+`files` lists only what this client needs: `install.sh`; the platform's binary, or without one `install/helper.mjs` (the install
+helper for a runtime) and, when the shim or OpenCode is used, the sh wrapper and the agent bundle; the shim files only when some event
+uses `shim`; the OpenCode plugin when OpenCode is present; the Claude marketplace template when Claude is present (its shim copies only
+when a Claude event uses `shim`); the Codex template when Codex is present (the renderer keeps its events, matchers and timeouts). A
+bundle without a binary for the asked platform answers `platform none`. The old `GET /install/manifest.json` stays as it is (G11
+clients).
 
 Serving: the bundle's `manifest.json` gains `platform` on binary entries and `unpacked_sha256`/`unpacked_size` on `.gz` entries.
 Binaries are not kept in memory: their sha256 is checked once at load (streamed), and they are served from disk with a streaming body.
@@ -157,7 +160,12 @@ an older one is checked.
 - Port: `HOOK_RELAY_PORT` kept if set; else the first free port from `41000 + (uid % 2000) * 8` upward, checked with
   `install-helper free-port` (binary path only).
 - Records `$STATE/negotiated` (the query string sent). `--refresh` detects versions again; a changed query or a new serial applies.
-- After a swap the agent is stopped (as today), so the next hook starts the new binary's agent.
+- After a swap the agent is stopped (as today), so the next hook starts the new binary's agent. The shim and the OpenCode plugin start
+  the agent by running `bin/harness-hooks agent` directly when that file is the compiled binary (ELF or Mach-O magic), else with `sh`.
+- A Claude settings entry that is exactly what a pre-G13 install wrote (`$STATE/current/claude-marketplace`) is moved to the rendered
+  marketplace; any other `harness-hooks` entry is left alone and the block is printed, as before.
+- The bootstrap hands install.sh the login as one line `{"access_token":"..","refresh_token":"..","expires_in":N}` (mode 0600), which
+  install.sh reads with strict sh patterns, so the binary path needs no JSON parser.
 
 ## C7. Server-Timing (item C)
 
