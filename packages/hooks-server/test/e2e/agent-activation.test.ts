@@ -888,3 +888,126 @@ describe("warming: hooks during the start-up refresh, by token endpoint delay", 
     expect(o.ms).toBeLessThan(END_TO_END_MS);
   });
 });
+
+// N8: an agent whose `stop` reply comes late (busy with a refresh) is still waited for, and logout does not clear the store while that agent runs.
+describe("stopping an agent whose stop reply is late (N8)", () => {
+  /** Stands in for the agent: answers `stop` after `replyMs` with the pid of a process that lives for `liveS` seconds. */
+  async function slowAgent(r: Rig, replyMs: number, liveS: number): Promise<void> {
+    mkdirSync(r.box.socketDir, { recursive: true, mode: 0o700 });
+    chmodSync(r.box.socketDir, 0o700);
+    const child = Bun.spawn(["sleep", String(liveS)], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+    procs.push(child);
+    const listener = Bun.listen({
+      unix: r.box.socket,
+      socket: {
+        data(socket) {
+          setTimeout(() => {
+            socket.write(`${JSON.stringify({ ok: true, pid: child.pid })}\n`);
+            socket.end();
+          }, replyMs);
+        },
+        open() {},
+      },
+    });
+    procs.push({ kill: () => listener.stop(true) });
+  }
+  const tokenFile = (r: Rig): string => join(r.box.configDir, "refresh-token");
+
+  test("a reply after 6.5 s (the old bound was 5 s) and an agent that lives 2 s more: logout waits, and the store is cleared only after that process is gone", async () => {
+    const r = await rig();
+    expect((await readFile(tokenFile(r), "utf8")).length).toBeGreaterThan(0);
+    await slowAgent(r, 6500, 9);
+    const t0 = performance.now();
+    const logout = r.box.cli(["logout"]);
+    await Bun.sleep(3000);
+    expect((await readFile(tokenFile(r), "utf8")).length).toBeGreaterThan(0);
+    const out = await logout;
+    const ms = performance.now() - t0;
+    expect(out.code).toBe(0);
+    expect(ms).toBeGreaterThan(8500);
+    expect(await readFile(tokenFile(r), "utf8").catch(() => "")).toBe("");
+  }, 60_000);
+
+  test("an agent that never exits: logout gives up after the bound, says so, and keeps the login", async () => {
+    const r = await rig();
+    await slowAgent(r, 100, 120);
+    const out = await r.box.cli(["logout"]);
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain("the agent is still running");
+    expect((await readFile(tokenFile(r), "utf8")).length).toBeGreaterThan(0);
+  }, 90_000);
+});
+
+// R1: the agent renews the access token in the background before it ends, so no hook waits on the token endpoint while the old token is valid.
+describe("refresh ahead (R1)", () => {
+  const SEAMS = { HOOK_TEST_SEAMS: "1", HOOK_AGENT_AHEAD_JITTER_S: "0" };
+  const WARM_BUDGET_MS = 110;
+  async function firstToken(r: Rig): Promise<string> {
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    await eventually(async () => (r.fake.grants("refresh_token").length === 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
+    return r.fake.issued.access.at(-1)!;
+  }
+  const timedHook = async (r: Rig, session: string): Promise<number> => {
+    const t0 = performance.now();
+    const res = await relayPost(r, session);
+    await res.text();
+    return performance.now() - t0;
+  };
+
+  test("a hook that finds less than 120 s left is answered at once with the valid token while the renewal (340 ms endpoint) runs in the background", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "0" } });
+    r.fake.accessTtlS = 100;
+    const token = await firstToken(r);
+    r.fake.refreshDelayMs = 340;
+    const ms = await timedHook(r, "ahead-1");
+    expect(ms).toBeLessThan(WARM_BUDGET_MS);
+    expect(seen.at(-1)!.authorization).toBe(`Bearer ${token}`);
+    // the renewal ran meanwhile
+    await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined));
+    const next = r.fake.issued.access.at(-1)!;
+    expect(next).not.toBe(token);
+    await eventually(async () => ((await timedHook(r, "ahead-2"), seen.at(-1)!.authorization === `Bearer ${next}` ? true : undefined)));
+  }, 60_000);
+
+  test("the timer renews before the token ends with no hook at all", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "4" } });
+    r.fake.accessTtlS = 8;
+    await firstToken(r);
+    r.fake.refreshDelayMs = 340;
+    const t0 = performance.now();
+    await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined), 12_000);
+    const at = performance.now() - t0;
+    expect(at).toBeGreaterThan(2500);
+    expect(at).toBeLessThan(8000);
+  }, 60_000);
+
+  test("a failed background refresh is retried with backoff, and a hook meanwhile still gets the valid token", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "8", HOOK_AGENT_AHEAD_BACKOFF_MS: "400" } });
+    r.fake.accessTtlS = 14;
+    const token = await firstToken(r);
+    r.fake.refreshFailures = 2;
+    // the timer fires after about 6 s: two 503 answers, then the third try succeeds (after 400 and 800 ms)
+    await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined), 12_000);
+    const ms = await timedHook(r, "retry-1");
+    expect(ms).toBeLessThan(WARM_BUDGET_MS);
+    expect(seen.at(-1)!.authorization).toBe(`Bearer ${token}`);
+    await eventually(async () => (r.fake.grants("refresh_token").length === 4 ? true : undefined), 10_000);
+    expect(r.fake.issued.access.at(-1)).not.toBe(token);
+  }, 60_000);
+
+  test("after the token ended during a long gap the on-demand path applies as before: the hook waits for the renewal (measured)", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "2", HOOK_AGENT_AHEAD_BACKOFF_MS: "300" } });
+    r.fake.accessTtlS = 4;
+    await firstToken(r);
+    r.fake.refreshFailures = 1000;
+    await Bun.sleep(10_000);
+    r.fake.refreshFailures = 0;
+    r.fake.refreshDelayMs = 340;
+    const ms = await timedHook(r, "gap-1");
+    console.log(`R1 hook after the token ended: ${ms.toFixed(0)} ms`);
+    expect(ms).toBeGreaterThan(300);
+    expect(seen.at(-1)!.session).toBe("gap-1");
+    expect(seen.at(-1)!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
+  }, 60_000);
+});
