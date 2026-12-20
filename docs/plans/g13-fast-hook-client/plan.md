@@ -1,15 +1,20 @@
 # G13: fast hooks: plan
 
-Status: approved by the owner 2026-12-18 (decisions below); interfaces in `contract.md`.
+Status: approved by the owner 2026-12-18; amended by the owner 2026-12-20 (no `http` hooks; the cold first hook may wait up to 1 s;
+[ADR 0008](../../decisions/0008-every-claude-and-codex-hook-runs-the-prebuilt-program.md)). Decisions below; interfaces in `contract.md`.
 Evidence: study R-2026-12-18-03, `docs/research/studies/2026-12-18-hook-client-latency/README.md` (step timing, the capability matrix F10,
 captures from Claude Code 2.1.353 and Codex 0.177.4).
 
 ## Acceptance (owner)
 
 A hook, end to end as the harness runs it: warm p50 <= 30 ms, warm p95 <= 50 ms, cold <= 150 ms. Phase 21 is not done until met.
+Since 2026-12-20 the cold target is measured without the login wait (supervisor, within the owner's approval of the 1 s wait; ADR 0008).
 
 Today (measured, loopback server, no TLS): Claude Code 61 / 70 ms, Codex 64 / 86 ms, plus 11-24 ms of TLS per hook to the gateway.
-Target design (derived from measured parts, F10): Claude Code http ~5 / ~12 ms; AOT command ~16-21 / ~22 ms; cold ~65-80 ms.
+Target design (derived from measured parts, F10): AOT command ~16-21 / ~22 ms; cold ~65-80 ms before the login wait.
+
+Cold start (owner, 2026-12-20): the first hook after a reboot or a long idle may wait up to 1 s for the agent's first refresh; after that
+it stays fail-open (`{}`).
 
 ## Owner constraints, as rules of this plan
 
@@ -34,22 +39,8 @@ Target design (derived from measured parts, F10): Claude Code http ~5 / ~12 ms; 
   token and the client headers, and retries once on a dropped idle connection;
 - op `hook` on the unix socket: `{op:"hook", harness, body, claims}` -> `{status, body}`; `claims` are the env claim headers the AOT
   client read from its own environment (`ENG_PROJECT`, `ENG_AGENT_ROLE` -> `x-hook-project`, `x-hook-role`);
-- a loopback HTTP listener for Claude Code http hooks: `POST /hook/<harness>` on `127.0.0.1:<port>`.
-
-Loopback listener guards (any local user can open a loopback port; the unix socket is 0600 in a 0700 dir):
-
-- a per-user key, 32 random bytes made by `install.sh`, stored 0600 in the state dir, required in `x-harness-hooks-key` (constant-time
-  compare); Claude Code sends it from the hook's `headers` (verified live: Claude Code fills `$VAR` from the settings `env` block and
-  from its environment; the installer renders the literal value into the plugin's hooks file, 0600, the way it already renders
-  `@STATE@`);
-- `Host` must be `127.0.0.1:<port>`; any `Origin` header or `OPTIONS` request is refused (no CORS, so a web page cannot call it);
-- on Linux, the peer's uid is checked once per connection from `/proc/net/tcp{,6}` (Claude Code keeps one connection per session,
-  verified); macOS relies on the key;
-- the port is picked by `install.sh` from a per-user range, written to `client.env` and into the hooks file; if it is taken, the agent
-  reports it in `harness-hooks status` and the `SessionStart` command shows one notice.
-
-Claude Code sends the env claims itself: the http hook's `headers` map `x-hook-project: $ENG_PROJECT` and `x-hook-role: $ENG_AGENT_ROLE`
-with `allowedEnvVars`; an empty value is treated as absent.
+- no loopback HTTP listener (owner, 2026-12-20, ADR 0008): every Claude and Codex event reaches the agent through the AOT command and
+  the 0600 unix socket.
 
 ### D2. The AOT client: `harness-hooks` as one binary per platform
 
@@ -69,8 +60,7 @@ with `allowedEnvVars`; an empty value is treated as absent.
 
 | Harness | Events | Transport |
 | --- | --- | --- |
-| Claude Code (version in the matrix) | SubagentStart, PreToolUse, PostToolUse, SubagentStop | http -> agent loopback, `timeout: 5`, fail-open |
-| Claude Code | SessionStart | AOT command (starts the agent) |
+| Claude Code (version in the matrix) | every eng event | AOT command (owner, 2026-12-20) |
 | Codex (version in the matrix) | every eng event | AOT command |
 | OpenCode | its plugin hooks | in-process plugin, unchanged (0.9 ms in process) |
 | unknown platform, or a version older than the matrix row | every event | today's shim |
@@ -97,16 +87,15 @@ with `allowedEnvVars`; an empty value is treated as absent.
 - Matrix: every harness x version x platform combination gets the expected manifest (transport per event, files, sha256).
 - AOT binary (linux x64 in CI): hook through the agent; agent down -> started; agent cannot start -> direct call; server down -> `{}`;
   timeout -> `{}`; claims headers sent; no token in argv/env of the hook process.
-- Loopback listener: no key, wrong key, `Origin` present, wrong `Host`, `OPTIONS` -> refused; right key -> forwarded; on Linux a
-  connection from another uid is refused (test with a second user where the CI image allows it, else a seam).
-- Claude Code http hook shape: the rendered hooks file (`type: "http"`, timeout, headers, allowedEnvVars, key) is checked against the
-  matrix; a real Claude Code capture runs on demand (study script), not in CI.
-- Latency guard in CI with wide ceilings (catches a regression such as a `process.stdout` import on the hook path), and the study's
-  capture scripts for the before/after numbers in the MR.
+- No listener on a TCP port; the rendered Claude hooks file has only `command` hooks.
+- The latency targets as tests (supervisor, 2026-12-20): warm p50 <= 30 ms and p95 <= 50 ms per hook for Claude and Codex; the cold
+  first hook takes <= 150 ms outside the login wait, waits for the login no longer than 1 s and then answers `{}`; the output gives
+  the cold time with and without the wait. The study's capture scripts give the before/after numbers in
+  the MR.
 
 ## Delivery
 
-One harness-kit MR (parallel agents by area: agent relay + loopback; AOT binary + CI matrix build; manifest negotiation + install.sh;
+One harness-kit MR (parallel agents by area: agent relay; AOT binary + CI matrix build; manifest negotiation + install.sh;
 Server-Timing), two Sonnet reviews, before/after numbers in the MR. A k3s MR only to pin the new image.
 
 ## Owner decisions (2026-12-18)
@@ -115,3 +104,8 @@ Server-Timing), two Sonnet reviews, before/after numbers in the MR. A k3s MR onl
 2. OpenCode: the in-process plugin, unchanged.
 3. The client binaries live in the hooks-server image; the install endpoint serves only the client's platform, with sha256 and size.
 4. Server AOT: skipped; keep today's server; keep the `Server-Timing` header.
+
+## Owner decisions (2026-12-20, relayed by the supervisor; ADR 0008)
+
+5. Claude's hooks drop HTTP: the prebuilt program handles every Claude event, as for Codex.
+6. The first hook after a long idle may wait up to 1 second for the login; after that it stays fail-open as agreed.
