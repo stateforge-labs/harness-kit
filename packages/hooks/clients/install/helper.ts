@@ -282,6 +282,24 @@ async function agentStop(dir: string): Promise<void> {
 }
 
 /**
+ * Copies `file` to `<file>.harness-hooks-backup.<epoch ms>` before the installer changes it (the original bytes and mode, a name that is never reused: O_EXCL),
+ * says so on stdout (`backup <path>`) and returns the path.
+ */
+function backupBeforeChange(file: string): string {
+  const mode = statSync(file).mode & 0o777;
+  const backup = `${file}.harness-hooks-backup.${Date.now()}.${randomBytes(3).toString("hex")}`;
+  const fd = openSync(backup, "wx", mode);
+  try {
+    writeFileSync(fd, readFileSync(file));
+    fchmodSync(fd, mode);
+  } finally {
+    closeSync(fd);
+  }
+  out(`backup ${backup}`);
+  return backup;
+}
+
+/**
  * Writes `content` to a new file `<dir>/.<base>.tmp.<pid>.<random>` and renames it over `target`. The temp file is created with flag "wx" (O_EXCL), so a
  * symlink planted at that name is never followed (the open fails), and its mode is set on the open descriptor, not by path.
  */
@@ -332,6 +350,7 @@ function claudeMerge(file: string, marketplace: string, earlier?: string): void 
     if (!earlier || !entryIs(earlier)) return out("differs");
   }
   const next = { ...cur, extraKnownMarketplaces: { ...(mk as Json | undefined), ...want.extraKnownMarketplaces }, enabledPlugins: { ...(ep as Json | undefined), ...want.enabledPlugins } };
+  if (existsSync(file)) backupBeforeChange(file);
   writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, mode);
   out("wrote");
 }
@@ -566,11 +585,12 @@ function claudeUnmerge(file: string, marketplace: string, earlier: string | unde
   const next: Json = { ...rest, ...(Object.keys(mkRest).length > 0 ? { extraKnownMarketplaces: mkRest } : {}), ...(Object.keys(epRest).length > 0 ? { enabledPlugins: epRest } : {}) };
   if (dry) return out("removed");
   const mode = lstatSync(file).mode & 0o777;
+  backupBeforeChange(file);
   writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, mode);
   out("removed");
 }
 
-// claude-drop-http <settings.json> <apply|check> <rendered hooks.json> <hook url>...: prints one line `removed <Event> <url> => <what happens to it>` for each entry
+// claude-drop-http <settings.json> <apply|check> <rendered hooks.json> <backed|fresh> <hook url>...: (`backed`: this run already made a backup of the file) prints one line `removed <Event> <url> => <what happens to it>` for each entry
 // removed (or that would be), `backup <path>` when a backup was made, then removed | unchanged | differs.
 // It removes only the exact form that the checkout installer's old claude target printed (before ADR 0008): a handler with exactly the keys
 // {type, url, timeout}, type "http", timeout 10 or 60 and url `<base>/hook` or `<base>/hook/<harness>`, where <base> is one of the given URLs or the old default
@@ -580,7 +600,7 @@ function claudeUnmerge(file: string, marketplace: string, earlier: string | unde
 const OLD_HTTP_KEYS = ["timeout", "type", "url"];
 const OLD_HTTP_TIMEOUTS = [10, 60];
 const printable = (text: string): string => text.replace(/[^\x20-\x7e]/g, "?");
-function claudeDropHttp(file: string, mode: string, renderedHooks: string, bases: string[]): void {
+function claudeDropHttp(file: string, mode: string, renderedHooks: string, backed: string, bases: string[]): void {
   if (!existsSync(file) || lstatSync(file).isSymbolicLink()) return out("unchanged");
   let cur: unknown;
   try {
@@ -631,16 +651,7 @@ function claudeDropHttp(file: string, mode: string, renderedHooks: string, bases
   if (removed.length === 0) return out("unchanged");
   if (mode === "apply") {
     const fileMode = statSync(file).mode & 0o777;
-    // the backup: the original bytes, the original mode, a name that is never reused (O_EXCL)
-    const backup = `${file}.harness-hooks-backup.${Date.now()}`;
-    const fd = openSync(backup, "wx", fileMode);
-    try {
-      writeFileSync(fd, readFileSync(file));
-      fchmodSync(fd, fileMode);
-    } finally {
-      closeSync(fd);
-    }
-    out(`backup ${backup}`);
+    if (backed !== "backed") backupBeforeChange(file);
     const { hooks: _h, ...rest } = cur;
     const next: Json = { ...rest, ...(Object.keys(nextHooks).length > 0 ? { hooks: nextHooks } : {}) };
     writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, fileMode);
@@ -688,7 +699,7 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "units-render": unitsRender(a); break;
       case "launchd-render": launchdRender(a); break;
       case "claude-serve-old": claudeServeOld(a[0] ?? "", a[1] ?? ""); break;
-      case "claude-drop-http": claudeDropHttp(a[0] ?? "", a[1] ?? "check", a[2] ?? "", a.slice(3)); break;
+      case "claude-drop-http": claudeDropHttp(a[0] ?? "", a[1] ?? "check", a[2] ?? "", a[3] ?? "fresh", a.slice(4)); break;
       case "claude-unmerge": claudeUnmerge(a[0] ?? "", a[1] ?? "", a[2] === "-" ? undefined : a[2], a[3] === "check"); break;
       default: fail("unknown install-helper command");
     }

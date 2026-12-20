@@ -295,7 +295,7 @@ describe("e2e: upgrade from the released installer, with its login agent running
     expect({ code: gone.code, stderr: gone.stderr }).toEqual({ code: 0, stderr: "" });
     await Bun.sleep(300);
     // known_marketplaces.json is the model of Claude's own file (claude-session-kit.ts), not the installer's
-    const left = listAll(m).filter((f) => !empty.includes(f) && !f.endsWith("/plugins/known_marketplaces.json"));
+    const left = listAll(m).filter((f) => !empty.includes(f) && !f.endsWith("/plugins/known_marketplaces.json") && !f.includes(".harness-hooks-backup."));
     expect(left).toEqual([]);
     expect(JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8"))).toEqual({ theme: "dark", hooks: USER_HOOKS });
   }, 300_000);
@@ -637,7 +637,7 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
   };
   const USER_ENTRIES = [`PreToolUse: ${JSON.stringify(USER_HTTP)}`, `PreToolUse: ${JSON.stringify(USER_CMD)}`];
 
-  test("install removes the old http entries (this URL and the old default), says which, keeps the user's http and command hooks; --uninstall removes them too", async () => {
+  test("install removes the old http entries (this URL and the old default), says which, keeps the user's http and command hooks; --uninstall leaves them (nothing replaces them there)", async () => {
     const front = await startFront();
     const m = makeMachine(["claude", "codex"]);
     setVersion(m, "claude", CLAUDE_VERSION);
@@ -659,7 +659,7 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
     const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
     expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
     for (const [event] of OLD_EVENTS) expect(up.stdout).toContain(`removed the old http hook (${event} `);
-    expect(up.stdout).toContain("removed the old http hook (Setup http://127.0.0.1:8787/hook)");
+    expect(up.stdout).toContain("removed the old http hook (Setup http://127.0.0.1:8787/hook => removed, not covered by the eng hook set: Setup)");
     expect(up.stdout).not.toContain("their/webhook");
     expectOnlyPrebuiltCommands(m, claudeDir, USER_ENTRIES);
     const after = JSON.parse(readFileSync(file, "utf8")) as { theme: string; hooks: Record<string, unknown> };
@@ -672,16 +672,17 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
     expect(again.code).toBe(0);
     expect(again.stdout).not.toContain("old http hook");
 
-    // --uninstall: an old entry that came back is removed too, the user's stay
+    // --uninstall does not touch them: the plugin is removed there, so nothing would replace them
     withOld(front.hooksUrl, claudeDir);
+    const withEntries = readFileSync(file, "utf8");
     const dry = await sh([join(m.stateDir, "current", "install.sh"), "--uninstall"], m.env);
-    expect(dry.stdout).toContain("would remove the old http hook (SubagentStart ");
-    expect(readFileSync(file, "utf8")).toContain(`${front.hooksUrl}/hook`);
+    expect(dry.stdout).not.toContain("old http hook");
     const gone = await sh([join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], m.env);
     expect({ code: gone.code, stderr: gone.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(gone.stdout).toContain("removed the old http hook (SubagentStart ");
-    const end = JSON.parse(readFileSync(file, "utf8")) as { theme: string; hooks: Record<string, unknown> };
-    expect(end).toEqual({ theme: "dark", hooks: { PreToolUse: [{ matcher: "Bash", hooks: [USER_HTTP, USER_CMD] }, { matcher: "Bash", hooks: [USER_HTTP, USER_CMD] }] } });
+    expect(gone.stdout).not.toContain("old http hook");
+    const end = JSON.parse(readFileSync(file, "utf8")) as { theme: string; hooks: Record<string, unknown[]> };
+    expect(end.theme).toBe("dark");
+    expect(Object.keys(end.hooks).sort()).toEqual(Object.keys(JSON.parse(withEntries).hooks).sort());
   }, 300_000);
 
   test("a settings.json that is a symlink is left alone", async () => {
@@ -701,5 +702,96 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
     expect(up.code).toBe(0);
     expect(lstatSync(join(claudeDir, "settings.json")).isSymbolicLink()).toBe(true);
     expect(readFileSync(real, "utf8")).toBe(before);
+  }, 300_000);
+
+  /** A machine whose Claude settings are written by the test; returns what the install said. */
+  async function installOver(doc: Record<string, unknown>, mode = 0o600) {
+    const front = await startFront();
+    const m = makeMachine(["claude", "codex"]);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    await front.plug(bundleWithBinary(1));
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    const file = join(claudeDir, "settings.json");
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, { mode });
+    chmodSync(file, mode);
+    return { front, m, claudeDir, file, original: readFileSync(file, "utf8"), run: () => install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH) };
+  }
+  const backupsOf = (claudeDir: string): string[] => readdirSync(claudeDir).filter((f) => f.startsWith("settings.json.harness-hooks-backup.")).sort();
+
+  test("M1: only the exact form {type, url, timeout 10 or 60} goes; an entry with headers, allowedEnvVars, another key or another timeout is the user's and stays", async () => {
+    const url = "http://127.0.0.1:8787/hook";
+    const keep = [
+      { type: "http", url, timeout: 10, headers: { Authorization: "Bearer $T" }, allowedEnvVars: ["T"] },
+      { type: "http", url, timeout: 10, allowedEnvVars: ["T"] },
+      { type: "http", url, timeout: 10, note: "mine" },
+      { type: "http", url, timeout: 7 },
+      { type: "http", url },
+      { type: "http", url: `${url}/other`, timeout: 10 },
+    ];
+    const t = await installOver({ hooks: { SubagentStart: [{ hooks: [...keep, { type: "http", url, timeout: 10 }] }] } });
+    const up = await t.run();
+    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    const after = JSON.parse(readFileSync(t.file, "utf8")) as { hooks: { SubagentStart: Array<{ hooks: unknown[] }> } };
+    expect(after.hooks.SubagentStart).toEqual([{ hooks: keep }]);
+    expect(up.stdout.match(/removed the old http hook/g)).toHaveLength(1);
+  }, 300_000);
+
+  test("M2a: nothing is removed from a settings file that does not enable the plugin after the merge (it was left alone)", async () => {
+    const old = { hooks: { SubagentStart: [{ hooks: [{ type: "http", url: "http://127.0.0.1:8787/hook", timeout: 10 }] }] }, extraKnownMarketplaces: { "harness-hooks": { source: { source: "directory", path: "/somewhere/else" } } }, enabledPlugins: { "harness-hooks@harness-hooks": false } };
+    const t = await installOver(old);
+    const up = await t.run();
+    expect(up.code).toBe(0);
+    expect(up.stdout).toContain("left alone");
+    expect(up.stdout).not.toContain("old http hook");
+    expect(readFileSync(t.file, "utf8")).toBe(t.original);
+    expect(backupsOf(t.claudeDir)).toEqual([]);
+  }, 300_000);
+
+  test("M2b: one true line per removed entry (covered, other tools, not in the eng set) and a backup of the file, kept and never overwritten", async () => {
+    const entry = { type: "http", url: "http://127.0.0.1:8787/hook", timeout: 10 };
+    const t = await installOver({ theme: "dark", hooks: { SubagentStart: [{ hooks: [entry] }], PreToolUse: [{ hooks: [entry] }, { matcher: "Agent|Bash", hooks: [entry] }], Stop: [{ hooks: [entry] }] } }, 0o640);
+    const up = await t.run();
+    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(up.stdout).toContain("old http hook (SubagentStart http://127.0.0.1:8787/hook => replaced by the prebuilt command)");
+    expect(up.stdout).toContain("old http hook (PreToolUse http://127.0.0.1:8787/hook => removed; PreToolUse (tools other than Agent|Bash) is not covered by the eng hook set)");
+    expect(up.stdout).toContain("old http hook (PreToolUse http://127.0.0.1:8787/hook => replaced by the prebuilt command)");
+    expect(up.stdout).toContain("old http hook (Stop http://127.0.0.1:8787/hook => removed, not covered by the eng hook set: Stop)");
+    const backups = backupsOf(t.claudeDir);
+    expect(backups).toHaveLength(1);
+    const backup = join(t.claudeDir, backups[0]!);
+    expect(up.stdout).toContain(backup);
+    expect(readFileSync(backup, "utf8")).toBe(t.original);
+    expect(lstatSync(backup).mode & 0o777).toBe(0o640);
+    // a later change makes another backup; the first one is never overwritten
+    const doc = JSON.parse(readFileSync(t.file, "utf8")) as { hooks?: Record<string, unknown[]> };
+    doc.hooks = { ...(doc.hooks ?? {}), Stop: [{ hooks: [entry] }] };
+    writeFileSync(t.file, `${JSON.stringify(doc, null, 2)}\n`);
+    const later = await t.run();
+    expect(later.code).toBe(0);
+    const all = backupsOf(t.claudeDir);
+    expect(all).toHaveLength(2);
+    expect(readFileSync(backup, "utf8")).toBe(t.original);
+  }, 300_000);
+
+  test("no file that an agent runs or reads as hook configuration is group- or world-writable after an install and a refresh", async () => {
+    const t = await installOver({ theme: "dark" });
+    expect((await t.run()).code).toBe(0);
+    const refreshed = await sh([join(t.m.stateDir, "current", "install.sh"), "--refresh", "--apply"], { ...t.m.env, HOOK_URL: t.front.hooksUrl });
+    expect(refreshed.code).toBe(0);
+    const writable: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isSymbolicLink()) continue;
+        if (entry.isDirectory()) walk(path);
+        else if ((lstatSync(path).mode & 0o022) !== 0) writable.push(path);
+      }
+    };
+    for (const root of [join(t.m.stateDir, "rendered"), join(t.m.stateDir, "versions"), join(t.m.stateDir, "current", "claude-marketplace")]) if (existsSync(root)) walk(root);
+    for (const file of [join(t.m.home, ".codex", "hooks.json"), join(t.claudeDir, "settings.json")]) if (existsSync(file) && (lstatSync(file).mode & 0o022) !== 0) writable.push(file);
+    expect(writable).toEqual([]);
   }, 300_000);
 });

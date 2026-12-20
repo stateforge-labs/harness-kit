@@ -1014,23 +1014,26 @@ wire_claude() {
     return 0
   fi
   mkdir -p "$CLAUDE_DIR"
-  wcl_result=$(js claude-merge "$wcl_file" "$(claude_marketplace)" "$STATE/current/claude-marketplace") || { warn "claude: cannot edit $wcl_file"; print_claude_block; return 0; }
+  wcl_out=$(js claude-merge "$wcl_file" "$(claude_marketplace)" "$STATE/current/claude-marketplace") || { warn "claude: cannot edit $wcl_file"; print_claude_block; return 0; }
+  wcl_result=$(printf '%s\n' "$wcl_out" | tail -n 1)
+  WCL_BACKED=fresh
+  case $wcl_out in *backup\ *) WCL_BACKED=backed; say "claude: kept a backup of $wcl_file before changing it: $(printf '%s\n' "$wcl_out" | sed -n 's/^backup //p' | head -n 1)" ;; esac
   case $wcl_result in
     wrote) say "claude: wrote $wcl_file" ;;
     unchanged) say "claude: unchanged $wcl_file" ;;
     *) say "claude: $wcl_file already has other harness-hooks keys and is left alone."; print_claude_block ;;
   esac
-  drop_old_http "$CLAUDE_DIR" apply
+  drop_old_http "$CLAUDE_DIR" apply "$WCL_BACKED"
 }
 
 # Entries of the checkout installer's old claude target (ADR 0008: exactly {type: http, url: <url>/hook or <url>/hook/<harness>, timeout: 10 or 60}) are
 # removed from <dir>/settings.json, and only when that file enables the plugin whose hooks replace them. Each removed entry is said with what happens to its
 # event; a backup of the file is made first (the helper prints its path). Any other hook stays. <dir> <apply|check>. --uninstall does not call this:
 # the plugin is being removed there, so nothing would replace them.
-drop_old_http() {
+drop_old_http() { # <dir> <apply|check> [backed]
   dh_file=$1/settings.json
   [ -f "$dh_file" ] && [ ! -L "$dh_file" ] || return 0
-  dh_out=$(js claude-drop-http "$dh_file" "$2" "$(claude_marketplace)/harness-hooks/hooks/hooks.json" "$URL") || { warn "claude: cannot check $dh_file for old http hooks"; return 0; }
+  dh_out=$(js claude-drop-http "$dh_file" "$2" "$(claude_marketplace)/harness-hooks/hooks/hooks.json" "${3:-fresh}" "$URL") || { warn "claude: cannot check $dh_file for old http hooks"; return 0; }
   dh_res=$(printf '%s\n' "$dh_out" | tail -n 1)
   printf '%s\n' "$dh_out" | while IFS= read -r dh_line; do
     case $dh_line in
@@ -1840,7 +1843,9 @@ do_uninstall() {
   if [ -n "$un_cdir" ] && [ -f "$un_cdir/settings.json" ] && [ ! -L "$un_cdir/settings.json" ] && [ "$un_helper" = 1 ]; then
     un_mode=
     [ "$APPLY" = 1 ] || un_mode=check
-    un_res=$(js claude-unmerge "$un_cdir/settings.json" "$(claude_marketplace)" "$STATE/current/claude-marketplace" "$un_mode") || un_res=failed
+    un_out=$(js claude-unmerge "$un_cdir/settings.json" "$(claude_marketplace)" "$STATE/current/claude-marketplace" "$un_mode") || un_out=failed
+    un_res=$(printf '%s\n' "$un_out" | tail -n 1)
+    case $un_out in *backup\ *) say "claude: kept a backup of $un_cdir/settings.json before changing it: $(printf '%s\n' "$un_out" | sed -n 's/^backup //p' | head -n 1)" ;; esac
     case $un_res in
       removed) un_any=1; if [ "$APPLY" = 1 ]; then say "claude: removed the harness-hooks entries from $un_cdir/settings.json"; else say "claude: would remove the harness-hooks entries from $un_cdir/settings.json"; fi ;;
       unchanged) ;;
