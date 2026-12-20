@@ -628,6 +628,30 @@ login_headers_sh() { # <login file>
   (umask 077; printf 'authorization: Bearer %s\n' "$lh_token" >"$TMP/headers")
 }
 
+# An install of the first release has no helper but a running login agent that holds the login: ask it for the token (the runtime that
+# release runs on is on PATH). Writes $TMP/headers; fails when there is no such agent, no runtime or no login. Never prints a token.
+legacy_agent_headers() {
+  [ -f "$STATE/current/agent/harness-hooks.mjs" ] || return 1
+  [ -n "$RT" ] || find_runtime || return 1
+  "$RT" -e 'const [dir, out] = process.argv.slice(1);
+const c = require("node:net").createConnection(require("node:path").join(dir, "agent.sock"));
+let buf = "";
+const give = (code) => process.exit(code);
+setTimeout(() => give(1), 10000).unref();
+c.on("connect", () => c.write("{\"op\":\"token\"}\n"));
+c.on("data", (d) => {
+  buf += d;
+  if (!buf.includes("\n")) return;
+  try {
+    const r = JSON.parse(buf.split("\n")[0]);
+    if (r.ok !== true || typeof r.authorization !== "string" || !/^Bearer [A-Za-z0-9._~+\/=-]+$/.test(r.authorization)) give(3);
+    require("node:fs").writeFileSync(out, "authorization: " + r.authorization + "\n", { mode: 0o600 });
+    give(0);
+  } catch { give(1); }
+});
+c.on("error", () => give(1));' "$(agent_dir)" "$TMP/headers" 2>/dev/null
+}
+
 # Writes $TMP/headers (a curl header file, mode 600) from the login file, else from the login agent. Never prints a token.
 get_token() {
   if [ -n "$LOGIN_FILE" ]; then
@@ -639,6 +663,7 @@ get_token() {
     die "the login file $LOGIN_FILE must be a regular file of yours with mode 600, in the one-line form this script reads without node or bun. Nothing was written."
   fi
   have_helper || use_installed_helper || {
+    if legacy_agent_headers; then return 0; fi
     if [ "$REFRESH" = 1 ]; then say "refresh: the installed bundle has no install helper; skipped"; exit 0; fi
     die "not logged in (no login agent is installed yet). Run 'harness-hooks login' once it is, or the bootstrap, or pass --login-file. Nothing was written."
   }
@@ -775,6 +800,15 @@ render_codex() { # -> $TMP/codex-hooks.json
   js codex-render "$STATE/current/codex/hooks.json.tmpl" "$TMP/codex-hooks.json" "$STATE" "$(current_manifest)"
 }
 
+# What the first release wrote to the Codex hooks file: its template with the state path filled in, no record kept. Written to
+# $TMP/legacy-codex.json from the bundle that was installed before (or the current one); fails when there is none.
+legacy_codex_render() {
+  for lc_b in "$STATE/previous" "$STATE/current"; do
+    if [ -f "$lc_b/codex/hooks.json.tmpl" ]; then sed "s|@STATE@|$STATE|g" "$lc_b/codex/hooks.json.tmpl" >"$TMP/legacy-codex.json" && return 0; fi
+  done
+  return 1
+}
+
 wire_codex() {
   render_codex || { warn "codex: cannot render hooks.json from the bundle's template"; return 0; }
   wc_target=$(codex_target)
@@ -782,8 +816,8 @@ wire_codex() {
   if [ -e "$wc_target" ] || [ -L "$wc_target" ]; then
     if [ ! -L "$wc_target" ] && cmp -s "$TMP/codex-hooks.json" "$wc_target"; then
       say "codex: unchanged $wc_target"
-    elif [ ! -L "$wc_target" ] && [ -f "$wc_kept" ] && cmp -s "$wc_kept" "$wc_target"; then
-      # The file is the one an earlier run wrote and nobody edited: it follows the new choice of transports.
+    elif [ ! -L "$wc_target" ] && { { [ -f "$wc_kept" ] && cmp -s "$wc_kept" "$wc_target"; } || { legacy_codex_render && cmp -s "$TMP/legacy-codex.json" "$wc_target"; }; }; then
+      # The file is the one an earlier run (or the first release) wrote and nobody edited: it follows the new choice of transports.
       put_file "$TMP/codex-hooks.json" "$wc_target" 644
       say "codex: updated $wc_target"
     else
@@ -1603,7 +1637,7 @@ do_uninstall() {
   # 3. the wiring this script wrote; anything else is left
   un_codex=$(codex_target)
   if [ -f "$un_codex" ] && [ ! -L "$un_codex" ]; then
-    if [ -f "$(rendered_dir)/codex-hooks.json" ] && cmp -s "$(rendered_dir)/codex-hooks.json" "$un_codex"; then
+    if { [ -f "$(rendered_dir)/codex-hooks.json" ] && cmp -s "$(rendered_dir)/codex-hooks.json" "$un_codex"; } || { legacy_codex_render && cmp -s "$TMP/legacy-codex.json" "$un_codex"; }; then
       un_any=1
       drop codex "$un_codex"
     else
