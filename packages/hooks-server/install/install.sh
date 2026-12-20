@@ -33,6 +33,7 @@ UNIT_PREFIX=harness-hooks
 LAUNCHD_LABEL=dev.harness-hooks.agent
 DEFAULT_ENV_HEADERS='ENG_PROJECT=project,ENG_AGENT_ROLE=role'
 LOCK_WAIT_STEPS=300
+case ${HOOK_TEST_SEAMS:-}${HOOK_TEST_LOCK_WAIT_STEPS:-x} in 1[0-9]*) LOCK_WAIT_STEPS=${HOOK_TEST_LOCK_WAIT_STEPS} ;; esac # test seam: a short wait
 STALE_LOCK_MINUTES=5
 VERSION_TIMEOUT_S=5
 HTTP_NOT_FOUND=404
@@ -82,7 +83,8 @@ cleanup() {
   if [ "$LOCKED" = 1 ]; then rm -rf "${STATE:?}"/lock; LOCKED=0; fi
   # A refresh that got an answer from the server counts for the day; one that did not leaves the stamp alone, and the
   # session trigger retries after HOOK_REFRESH_RETRY_S.
-  if [ "$REFRESH" = 1 ] && [ "$APPLY" = 1 ] && [ "$REACHED" = 1 ] && [ -d "$STATE" ]; then : >"$STATE/refresh.stamp" 2>/dev/null || true; fi
+  # Only while the install is still there: a refresh that outlived an --uninstall must leave nothing behind (and never makes the directory).
+  if [ "$REFRESH" = 1 ] && [ "$APPLY" = 1 ] && [ "$REACHED" = 1 ] && [ -f "$STATE/current/install.sh" ]; then : >"$STATE/refresh.stamp" 2>/dev/null || true; fi
   if [ -n "$TMP" ] && [ -d "$TMP" ]; then rm -rf "${TMP:?}"; fi
 }
 trap cleanup EXIT
@@ -599,7 +601,12 @@ private_tmp() {
 }
 
 lock_acquire() { # <wait steps of 0.2 s>
-  [ -d "$STATE" ] || mkdir -p "$STATE" || die "cannot create $STATE"
+  # A refresh and an uninstall only work on an install that is there: they never make the directory (return 2: it is not there).
+  if [ "$REFRESH" = 1 ] || [ "$UNINSTALL" = 1 ]; then
+    [ -d "$STATE" ] || return 2
+  else
+    [ -d "$STATE" ] || mkdir -p "$STATE" || die "cannot create $STATE"
+  fi
   [ -w "$STATE" ] || die "$STATE is not writable"
   la_i=0
   while ! mkdir "$STATE/lock" 2>/dev/null; do
@@ -650,6 +657,17 @@ kill_point() { # <label>
   KP_N=$((KP_N + 1))
   if [ -n "${HOOK_TEST_KILL_TRACE:-}" ]; then printf '%s %s\n' "$KP_N" "$1" >>"$HOOK_TEST_KILL_TRACE"; fi
   if [ "${HOOK_TEST_KILL_AT:-}" = "$KP_N" ]; then kill -9 "$$"; fi
+}
+
+# Test seam (HOOK_TEST_SEAMS=1 only): a refresh stops at the named point (HOOK_TEST_REFRESH_PAUSE=<point>:<file>) by writing <file>.reached and
+# waits (at most 60 s) until <file>.go exists. Points: before-lock (after the checks of the run, before it takes the lock), holding-lock (holding it, the checks done).
+refresh_pause() { # <point>
+  [ "${HOOK_TEST_SEAMS:-}" = 1 ] && [ "$REFRESH" = 1 ] || return 0
+  case ${HOOK_TEST_REFRESH_PAUSE:-} in "$1":*) ;; *) return 0 ;; esac
+  rp_file=${HOOK_TEST_REFRESH_PAUSE#*:}
+  : >"$rp_file.reached"
+  rp_i=0
+  while [ ! -e "$rp_file.go" ] && [ "$rp_i" -lt 300 ]; do sleep 0.2; rp_i=$((rp_i + 1)); done
 }
 
 link_swap() { # <name> <relative target>
@@ -1623,16 +1641,23 @@ install_pass() {
 
   CUR=$(installed_serial) || CUR=
   SWAPPED=0
+  # Everything that writes is done under the lock, an unchanged version too: an --uninstall takes the same lock, so a refresh that
+  # began before it never writes after it.
+  refresh_pause before-lock
+  il_rc=0
+  lock_acquire "$( [ "$REFRESH" = 1 ] && echo 0 || echo "$LOCK_WAIT_STEPS" )" || il_rc=$?
+  if [ "$il_rc" != 0 ]; then
+    if [ "$REFRESH" = 1 ] && [ "$il_rc" = 2 ]; then say "refresh: nothing is installed; skipped"; exit 0; fi
+    if [ "$REFRESH" = 1 ]; then say "refresh: another install or refresh holds the lock; skipped"; exit 0; fi
+    die "another install holds $STATE/lock. Nothing was written."
+  fi
+  CUR=$(installed_serial) || CUR=
+  # The install may be gone by now (an --uninstall ran between the first check and the lock): a refresh writes nothing then.
+  if [ "$REFRESH" = 1 ] && [ -z "$CUR" ]; then say "refresh: nothing is installed; skipped"; exit 0; fi
+  refresh_pause holding-lock
   if [ "$CUR" = "$M_SERIAL" ] && tree_matches "$STATE/versions/$M_SERIAL" "$TMP/tree.txt" "$TMP/manifest.txt"; then
-    # Nothing to write for the version itself: no lock, no directory touched.
     say "version $M_SERIAL: unchanged"
   else
-    if ! lock_acquire "$( [ "$REFRESH" = 1 ] && echo 0 || echo "$LOCK_WAIT_STEPS" )"; then
-      if [ "$REFRESH" = 1 ]; then say "refresh: another install or refresh holds the lock; skipped"; exit 0; fi
-      die "another install holds $STATE/lock. Nothing was written."
-    fi
-
-    CUR=$(installed_serial) || CUR=
     if [ -n "$CUR" ] && [ "$M_SERIAL" -lt "$CUR" ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
       die "the installed serial moved to $CUR while this run was verifying. Nothing was written."
     fi
@@ -1996,6 +2021,13 @@ drop() { # <label> <path>
 
 do_uninstall() {
   private_tmp
+  # The same lock as an install and a refresh: waits for one that is running, so none of them writes after the removal. A lock that is not
+  # given stops the run before anything is removed. The lock lives inside $STATE and goes with it.
+  if [ "$APPLY" = 1 ] && [ -d "$STATE" ]; then
+    un_rc=0
+    lock_acquire "$LOCK_WAIT_STEPS" || un_rc=$?
+    if [ "$un_rc" = 1 ]; then die "another install or refresh holds $STATE/lock. Nothing was removed."; fi
+  fi
   un_cmd=$STATE/current/bin/harness-hooks
   un_helper=0
   if [ -d "$STATE" ] && use_installed_helper 2>/dev/null; then un_helper=1; fi

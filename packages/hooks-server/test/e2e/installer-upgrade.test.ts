@@ -1473,3 +1473,114 @@ describe("e2e: the http drop, the modes of what an agent reads, and a failed pre
   }, 600_000);
 });
 
+
+describe("e2e: a refresh that began before an --uninstall writes nothing after it", () => {
+  const bundles = new Map<number, string>();
+  const bundleOf = (serial: number): string => {
+    let dir = bundles.get(serial);
+    if (dir === undefined) bundles.set(serial, (dir = sharedFixture(() => bundleWithBinary(serial))));
+    return dir;
+  };
+  /** A machine with serial 1 installed (all three harnesses wired); `listed` is what a clean machine holds. */
+  async function installed() {
+    const front = await startFront();
+    const m = makeMachine(["claude", "codex", "opencode"]);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, "settings.json"), '{ "theme": "dark" }\n');
+    const clean = listAll(m);
+    await front.plug(bundleOf(1));
+    const first = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: "" });
+    return { front, m, claudeDir, clean };
+  }
+  const waitFor = async (path: string, what: string): Promise<void> => {
+    for (let i = 0; i < 600 && !existsSync(path); i++) await Bun.sleep(100);
+    if (!existsSync(path)) throw new Error(`${what}: not reached within 60 s`);
+  };
+  /** A refresh that stops at `point` (the seam of install.sh) until `<file>.go` exists. */
+  function pausedRefresh(m: Machine, front: Front, point: string) {
+    const file = join(temp("refresh-pause"), "p");
+    const proc = Bun.spawn(["sh", join(m.stateDir, "current", "install.sh"), "--refresh", "--apply"], {
+      env: { ...m.env, HOOK_URL: front.hooksUrl, HOOK_TEST_SEAMS: "1", HOOK_TEST_REFRESH_PAUSE: `${point}:${file}` },
+      stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    });
+    const done = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]).then(([stdout, stderr, code]) => ({ stdout, stderr, code }));
+    return { reached: () => waitFor(`${file}.reached`, `the refresh at ${point}`), release: () => writeFileSync(`${file}.go`, ""), done };
+  }
+  const uninstall = (m: Machine) => sh([join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], m.env);
+  /** Nothing of the install is left: no state (so no stamp), no wiring; the user's own settings are as they were. */
+  function expectNothingLeft(m: Machine, clean: string[], claudeDir: string): void {
+    const left = listAll(m).filter((f) => !clean.includes(f) && !f.endsWith("/plugins/known_marketplaces.json") && !f.includes(".harness-hooks-backup."));
+    expect(left).toEqual([]);
+    expect(existsSync(m.stateDir)).toBe(false);
+    expect(existsSync(join(m.home, ".codex", "hooks.json"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8"))).toEqual({ theme: "dark" });
+  }
+
+  test("(1) an --uninstall that meets a refresh holding the lock waits for it; nothing is left, and the refresh did not write into the removed install", async () => {
+    const { front, m, claudeDir, clean } = await installed();
+    await front.plug(bundleOf(2));
+    const refresh = pausedRefresh(m, front, "holding-lock");
+    await refresh.reached();
+    const gone = uninstall(m);
+    await Bun.sleep(2500);
+    // still waiting: the install is as it was, the refresh holds the lock
+    expect(existsSync(join(m.stateDir, "current"))).toBe(true);
+    expect(existsSync(join(m.stateDir, "lock"))).toBe(true);
+    refresh.release();
+    const [r, u] = [await refresh.done, await gone];
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+    expect({ code: u.code, stderr: u.stderr }).toEqual({ code: 0, stderr: "" });
+    await Bun.sleep(300);
+    expectNothingLeft(m, clean, claudeDir);
+  }, 300_000);
+
+  test("(1) an --uninstall that cannot get the lock stops and says that nothing was removed", async () => {
+    const { m } = await installed();
+    // a lock held by a live process (this test's own pid) for as long as the uninstall waits
+    mkdirSync(join(m.stateDir, "lock"));
+    writeFileSync(join(m.stateDir, "lock", "pid"), `${process.pid}\n`);
+    const run = Bun.spawnSync(["sh", join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], { env: { ...m.env, HOOK_TEST_SEAMS: "1", HOOK_TEST_LOCK_WAIT_STEPS: "10" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+    expect(run.exitCode).not.toBe(0);
+    expect(run.stderr.toString()).toContain("Nothing was removed.");
+    expect(existsSync(join(m.stateDir, "current"))).toBe(true);
+    expect(existsSync(join(m.home, ".codex", "hooks.json"))).toBe(true);
+    rmSync(join(m.stateDir, "lock"), { recursive: true, force: true });
+  }, 300_000);
+
+  for (const changed of [true, false]) {
+    test(`(2) a refresh paused before the lock while an --uninstall removes everything writes nothing when it goes on (${changed ? "a new serial to install" : "the version unchanged"})`, async () => {
+      const { front, m, claudeDir, clean } = await installed();
+      if (changed) await front.plug(bundleOf(2));
+      const refresh = pausedRefresh(m, front, "before-lock");
+      await refresh.reached();
+      const u = await uninstall(m);
+      expect({ code: u.code, stderr: u.stderr }).toEqual({ code: 0, stderr: "" });
+      expect(existsSync(m.stateDir)).toBe(false);
+      refresh.release();
+      const r = await refresh.done;
+      expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+      expect(r.stdout).toContain("nothing is installed");
+      await Bun.sleep(300);
+      expectNothingLeft(m, clean, claudeDir);
+    }, 300_000);
+  }
+
+  test("(3) a refresh that finds the install gone but its directory still there leaves no refresh.stamp", async () => {
+    const { front, m } = await installed();
+    const refresh = pausedRefresh(m, front, "before-lock");
+    await refresh.reached();
+    // the install is gone, a directory of the state is not (a leftover): the stamp of a daily refresh must not appear in it
+    rmSync(join(m.stateDir, "current"), { force: true });
+    rmSync(join(m.stateDir, "previous"), { force: true });
+    refresh.release();
+    const r = await refresh.done;
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(existsSync(join(m.stateDir, "refresh.stamp"))).toBe(false);
+    expect(existsSync(join(m.stateDir, "current"))).toBe(false);
+  }, 300_000);
+});

@@ -84,7 +84,9 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("unchanged");
     expect(r.stdout).not.toMatch(/wrote/);
-    expect(snapshot(m.home)).toBe(before);
+    // every file, link and directory as it was; only the state directory's own mtime moves (the run takes its lock there, as every run does)
+    const withoutStateDir = (s: string): string => s.split("\n").filter((l) => !l.startsWith(`${m.stateDir} dir `)).join("\n");
+    expect(withoutStateDir(snapshot(m.home))).toBe(withoutStateDir(before));
   });
 
   test("an entry an earlier install wrote for the bundle's marketplace moves to the per-user rendered one; any other entry stays", async () => {
