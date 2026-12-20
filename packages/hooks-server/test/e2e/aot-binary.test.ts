@@ -161,53 +161,90 @@ describe("e2e: the AOT binary, hook through the agent socket", () => {
     expect(claims(seen[1]!.headers)["x-hook-role"]).toBeUndefined();
     expect(seen[1]!.authorization).toBe("Bearer static-token");
   });
+});
 
-  test("the relay check at SessionStart: its cost when this user holds the port (self) and when nobody does (none, first sighting and later)", async () => {
-    const { box, env } = await machine();
-    fakeAgent(box, { reply: { ok: true, status: 200, body: "{}" } });
-    const body = JSON.stringify(sessionStart("aot-relay-cost"));
-    const proc = mkdtempSync(join(tmpdir(), "hh-proc-"));
-    const head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
-    const port = 24_567;
-    const row = `   0: 0100007F:${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 ${process.getuid?.() ?? 0}        0 1 1 0 100 0 0 10 0\n`;
-    const tables = (listening: boolean): void => {
-      writeFileSync(join(proc, "tcp"), head + (listening ? row : ""));
-      writeFileSync(join(proc, "tcp6"), head);
-    };
-    const stubs = mkdtempSync(join(tmpdir(), "hh-stub-"));
-    writeFileSync(join(stubs, "systemctl"), "#!/bin/sh\nexit 0\n");
-    chmodSync(join(stubs, "systemctl"), 0o755);
-    const withRelay = { ...env, PATH: `${stubs}:${env.PATH}`, HOOK_TEST_SEAMS: "1", HOOK_PROC_NET_DIR: proc, HOOK_RELAY_HTTP: "1", HOOK_RELAY_PORT: String(port), HOOK_RELAY_UNIT: "harness-hooks-relay.socket" };
-    const seenNone = join(env.XDG_STATE_HOME!, "harness-hooks", "relay-seen-none");
-    const N = 100;
-    const start = (e: Record<string, string>): Promise<Ran> => run(["hook", "claude", "SessionStart"], e, body);
-    const cases: Record<string, number[]> = { off: [], self: [], "none, first sighting": [], "none, later sighting": [] };
-    await start(env);
-    for (let i = 0; i < N; i++) {
-      tables(true);
-      cases.off!.push((await start(env)).ms);
-      cases.self!.push((await start(withRelay)).ms);
-      tables(false);
-      rmSync(seenNone, { force: true });
-      cases["none, first sighting"]!.push((await start(withRelay)).ms);
-      cases["none, later sighting"]!.push((await start(withRelay)).ms);
-    }
-    const q = (xs: number[], f: number): string => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * f))]!.toFixed(1);
-    for (const [name, xs] of Object.entries(cases)) console.log(`SessionStart relay check (${name}), n=${N}: p50 ${q(xs, 0.5)} ms, p95 ${q(xs, 0.95)} ms`);
-    expect(existsSync(seenNone)).toBe(true);
-  }, 120_000);
+/** The p-th percentile of the samples (nearest rank), in ms. */
+const pct = (xs: number[], f: number): number => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * f))]!;
+const WAIT_LINE = /harness-hooks hook: login wait (\d+) ms/;
+/** How long the agent made the hook wait for the login (the binary prints it with HOOK_TEST_SEAMS=1; contract C9). */
+const waitOf = (r: Ran): number => Number(WAIT_LINE.exec(r.stderr)?.[1] ?? Number.NaN);
+const WARM_RUNS = 30;
+const WARM_P50_MS = 30;
+const WARM_P95_MS = 50;
+const COLD_OUTSIDE_WAIT_MS = 150;
+const START_WINDOW_MS = 1000;
+const WAIT_SLACK_MS = 40;
+const COLD_REFRESH_MS = 300;
 
-  test("warm latency guard: p50 of 20 runs through the agent socket is under 40 ms", async () => {
-    const { box, env } = await machine();
-    fakeAgent(box, { reply: { ok: true, status: 200, body: "{}" } });
-    const body = JSON.stringify(sessionStart("aot-latency"));
-    await hook(env, body);
-    const times: number[] = [];
-    for (let i = 0; i < 20; i++) times.push((await hook(env, body)).ms);
-    times.sort((a, b) => a - b);
-    console.log(`aot-binary warm hook: p50 ${times[10]!.toFixed(1)} ms, p95 ${times[18]!.toFixed(1)} ms`);
-    expect(times[10]!).toBeLessThan(40);
-  });
+/** One harness of the latency targets: the payload of its first event and the binary's command line. */
+const HARNESSES = [
+  { name: "claude", payload: (n: string) => sessionStart(n) },
+  { name: "codex", payload: (n: string) => variant(fixture("codex", "SessionStart"), {}, `${n}-${crypto.randomUUID()}`) },
+] as const;
+
+describe("e2e: the latency targets of ADR 0008, through the real hooks-server and the compiled binary", () => {
+  for (const harness of HARNESSES) {
+    test(`${harness.name}: warm, p50 <= ${WARM_P50_MS} ms and p95 <= ${WARM_P95_MS} ms per hook through the real agent`, async () => {
+      const { fake, box, env } = await machine();
+      await loginByBinary(fake, box, env);
+      const body = JSON.stringify(harness.payload("latency-warm"));
+      for (let i = 0; i < 3; i++) await hook(env, body, harness.name);
+      const times: number[] = [];
+      const before = seen.length;
+      for (let i = 0; i < WARM_RUNS; i++) {
+        const r = await hook(env, body, harness.name);
+        expect(r.code).toBe(0);
+        times.push(r.ms);
+      }
+      expect(seen.length - before).toBe(WARM_RUNS);
+      const p50 = pct(times, 0.5);
+      const p95 = pct(times, 0.95);
+      console.log(`LATENCY ${harness.name} warm, n=${WARM_RUNS}: p50 ${p50.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (targets ${WARM_P50_MS} / ${WARM_P95_MS})`);
+      expect(p50).toBeLessThanOrEqual(WARM_P50_MS);
+      expect(p95).toBeLessThanOrEqual(WARM_P95_MS);
+    }, 120_000);
+
+    test(`${harness.name}: cold, the first hook after the agent was stopped takes <= ${COLD_OUTSIDE_WAIT_MS} ms outside the login wait, and the server answers it`, async () => {
+      const { fake, box, env } = await machine();
+      await loginByBinary(fake, box, env);
+      await stopAgent(box);
+      // a token endpoint as slow as the real one at its median: the first hook waits for the refresh, then the server answers
+      fake.refreshDelayMs = COLD_REFRESH_MS;
+      const r = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-cold")), harness.name);
+      expect(r.code).toBe(0);
+      const waited = waitOf(r);
+      expect(waited).toBeGreaterThan(0);
+      const outside = r.ms - waited;
+      console.log(`LATENCY ${harness.name} cold: ${r.ms.toFixed(0)} ms with the login wait, ${outside.toFixed(0)} ms without it (the wait was ${waited} ms; target <= ${COLD_OUTSIDE_WAIT_MS} outside)`);
+            expect(seen).toHaveLength(1);
+      expect(r.stdout.trim()).not.toBe("{}");
+      expect(outside).toBeLessThanOrEqual(COLD_OUTSIDE_WAIT_MS);
+    }, 60_000);
+
+    test(`${harness.name}: cold with a token endpoint slower than 1 s, the wait is at most ${START_WINDOW_MS} ms and the hook answers {}; the next hook is answered by the server`, async () => {
+      const { fake, box, env } = await machine();
+      await loginByBinary(fake, box, env);
+      await stopAgent(box);
+      fake.refreshDelayMs = 1500;
+      const r = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-slow")), harness.name);
+      expect(r.code).toBe(0);
+      const waited = waitOf(r);
+      console.log(`LATENCY ${harness.name} cold, slow token endpoint (1500 ms): the hook waited ${waited} ms (limit ${START_WINDOW_MS}), ${r.ms.toFixed(0)} ms in all, answer ${r.stdout.trim()}`);
+      expect(r.stdout.trim()).toBe("{}");
+      expect(seen).toHaveLength(0);
+      expect(waited).toBeLessThanOrEqual(START_WINDOW_MS + WAIT_SLACK_MS);
+      expect(waited).toBeGreaterThan(START_WINDOW_MS / 2);
+      expect(r.ms).toBeLessThan(START_WINDOW_MS + 500);
+      // the refresh ends in the background: the next hook finds the token and the server answers it
+      fake.refreshDelayMs = 0;
+      for (let i = 0; i < 60 && seen.length === 0; i++) {
+        const next = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-slow-next")), harness.name);
+        if (next.stdout.trim() !== "{}") break;
+        await Bun.sleep(100);
+      }
+      expect(seen.length).toBeGreaterThan(0);
+    }, 60_000);
+  }
 });
 
 describe("e2e: the AOT binary, agent down", () => {

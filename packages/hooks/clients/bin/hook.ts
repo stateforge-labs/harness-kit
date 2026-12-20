@@ -198,8 +198,8 @@ async function announce(harness: string, body: string, out: string, agent: Agent
  */
 export async function runHook(harness: string, event?: string): Promise<string> {
   const out = await runHookInner(harness, event);
-  // Test seam (HOOK_TEST_SEAMS=1): one stderr line says how long the agent made this hook wait for the login (contract C9).
-  if (process.env.HOOK_TEST_SEAMS === "1") await Bun.write(Bun.stderr, `harness-hooks hook: login wait ${waitedMs ?? 0} ms\n`);
+  // Test seam (HOOK_TEST_SEAMS=1 and HOOK_REPORT_LOGIN_WAIT=1): one stderr line says how long the agent made this hook wait for the login (contract C9).
+  if (process.env.HOOK_TEST_SEAMS === "1" && process.env.HOOK_REPORT_LOGIN_WAIT === "1") await Bun.write(Bun.stderr, `harness-hooks hook: login wait ${waitedMs ?? 0} ms\n`);
   return out;
 }
 

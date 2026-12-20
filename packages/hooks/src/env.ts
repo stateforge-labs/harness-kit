@@ -46,6 +46,8 @@ export const EnvVar = {
   HeadersCacheDir: "HOOK_HEADERS_CACHE_DIR",
   AgentEntry: "HOOK_AGENT_ENTRY",
   TestSeams: "HOOK_TEST_SEAMS",
+  /** With `HOOK_TEST_SEAMS=1`: the binary prints how long the agent made the hook wait for the login, on stderr (contract C9). */
+  ReportLoginWait: "HOOK_REPORT_LOGIN_WAIT",
   KeyringTool: "HOOK_KEYRING_TOOL",
   ShimEnvHeaders: "HOOK_SHIM_ENV_HEADERS",
   HookAdmission: "HOOK_ADMISSION",
@@ -119,7 +121,7 @@ export const EnvDefault = {
 export const processEnv = (): EnvSource => process.env;
 
 /**
- * The test seams (`HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`) work only when `HOOK_TEST_SEAMS=1`. They are read from the
+ * The test seams (`HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`, `HOOK_REPORT_LOGIN_WAIT`) work only when `HOOK_TEST_SEAMS=1`. They are read from the
  * process environment alone: `client.env` cannot set them.
  */
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
