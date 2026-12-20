@@ -179,20 +179,22 @@ trim_blanks() {
   printf '%s' "$tb_s"
 }
 
-# Reads KEY from a client.env style file: KEY=value lines, no quoting, no expansion, never sourced. Blanks around the line, the key and the
-# value are trimmed like the clients do; the last line wins.
+# The key of a client.env line as every reader could read it: the text before the first `=`, reduced to [A-Za-z0-9_]. Blanks of any kind
+# (NBSP, a BOM, U+2000..., which dash's [:space:] does not know and the clients' trim() does) fall away, so the shell can only err by
+# taking a line for a managed key that the clients would not, which is the safe direction.
+env_key() { printf '%s' "${1%%=*}" | LC_ALL=C tr -cd 'A-Za-z0-9_'; }
+
+# Reads KEY from a client.env style file: KEY=value lines, no quoting, no expansion, never sourced. Comments and lines without `=` are
+# skipped; the key is matched by env_key; the last line wins.
 env_file_get() {
   [ -f "$2" ] || return 0
   ef_value=
-  ef_bom=$(printf '\357\273\277')
-  ef_first=1
   while IFS= read -r ef_line || [ -n "$ef_line" ]; do
-    if [ "$ef_first" = 1 ]; then ef_line=${ef_line#"$ef_bom"}; ef_first=0; fi
     ef_line=$(trim_blanks "$ef_line")
     case $ef_line in
       '#'* | '') ;;
       *=*)
-        if [ "$(trim_blanks "${ef_line%%=*}")" = "$1" ]; then ef_value=$(trim_blanks "${ef_line#*=}"); fi
+        if [ "$(env_key "$ef_line")" = "$1" ]; then ef_value=$(trim_blanks "${ef_line#*=}"); fi
         ;;
     esac
   done <"$2"
@@ -511,14 +513,14 @@ relay_state_clear() {
 fail_closed() {
   [ "$FAIL_OPEN" = 1 ] && return 1
   [ "${HOOK_SHIM_FAIL:-}" = closed ] && return 0
-  [ -f "$CLIENT_ENV" ] && [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV")" = closed ]
+  [ -f "$CLIENT_ENV" ] && [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV" | LC_ALL=C tr -cd 'abcdefghijklmnopqrstuvwxyz')" = closed ]
 }
 
 # Said once per run: what decides, and the way out, when the sources disagree or the file cannot be trusted.
 fail_closed_note() {
   if [ "$FAIL_OPEN" = 1 ]; then say "fail-open: --fail-open was given; HOOK_SHIM_FAIL=open is written to client.env"; return 0; fi
   fcn_file=
-  if [ -f "$CLIENT_ENV" ]; then fcn_file=$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV"); fi
+  if [ -f "$CLIENT_ENV" ]; then fcn_file=$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV" | LC_ALL=C tr -cd 'abcdefghijklmnopqrstuvwxyz'); fi
   if [ "$fcn_file" = closed ] && [ "${HOOK_SHIM_FAIL-closed}" != closed ]; then
     warn "client.env says HOOK_SHIM_FAIL=closed; the environment value '$HOOK_SHIM_FAIL' does not open it. This client stays closed. To open it, run this with --fail-open."
   fi
@@ -1020,31 +1022,18 @@ write_client_env() {
   we_new=$TMP/client.env
   we_dropped=
   we_unsafe=0
+  we_closed=0
+  if [ "$FAIL_OPEN" = 1 ] || fail_closed; then we_closed=1; fi
   {
     printf '%s\n' '# written by harness-hooks install.sh. No token or secret belongs here.'
-    printf 'HOOK_URL=%s\n' "$URL"
-    printf 'HOOK_AUTH_ISSUER=%s\n' "$ISSUER"
-    printf 'HOOK_AUTH_CLIENT_ID=%s\n' "$CLIENT_ID"
-    printf 'HOOK_SHIM_ENV_HEADERS=%s\n' "$DEFAULT_ENV_HEADERS"
-    we_rt=
-    if [ "$SHIM_NEEDED" = 1 ]; then we_rt=$RT; else we_rt=$(kept_runtime); fi
-    if [ -n "$we_rt" ]; then printf 'HOOK_RUNTIME=%s\n' "$we_rt"; fi
-    if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
-    if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
-    if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
-    we_closed=0
-    if [ "$FAIL_OPEN" = 1 ]; then we_closed=1; printf 'HOOK_SHIM_FAIL=open\n'; elif fail_closed; then we_closed=1; printf 'HOOK_SHIM_FAIL=closed\n'; fi
-    # The old file is carried over only when it is safe. A line is matched the way the readers read it (blanks around the line and the key
-    # trimmed, a BOM on the first line stripped), so " HOOK_URL = x" is ours to replace, not a user line. Other lines are kept as written.
+    # The old file is carried over only when it is safe, and FIRST: the last line wins in every reader, so our lines come after all of
+    # them and a form of a managed key that is not thought of here cannot beat the value written below. A line is dropped when its
+    # key (env_key) is one this script owns, whatever blanks surround it; the other lines are kept as written.
     if [ -f "$CLIENT_ENV" ] && safe_env_file "$CLIENT_ENV"; then
-      we_bom=$(printf '\357\273\277')
-      we_first=1
       while IFS= read -r we_line || [ -n "$we_line" ]; do
-        we_t=$we_line
-        if [ "$we_first" = 1 ]; then we_t=${we_t#"$we_bom"}; we_first=0; fi
-        we_t=$(trim_blanks "$we_t")
+        we_t=$(trim_blanks "$we_line")
         we_key=
-        case $we_t in '#'* | '') ;; *=*) we_key=$(trim_blanks "${we_t%%=*}") ;; esac
+        case $we_t in '#'* | '') ;; *=*) we_key=$(env_key "$we_t") ;; esac
         case $we_t in '# written by harness-hooks'*) continue ;; esac
         case $we_key in
           HOOK_URL | HOOK_AUTH_ISSUER | HOOK_AUTH_CLIENT_ID | HOOK_HEADERS_HELPER | HOOK_SHIM_ENV_HEADERS | HOOK_RUNTIME | HOOK_BIN | HOOK_RELAY_PORT | HOOK_RELAY_HTTP | HOOK_RELAY_UNIT)
@@ -1061,6 +1050,17 @@ write_client_env() {
     elif [ -f "$CLIENT_ENV" ]; then
       we_unsafe=1
     fi
+    printf 'HOOK_URL=%s\n' "$URL"
+    printf 'HOOK_AUTH_ISSUER=%s\n' "$ISSUER"
+    printf 'HOOK_AUTH_CLIENT_ID=%s\n' "$CLIENT_ID"
+    printf 'HOOK_SHIM_ENV_HEADERS=%s\n' "$DEFAULT_ENV_HEADERS"
+    we_rt=
+    if [ "$SHIM_NEEDED" = 1 ]; then we_rt=$RT; else we_rt=$(kept_runtime); fi
+    if [ -n "$we_rt" ]; then printf 'HOOK_RUNTIME=%s\n' "$we_rt"; fi
+    if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
+    if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
+    if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
+    if [ "$FAIL_OPEN" = 1 ]; then printf 'HOOK_SHIM_FAIL=open\n'; elif [ "$we_closed" = 1 ]; then printf 'HOOK_SHIM_FAIL=closed\n'; fi
   } >"$we_new"
   if [ "$we_unsafe" = 1 ]; then warn "client.env was not safe (a link, or open to others), so nothing from it was kept."; fi
   if [ -n "$we_dropped" ]; then warn "client.env: dropped lines that this script owns, written in another form:$we_dropped (their values are not shown)."; fi

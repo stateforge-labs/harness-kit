@@ -87,7 +87,8 @@ is_closed() {
     line=$(trim "$line")
     case $line in
       '#'* | '') ;;
-      *=*) [ "$(trim "${line%%=*}")" = HOOK_SHIM_FAIL ] && fv=$(trim "${line#*=}") ;;
+      # the key as install.sh and the clients could read it: only [A-Za-z0-9_] of the text before `=` (NBSP, a BOM and other blanks fall away)
+      *=*) [ "$(printf '%s' "${line%%=*}" | LC_ALL=C tr -cd 'A-Za-z0-9_')" = HOOK_SHIM_FAIL ] && fv=$(printf '%s' "${line#*=}" | LC_ALL=C tr -cd 'abcdefghijklmnopqrstuvwxyz') ;;
     esac
   done <"$client_env"
   [ "$fv" = closed ]
