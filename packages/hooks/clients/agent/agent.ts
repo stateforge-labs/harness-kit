@@ -29,6 +29,8 @@ const RETRY_AFTER_FAILURE_MS = 5000;
 const AHEAD_MARGIN_S = 300;
 const AHEAD_JITTER_S = 30;
 const AHEAD_FLOOR_S = 5;
+/** A hook read this soon after the listeners came up is counted as one that was queued (the queue is drained at once). */
+const QUEUED_SLACK_MS = 25;
 const AHEAD_BACKOFF_MS = 5000;
 const AHEAD_BACKOFF_MAX_MS = 60_000;
 const MS_PER_S = 1000;
@@ -142,10 +144,22 @@ class Agent {
     void clearLoginNeeded(this.neededFile);
   }
 
-  /** The fail-open wait of a hook that arrives at `arrived` while the start-up refresh runs, in ms from now (never negative). */
+  /** Set when every listener is up. A hook read before that, or within QUEUED_SLACK_MS after, was waiting in a socket queue while the agent booted. */
+  private readyAt: number | undefined;
+
+  markReady(): void {
+    this.readyAt = Date.now();
+  }
+
+  /**
+   * The fail-open wait of a hook that arrives at `arrived` while the start-up refresh runs, in ms from now (never negative). Only a hook
+   * that was queued while the agent booted counts from the process start (it began before the agent existed); a hook that arrives
+   * once the agent is serving counts from its own arrival.
+   */
   private warmBudget(arrived: number): number {
     const firstEnd = this.processStart + FIRST_HOOK_BUDGET_MS;
-    return Math.max(0, arrived <= firstEnd ? firstEnd - arrived : LATER_HOOK_BUDGET_MS);
+    const queued = this.readyAt === undefined || arrived <= this.readyAt + QUEUED_SLACK_MS;
+    return Math.max(0, queued && arrived <= firstEnd ? firstEnd - arrived : LATER_HOOK_BUDGET_MS);
   }
 
   /** "warming" when the start-up refresh is still running after `waitMs`. */
@@ -585,6 +599,7 @@ export async function runAgent(options: AgentOptions): Promise<number> {
       inherited.relay,
     );
     agent.relay = relay.status;
+    agent.markReady();
   } finally {
     if (!activated) await releaseLock(lock);
   }

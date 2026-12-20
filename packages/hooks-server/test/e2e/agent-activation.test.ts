@@ -865,8 +865,8 @@ describe("warming: hooks during the start-up refresh, by token endpoint delay", 
       const out = [await aotSessionStart(r, `wa-${delay}`, t0)];
       rows.push(line(delay, "a", out, await firstRealAt(r, out, t0, `wa-${delay}`)));
       for (const o of out) expect(o.ms).toBeLessThan(END_TO_END_MS);
-      if (delay === 0) expect(out[0]!.real).toBe(true);
-      if (delay >= 570) expect(out[0]!.real).toBe(false);
+      // the activating hook counts from the process start: 110 ms. Real when the refresh ends inside it, {} when it ends after it.
+      expect(out[0]!.real).toBe(delay <= 60);
     });
 
     test(`token endpoint ${delay} ms, (b) SessionStart plus 3 parallel PreToolUse 0-50 ms after it: every hook end to end <= ${END_TO_END_MS} ms`, async () => {
@@ -881,7 +881,10 @@ describe("warming: hooks during the start-up refresh, by token endpoint delay", 
       const out = await Promise.all(all);
       rows.push(line(delay, "b", out, await firstRealAt(r, out, t0, `wb-${delay}`)));
       for (const o of out) expect(o.ms).toBeLessThan(END_TO_END_MS);
-      if (delay === 0) for (const o of out) expect(o.real).toBe(true);
+      // SessionStart is the activating hook (see (a)); the tool hooks come 0-50 ms later and are answered {} when the refresh takes 306 ms or more
+      expect(out[0]!.real).toBe(delay <= 60);
+      if (delay <= 60) for (const o of out) expect(o.real).toBe(true);
+      if (delay >= 306) for (const o of out) expect(o.real).toBe(false);
       // a hook that was answered {} does not poison the next one: once the refresh is done every hook gets the token
       await eventually(async () => (r.fake.grants("refresh_token").length >= 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
       const after = await relayPost(r, `wb-${delay}-after`);
@@ -898,6 +901,21 @@ describe("warming: hooks during the start-up refresh, by token endpoint delay", 
     const o = await aotSessionStart(r, "w60", t0);
     expect(o.real).toBe(true);
     expect(o.ms).toBeLessThan(END_TO_END_MS);
+  });
+});
+
+// m3: a hook that arrives once the agent is serving counts its budget from its own arrival, not from the process start.
+describe("warming: a hook that was not queued", () => {
+  test("arriving 40 ms after the agent is ready, with a 100 ms token endpoint: the real answer (a budget anchored at the process start ended before the token)", async () => {
+    const r = await rig({ env: { HOOK_TEST_SEAMS: "1" } });
+    r.fake.refreshDelayMs = 100;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    await eventually(async () => ((await r.box.ask({ op: "relay" }).catch(() => undefined))?.ok === true ? true : undefined), 10_000);
+    await Bun.sleep(40);
+    const res = await relayPost(r, "late-1");
+    await res.text();
+    expect(seen.some((x) => x.session === "late-1")).toBe(true);
   });
 });
 
