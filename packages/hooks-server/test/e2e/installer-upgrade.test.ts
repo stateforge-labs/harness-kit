@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { CLAUDE_VERSION, CODEX_VERSION, PLATFORM, bundleWithBinary, prepareBinary, setVersion } from "./installer-binary-kit.ts";
+import { tmpdir } from "node:os";
+import { CLAUDE_VERSION, CODEX_VERSION, PLATFORM, bundleWithBinary, changeBundleFile, prepareBinary, setVersion } from "./installer-binary-kit.ts";
 import { startClaude } from "./claude-session-kit.ts";
+import { installArgs } from "./installer-kit.ts";
 import { INSTALL_SH, cleanupAll, install, makeMachine, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
 
@@ -793,5 +795,262 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
     for (const root of [join(t.m.stateDir, "rendered"), join(t.m.stateDir, "versions"), join(t.m.stateDir, "current", "claude-marketplace")]) if (existsSync(root)) walk(root);
     for (const file of [join(t.m.home, ".codex", "hooks.json"), join(t.claudeDir, "settings.json")]) if (existsSync(file) && (lstatSync(file).mode & 0o022) !== 0) writable.push(file);
     expect(writable).toEqual([]);
+  }, 300_000);
+});
+
+// ---------------------------------------------------------------- the installer killed at every step boundary (review 10, M-1)
+
+/**
+ * After link_swap the installer writes nothing more that an agent can load: the old registered path ($STATE/current/claude-marketplace) serves the rendered
+ * hooks from the directory that becomes current, and the rendered marketplace is only ever changed file by file, by renames. So a run that dies at any
+ * boundary leaves the old complete state or the new complete state. HOOK_TEST_SEAMS=1 + HOOK_TEST_KILL_AT=N make install.sh SIGKILL itself at its Nth boundary.
+ */
+describe("e2e: install.sh killed at each step boundary leaves hooks that a Claude start can use (old complete state or new complete state)", () => {
+  type Kind = "prebuilt" | "shim" | "none" | "mixed";
+  const classify = (m: Machine, hooksFile: string): Kind => {
+    if (!existsSync(hooksFile)) return "none";
+    const doc = JSON.parse(readFileSync(hooksFile, "utf8")) as { hooks?: Record<string, Array<{ hooks?: Handler[] }>> };
+    const kinds = new Set<string>();
+    const counts: Record<string, number> = {};
+    for (const [event, groups] of Object.entries(doc.hooks ?? {})) {
+      for (const g of groups) for (const h of g.hooks ?? []) {
+        counts[event] = (counts[event] ?? 0) + 1;
+        const text = [h.command, ...((h.args as string[] | undefined) ?? [])].join(" ");
+        kinds.add(h.type === "command" && text.startsWith(`${m.stateDir}/current/bin/harness-hooks hook `) && !/run-shim|hook-shim/.test(text) ? "prebuilt" : /run-shim|hook-shim/.test(text) ? "shim" : "other");
+      }
+    }
+    if (kinds.size === 0) return "none";
+    if (kinds.size > 1 || kinds.has("other")) return "mixed";
+    if (kinds.has("prebuilt")) return JSON.stringify(Object.entries(counts).sort()) === JSON.stringify(ENG_EVENTS.map((e) => [e, 1])) ? "prebuilt" : "mixed";
+    return "shim";
+  };
+
+  /** What an agent could load right now: the old registered path, the rendered marketplace, and what a Claude start loads. */
+  function expectUsable(m: Machine, claudeDir: string, at: string, shimOk: boolean): void {
+    const oldPath = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
+    const rendered = join(m.stateDir, "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
+    const allowed: Kind[] = shimOk ? ["prebuilt", "shim"] : ["prebuilt"];
+    expect({ at, place: "old path", kind: allowed.includes(classify(m, oldPath)) ? "ok" : classify(m, oldPath) }).toEqual({ at, place: "old path", kind: "ok" });
+    if (existsSync(rendered)) expect({ at, place: "rendered", kind: classify(m, rendered) }).toEqual({ at, place: "rendered", kind: "prebuilt" });
+    const start = startClaude(claudeDir);
+    expect({ at, loaded: start.loadedFrom !== undefined }).toEqual({ at, loaded: true });
+    const text = JSON.stringify(start.hooks.map((h) => h.handler));
+    expect({ at, nothing: start.hooks.length > 0 }).toEqual({ at, nothing: true });
+    expect({ at, mixed: /run-shim|hook-shim/.test(text) && text.includes("/bin/harness-hooks\"") && text.includes('"hook"') }).toEqual({ at, mixed: false });
+  }
+
+  interface Scenario {
+    /** A machine in its starting state and the run to be killed. */
+    prepare(): Promise<{ m: Machine; claudeDir: string; run: (env: Record<string, string>) => Promise<{ code: number }>; shimOk: () => boolean; cleanup?: () => void }>;
+  }
+
+  async function g13Machine(upTo: number) {
+    const front = await startFront();
+    const m = makeMachine(["claude", "codex"]);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, "settings.json"), '{ "theme": "dark" }\n');
+    for (let serial = 1; serial <= upTo; serial++) {
+      await front.plug(bundleWithBinary(serial));
+      const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    }
+    startClaude(claudeDir);
+    startClaude(claudeDir);
+    return { front, m, claudeDir };
+  }
+
+  const scenarios: Record<string, Scenario> = {
+    "install over G12": {
+      async prepare() {
+        const { front, m, claudeDir, agent } = await g12Setup();
+        startClaude(claudeDir);
+        workingUserManager(m);
+        await front.plug(bundleWithBinary(2));
+        const g12Dir = readlinkSync(join(m.stateDir, "current"));
+        return {
+          m,
+          claudeDir,
+          run: (env) => sh(installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), { ...m.env, ...env }),
+          // the G12 directory is the old complete state while `current` still names it
+          shimOk: () => readlinkSync(join(m.stateDir, "current")) === g12Dir,
+          cleanup: () => agent.kill(),
+        };
+      },
+    },
+    "G13 serial change": {
+      async prepare() {
+        const { front, m, claudeDir } = await g13Machine(1);
+        await front.plug(bundleWithBinary(2));
+        return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false };
+      },
+    },
+    "--rollback": {
+      async prepare() {
+        const { front, m, claudeDir } = await g13Machine(2);
+        return { m, claudeDir, run: (env) => sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, ...env }), shimOk: () => false };
+      },
+    },
+    "--rollback to a directory without claude-template (a first G13 build)": {
+      async prepare() {
+        const { front, m, claudeDir } = await g13Machine(2);
+        const prev = join(m.stateDir, "versions", "1");
+        // make version 1 look like one that was installed before the template was kept: its claude-marketplace is the pristine template again
+        const template = readFileSync(join(prev, "claude-template", "harness-hooks", "hooks", "hooks.json"));
+        writeFileSync(join(prev, "claude-marketplace", "harness-hooks", "hooks", "hooks.json"), template);
+        rmSync(join(prev, "claude-template"), { recursive: true });
+        return { m, claudeDir, run: (env) => sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, ...env }), shimOk: () => false };
+      },
+    },
+    "--harness codex after a Claude install": {
+      async prepare() {
+        const { front, m, claudeDir } = await g13Machine(1);
+        await front.plug(bundleWithBinary(2));
+        return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--harness", "codex"], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false };
+      },
+    },
+  };
+
+  for (const [name, scenario] of Object.entries(scenarios)) {
+    test(`${name}: killed at boundary 1, 2, ... until the run completes, every start is usable`, async () => {
+      let completed = false;
+      let boundaries = 0;
+      for (let n = 1; n <= 40 && !completed; n++) {
+        const t = await scenario.prepare();
+        try {
+          const trace = join(temp("kill-trace"), "trace");
+          const ran = await t.run({ HOOK_TEST_SEAMS: "1", HOOK_TEST_KILL_AT: String(n), HOOK_TEST_KILL_TRACE: trace });
+          const labels = existsSync(trace) ? readFileSync(trace, "utf8").trim().split("\n") : [];
+          const at = `${name} @${n} (${labels[labels.length - 1] ?? "start"})`;
+          if (ran.code === 0) completed = true;
+          else boundaries = n;
+          expectUsable(t.m, t.claudeDir, at, t.shimOk());
+        } finally {
+          t.cleanup?.();
+          // each boundary needs a fresh machine of ~200 MB: this one's home is removed now, so the run stays small (only inside this run's own temp directory)
+          if (t.m.home.startsWith(`${tmpdir()}/`)) rmSync(t.m.home, { recursive: true, force: true });
+        }
+      }
+      expect(completed).toBe(true);
+      expect(boundaries).toBeGreaterThanOrEqual(5);
+    }, 900_000);
+  }
+});
+
+// ---------------------------------------------------------------- review 10 (correctness): the old registered path and the template copy
+
+describe("e2e: the template copy and the old registered path", () => {
+  const read = (path: string): string => readFileSync(path, "utf8");
+  const hooksOf = (dir: string): string => join(dir, "harness-hooks", "hooks", "hooks.json");
+  async function g13(upTo: number) {
+    const front = await startFront();
+    const m = makeMachine(["claude", "codex"]);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, "settings.json"), '{ "theme": "dark" }\n');
+    for (let serial = 1; serial <= upTo; serial++) {
+      await front.plug(bundleWithBinary(serial));
+      const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    }
+    return { front, m, claudeDir, old: join(m.stateDir, "current", "claude-marketplace"), rendered: join(m.stateDir, "rendered", "claude-marketplace") };
+  }
+
+  test("(1) the same serial with a changed template (sync_tree): claude-template follows the new template, the two served files stay the rendered hooks", async () => {
+    const { front, m, claudeDir, old, rendered } = await g13(1);
+    const note = "a changed template description";
+    await front.plug(bundleWithBinary(1, PLATFORM, [], (dir) => changeBundleFile(dir, "claude-marketplace/.claude-plugin/marketplace.json", `{ "name": "harness-hooks", "owner": { "name": "x" }, "plugins": [{ "name": "harness-hooks", "source": "./harness-hooks", "description": "${note}" }] }\n`)));
+    const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    const version = join(m.stateDir, "versions", "1");
+    expect(read(join(version, "claude-template", ".claude-plugin", "marketplace.json"))).toContain(note);
+    expect(read(join(old, ".claude-plugin", "marketplace.json"))).toContain(note);
+    expect(read(hooksOf(old))).toBe(read(hooksOf(rendered)));
+    expect(read(hooksOf(old))).not.toMatch(/run-shim|hook-shim/);
+    expect(read(hooksOf(join(version, "claude-template")))).toMatch(/run-shim/);
+    expect(existsSync(join(version, "claude-template.new." + "0"))).toBe(false);
+  }, 300_000);
+
+  test("(2) --rollback lands on a directory with claude-template and on one without: the old path serves the rendered hooks, the template stays pristine", async () => {
+    for (const keepTemplate of [true, false]) {
+      const { front, m, old, rendered } = await g13(2);
+      const prev = join(m.stateDir, "versions", "1");
+      if (!keepTemplate) {
+        writeFileSync(hooksOf(join(prev, "claude-marketplace")), read(hooksOf(join(prev, "claude-template"))));
+        rmSync(join(prev, "claude-template"), { recursive: true });
+      }
+      const back = await sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl });
+      expect({ keepTemplate, code: back.code, stderr: back.stderr }).toEqual({ keepTemplate, code: 0, stderr: "" });
+      expect(readlinkSync(join(m.stateDir, "current"))).toBe("versions/1");
+      expect(read(hooksOf(old))).toBe(read(hooksOf(rendered)));
+      expect(read(hooksOf(old))).not.toMatch(/run-shim|hook-shim/);
+      expect(read(hooksOf(join(prev, "claude-template")))).toMatch(/run-shim/);
+    }
+  }, 300_000);
+
+  test("(3) --check fails, with the fix command, when the old path's hooks.json differs from the rendered one", async () => {
+    const { m, old, claudeDir } = await g13(1);
+    const good = await sh([join(m.stateDir, "current", "install.sh"), "--check", "--claude-config-dir", claudeDir], m.env);
+    expect(good.stdout).toContain("ok: the first release's marketplace path serves the rendered hooks");
+    writeFileSync(hooksOf(old), read(hooksOf(join(m.stateDir, "current", "claude-template"))));
+    const bad = await sh([join(m.stateDir, "current", "install.sh"), "--check", "--claude-config-dir", claudeDir], m.env);
+    expect(bad.code).not.toBe(0);
+    expect(bad.stdout).toContain(`FAIL: claude: ${m.stateDir}/current/claude-marketplace has hooks that differ from the rendered ones (run: sh ${m.stateDir}/current/install.sh --refresh --apply)`);
+  }, 300_000);
+
+  test("(4) after a G13 to G13 upgrade the old path serves the new rendered hooks and plugin.json, and the new directory keeps its pristine template", async () => {
+    const { m, old, rendered } = await g13(2);
+    expect(read(hooksOf(old))).toBe(read(hooksOf(rendered)));
+    expect(read(join(old, "harness-hooks", ".claude-plugin", "plugin.json"))).toBe(read(join(rendered, "harness-hooks", ".claude-plugin", "plugin.json")));
+    expect(read(hooksOf(old))).not.toMatch(/run-shim|hook-shim/);
+    expect(read(hooksOf(join(m.stateDir, "versions", "2", "claude-template")))).toMatch(/run-shim/);
+  }, 300_000);
+
+  test("m-3: a removed URL with * and ~ is printed as it is (no glob expansion, no ~ rewriting)", async () => {
+    const front = await startFront();
+    const m = makeMachine(["claude", "codex"]);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    await front.plug(bundleWithBinary(1));
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    // the install URL is the one with the odd segment: an old entry to it is the old form
+    const url = `${front.hooksUrl}/~a*b`;
+    writeFileSync(join(claudeDir, "settings.json"), `${JSON.stringify({ hooks: { SubagentStart: [{ hooks: [{ type: "http", url: `${url}/hook`, timeout: 10 }] }] } })}\n`);
+    // names that an unquoted `*` would expand to, in the directory the script runs in
+    const cwd = temp("m3-cwd");
+    writeFileSync(join(cwd, "http:"), "");
+    const args = installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH).map((a) => (a === front.hooksUrl ? url : a));
+    const proc = Bun.spawn(["sh", ...args], { env: m.env, cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    expect({ code: await proc.exited, stderr }).toEqual({ code: 0, stderr: "" });
+    expect(stdout).toContain(`removed the old http hook (SubagentStart ${url}/hook => replaced by the prebuilt command)`);
+  }, 300_000);
+
+  test("m-4: the settings rewrite keeps the key order and the event lists that were already empty", async () => {
+    const front = await startFront();
+    const m = makeMachine(["claude", "codex"]);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    await front.plug(bundleWithBinary(1));
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    const file = join(claudeDir, "settings.json");
+    const entry = { type: "http", url: `${front.hooksUrl}/hook`, timeout: 10 };
+    writeFileSync(file, `${JSON.stringify({ alpha: 1, hooks: { Empty: [], SubagentStart: [{ hooks: [entry] }] }, zeta: 2 }, null, 2)}\n`);
+    const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect(up.code).toBe(0);
+    const after = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    // alpha, hooks, zeta keep their order (the merge adds its own keys after them)
+    expect(Object.keys(after).filter((k) => ["alpha", "hooks", "zeta"].includes(k))).toEqual(["alpha", "hooks", "zeta"]);
+    expect(after.hooks).toEqual({ Empty: [] });
   }, 300_000);
 });

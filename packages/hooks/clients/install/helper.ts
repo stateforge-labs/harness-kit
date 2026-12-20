@@ -405,6 +405,11 @@ function copyTree(from: string, to: string): void {
 }
 
 function sameTree(a: string, b: string): boolean {
+  return sameTreeExcept(a, b, []);
+}
+
+/** Like sameTree, but the files named by their path below the two roots (`skip`) are not compared (both must exist). */
+function sameTreeExcept(a: string, b: string, skip: string[], rel = ""): boolean {
   const names = (dir: string): string[] => readdirSync(dir).sort();
   const left = names(a);
   if (left.join("\0") !== names(b).join("\0")) return false;
@@ -414,7 +419,8 @@ function sameTree(a: string, b: string): boolean {
     const sx = lstatSync(x);
     const sy = lstatSync(y);
     if (sx.isDirectory() !== sy.isDirectory()) return false;
-    if (sx.isDirectory() ? !sameTree(x, y) : !readFileSync(x).equals(readFileSync(y))) return false;
+    if (skip.includes(join(rel, name))) continue;
+    if (sx.isDirectory() ? !sameTreeExcept(x, y, skip, join(rel, name)) : !readFileSync(x).equals(readFileSync(y))) return false;
   }
   return true;
 }
@@ -451,6 +457,13 @@ function claudeRender(argv: string[]): void {
   writeFileSync(join(fresh, PLUGIN_DIR, ".claude-plugin", "plugin.json"), pluginText, { mode: FILE_MODE });
   try {
     if (existsSync(outDir as string) && sameTree(fresh, outDir as string)) return out(version);
+    // An existing render whose other files are the same is changed in place, the two files each by a rename (the directory is never absent):
+    // a start of Claude Code between the two sees prebuilt commands in both states.
+    if (existsSync(outDir as string) && !lstatSync(outDir as string).isSymbolicLink() && sameTreeExcept(fresh, outDir as string, [join(PLUGIN_DIR, "hooks", "hooks.json"), join(PLUGIN_DIR, ".claude-plugin", "plugin.json")])) {
+      writeReplacing(join(outDir as string, PLUGIN_DIR, "hooks", "hooks.json"), hooksText, FILE_MODE);
+      writeReplacing(join(outDir as string, PLUGIN_DIR, ".claude-plugin", "plugin.json"), pluginText, FILE_MODE);
+      return out(version);
+    }
     mkdirSync(dirname(outDir as string), { recursive: true, mode: DIR_MODE });
     copyTree(fresh, next);
     if (existsSync(outDir as string)) renameSync(outDir as string, old);
@@ -646,14 +659,19 @@ function claudeDropHttp(file: string, mode: string, renderedHooks: string, backe
       if (kept.length === group.hooks.length) keptGroups.push(group);
       else if (kept.length > 0) keptGroups.push({ ...group, hooks: kept });
     }
-    if (keptGroups.length > 0) nextHooks[event] = keptGroups;
+    // an event that had no groups at all is the user's and stays; one that lost all its groups here goes
+    if (keptGroups.length > 0 || groups.length === 0) nextHooks[event] = keptGroups;
   }
   if (removed.length === 0) return out("unchanged");
   if (mode === "apply") {
     const fileMode = statSync(file).mode & 0o777;
     if (backed !== "backed") backupBeforeChange(file);
-    const { hooks: _h, ...rest } = cur;
-    const next: Json = { ...rest, ...(Object.keys(nextHooks).length > 0 ? { hooks: nextHooks } : {}) };
+    // the keys keep their order: `hooks` stays where it was
+    const next: Json = {};
+    for (const [key, value] of Object.entries(cur)) {
+      if (key !== "hooks") next[key] = value;
+      else if (Object.keys(nextHooks).length > 0) next.hooks = nextHooks;
+    }
     writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, fileMode);
   }
   for (const line of removed) out(line);

@@ -28,7 +28,8 @@ const knownFile = (claudeDir: string): string => join(claudeDir, "plugins", "kno
 
 function settingsPath(claudeDir: string): string | undefined {
   const settings = JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8")) as { extraKnownMarketplaces?: Record<string, { source?: { path?: string } }>; enabledPlugins?: Record<string, unknown> };
-  if (settings.enabledPlugins?.[`${PLUGIN}@${MARKETPLACE}`] !== true) return undefined;
+  // Claude's start with the plugin not enabled was not measured: the model does not guess it.
+  if (settings.enabledPlugins?.[`${PLUGIN}@${MARKETPLACE}`] !== true) throw new Error("unmeasured: a Claude Code start with harness-hooks@harness-hooks not enabled in settings.json (the capture has no such case)");
   return settings.extraKnownMarketplaces?.[MARKETPLACE]?.source?.path;
 }
 

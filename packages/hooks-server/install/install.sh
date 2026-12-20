@@ -301,9 +301,14 @@ have_helper() { [ -n "$HBIN" ] || [ -n "$HJS" ]; }
 
 # The helper of the installed bundle, by its real directory (so a swap of `current` does not change it mid-run).
 use_installed_helper() {
+  uh_serial=$(installed_serial) || { HBIN=; HJS=; return 1; }
+  use_helper_of "$STATE/versions/$uh_serial"
+}
+
+# The helper of one version directory (the staged-in version before it is current, or the installed one).
+use_helper_of() { # <version dir>
   HBIN=; HJS=
-  uh_serial=$(installed_serial) || return 1
-  uh_dir=$STATE/versions/$uh_serial
+  uh_dir=$1
   if is_binary "$uh_dir/bin/harness-hooks"; then HBIN=$uh_dir/bin/harness-hooks; return 0; fi
   if [ -f "$uh_dir/install/helper.mjs" ] && { [ -n "$RT" ] || find_runtime; }; then HJS=$uh_dir/install/helper.mjs; return 0; fi
   return 1
@@ -634,6 +639,16 @@ put_file() { # <source> <destination> <mode>   (temp file in the same directory,
   return 1
 }
 
+# Test seam (HOOK_TEST_SEAMS=1 only): the installer stops itself with SIGKILL at the boundary number HOOK_TEST_KILL_AT; HOOK_TEST_KILL_TRACE names a file
+# that gets one `<n> <label>` line per boundary reached. Without the seams this does nothing.
+KP_N=0
+kill_point() { # <label>
+  [ "${HOOK_TEST_SEAMS:-}" = 1 ] || return 0
+  KP_N=$((KP_N + 1))
+  if [ -n "${HOOK_TEST_KILL_TRACE:-}" ]; then printf '%s %s\n' "$KP_N" "$1" >>"$HOOK_TEST_KILL_TRACE"; fi
+  if [ "${HOOK_TEST_KILL_AT:-}" = "$KP_N" ]; then kill -9 "$$"; fi
+}
+
 link_swap() { # <name> <relative target>
   ls_new=$STATE/.$1.new.$$
   rm -f "${ls_new:?}"
@@ -926,6 +941,34 @@ claude_template() {
   if [ -d "$STATE/current/claude-template" ]; then printf '%s' "$STATE/current/claude-template"; else printf '%s' "$STATE/current/claude-marketplace"; fi
 }
 
+# Finishes what an agent can load from a version directory BEFORE that directory becomes `current`: the pristine template is kept as claude-template/
+# and the old registered path (claude-marketplace/ of that directory, reached as $STATE/current/claude-marketplace) serves the rendered hooks. After the
+# swap the installer writes nothing more there, so a run that dies at any point leaves the old complete state or the new complete state (the rendered
+# marketplace is rendered once more after the swap: it is only changed file by file, by renames, and each state of it holds prebuilt commands).
+prepare_old_path() { # <version dir> <manifest.txt>
+  [ -d "$1/claude-marketplace/harness-hooks" ] || return 0
+  po_hbin=$HBIN; po_hjs=$HJS
+  if use_helper_of "$1"; then
+    if [ ! -d "$1/claude-template" ]; then
+      po_new=$1/claude-template.new.$$
+      rm -rf "${po_new:?}"
+      if ! { cp -R "$1/claude-marketplace" "$po_new" && mv "$po_new" "$1/claude-template"; }; then
+        rm -rf "${po_new:?}"; HBIN=$po_hbin; HJS=$po_hjs
+        return 0
+      fi
+    fi
+    kill_point template-kept
+    po_out=$TMP/prepared-marketplace
+    rm -rf "${po_out:?}"
+    if js claude-render "$1/claude-template" "$po_out" "$STATE" "$M_VERSION" "$2" >/dev/null; then
+      js claude-serve-old "$po_out" "$1/claude-marketplace" >/dev/null || warn "claude: cannot put the rendered hooks into $1/claude-marketplace"
+    else
+      warn "claude: cannot render the Claude marketplace ahead of the swap"
+    fi
+  fi
+  HBIN=$po_hbin; HJS=$po_hjs
+}
+
 render_claude() { # -> CLAUDE_CHANGED
   mkdir -p "$(rendered_dir)" && chmod 700 "$(rendered_dir)"
   rc_old=$(plugin_version_of "$(claude_marketplace)")
@@ -1035,12 +1078,14 @@ drop_old_http() { # <dir> <apply|check> [backed]
   [ -f "$dh_file" ] && [ ! -L "$dh_file" ] || return 0
   dh_out=$(js claude-drop-http "$dh_file" "$2" "$(claude_marketplace)/harness-hooks/hooks/hooks.json" "${3:-fresh}" "$URL") || { warn "claude: cannot check $dh_file for old http hooks"; return 0; }
   dh_res=$(printf '%s\n' "$dh_out" | tail -n 1)
-  printf '%s\n' "$dh_out" | while IFS= read -r dh_line; do
+  while IFS= read -r dh_line; do
     case $dh_line in
       backup\ *) say "claude: kept a backup of $dh_file before changing it: ${dh_line#backup }" ;;
       removed\ *) if [ "$2" = apply ]; then say "claude: removed the old http hook (${dh_line#removed }) from $dh_file"; else say "claude: would remove the old http hook (${dh_line#removed }) from $dh_file"; fi ;;
     esac
-  done
+  done <<EOF_DH
+$dh_out
+EOF_DH
   [ "$dh_res" != differs ] || say "claude: $dh_file is not valid JSON; its hooks were not checked for old http entries."
 }
 
@@ -1478,12 +1523,16 @@ install_pass() {
       fi
       say "version $M_SERIAL: wrote $target"
     fi
+    kill_point version-written
+    prepare_old_path "$target" "$target/manifest.txt"
+    kill_point old-path-prepared
     if [ "$CUR" != "$M_SERIAL" ]; then
       if [ -n "$CUR" ]; then link_swap previous "versions/$CUR"; fi
       link_swap current "versions/$M_SERIAL"
       SWAPPED=1
       say "current: now serial $M_SERIAL${CUR:+ (previous: $CUR)}"
     fi
+    kill_point swapped
     # Open sessions hold the first release's hook commands, whose shim starts the agent with `sh`, which cannot run the binary. Without a
     # user manager nothing else starts it, so those sessions need a restart. A notice only.
     if [ "$FROM_FIRST_RELEASE" = 1 ] && [ "$SWAPPED" = 1 ] && [ "$MANAGER" != systemd ]; then
@@ -1503,14 +1552,18 @@ install_pass() {
   CLAUDE_CHANGED=0
   # The units first, then the hook files.
   if [ "$SWAPPED" = 1 ]; then stop_agent; fi
+  kill_point agent-stopped
   manage_units
+  kill_point units-managed
   render_all
+  kill_point rendered
   record_file harnesses "$SEL"
   record_file negotiated "${QUERY%&shim=keep}"
   if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
   rm -f "${STATE:?}"/no-runtime
 
   if wants codex; then wire_codex; fi
+  kill_point codex-wired
   if wants opencode; then wire_opencode; fi
   if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
   if wants claude && [ "$REFRESH" = 1 ]; then refresh_claude_wiring; fi
@@ -1648,8 +1701,12 @@ do_rollback() {
     return 0
   fi
   lock_acquire "$LOCK_WAIT_STEPS" || die "another install holds $STATE/lock"
+  # The directory that becomes current is finished first (its old registered path serves the rendered hooks), as in an install.
+  prepare_old_path "$STATE/$prev" "$rb_man"
+  kill_point old-path-prepared
   link_swap previous "versions/$CUR"
   link_swap current "$prev"
+  kill_point swapped
   lock_release
   say "rolled back: current is now serial $M_SERIAL; previous is serial $CUR."
   say "the next refresh installs the newer version again unless the server serves this one."
@@ -1659,8 +1716,11 @@ do_rollback() {
   if shim_needed "$(current_manifest)"; then SHIM_NEEDED=1; else SHIM_NEEDED=0; fi
   if [ "$SHIM_NEEDED" = 1 ] && [ -z "$RT" ]; then find_runtime || true; fi
   stop_agent
+  kill_point agent-stopped
   manage_units
+  kill_point units-managed
   render_all
+  kill_point rendered
   if wants codex; then wire_codex; fi
   if wants claude; then say "claude: run 'claude plugin update $PLUGIN_KEY' to pick up the rolled back plugin."; fi
 }

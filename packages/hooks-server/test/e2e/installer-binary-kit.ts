@@ -24,7 +24,7 @@ export async function prepareBinary(): Promise<void> {
 }
 
 /** A real bundle plus the platform binary, with the manifest.json fields the contract adds (platform, unpacked_sha256, unpacked_size). */
-export function bundleWithBinary(serial: number, platform = PLATFORM, others: string[] = []): string {
+export function bundleWithBinary(serial: number, platform = PLATFORM, others: string[] = [], after?: (dir: string) => void): string {
   return buildBundle({
     serial,
     edit(dir) {
@@ -40,8 +40,21 @@ export function bundleWithBinary(serial: number, platform = PLATFORM, others: st
       }
       manifest.files.sort((a, b) => ((a.path as string) < (b.path as string) ? -1 : 1));
       writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+      after?.(dir);
     },
   });
+}
+
+/** Rewrites one file of a built bundle and its manifest.json entry (sha256 and size), for a same-serial bundle whose template differs. */
+export function changeBundleFile(dir: string, path: string, text: string): void {
+  writeFileSync(join(dir, path), text);
+  const file = join(dir, "manifest.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8")) as { files: Array<{ path: string; sha256: string; size: number }> };
+  const entry = manifest.files.find((f) => f.path === path);
+  if (entry === undefined) throw new Error(`${path} is not in the manifest`);
+  entry.sha256 = sha(text);
+  entry.size = Buffer.byteLength(text);
+  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 /** What the machine's harnesses report for `--version`, and the other behaviour of the stub (it logs what else it is given). */

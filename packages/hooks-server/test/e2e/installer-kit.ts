@@ -141,6 +141,8 @@ export async function startFront(): Promise<Front> {
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
+      // A test can reach the same gateway through `/hooks/<segment>/install/...` (an install URL with an odd path segment): it is served as `/hooks/install/...`.
+      url.pathname = url.pathname.replace(/^\/hooks\/[^/]+\/install\//, "/hooks/install/");
       requests.push(`${req.method} ${url.pathname}`);
       if (url.pathname.endsWith("/manifest.txt")) queries.push(url.search);
       if (!gw) return new Response("down", { status: 502 });
