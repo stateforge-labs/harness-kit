@@ -17,7 +17,7 @@ const IDENTITY_HEADERS = [EnvDefault.IdentityUidHeader, EnvDefault.IdentityUserH
 
 const authentik = startFakeAuthentik({ deviceIntervalS: 1 });
 const server = await startServer({ [EnvVar.HookAdmission]: "trusted-proxy", [EnvVar.HookInstallDir]: bundle });
-writeFileSync(timingFile, "wall_ms\tpath\tstatus\tserver_total_ms\tfront_rtt_ms\n");
+writeFileSync(timingFile, "wall_ms\tpath\tstatus\tserver_total_ms\tfront_rtt_ms\trecv_ms\tevent\ttool_use_id\n");
 
 const front = Bun.serve({
   hostname: "127.0.0.1",
@@ -45,13 +45,22 @@ const front = Bun.serve({
     const path = url.pathname.slice(PREFIX.length);
     const bodyless = req.method === "GET" || req.method === "HEAD";
     const recvMs = Date.now();
+    const reqBody = bodyless ? undefined : await req.arrayBuffer();
+    // round 4: the hook event and the tool call id of the payload go into two more columns (no other field of the payload is kept)
+    let evName = "";
+    let toolId = "";
+    try {
+      const doc = JSON.parse(new TextDecoder().decode(reqBody)) as Record<string, unknown>;
+      evName = String(doc.hook_event_name ?? "");
+      toolId = String(doc.tool_use_id ?? "");
+    } catch {}
     const t0 = performance.now();
-    const upstream = await fetch(`${server.base}${path}${url.search}`, { method: req.method, headers, body: bodyless ? undefined : await req.arrayBuffer(), redirect: "manual" });
+    const upstream = await fetch(`${server.base}${path}${url.search}`, { method: req.method, headers, body: reqBody, redirect: "manual" });
     const bytes = await upstream.arrayBuffer();
     const rtt = performance.now() - t0;
     if (path.startsWith("/hook/")) {
       const total = /total;dur=([0-9.]+)/.exec(upstream.headers.get("server-timing") ?? "")?.[1] ?? "";
-      appendFileSync(timingFile, `${Date.now()}\t${path.split("?")[0]}\t${upstream.status}\t${total}\t${rtt.toFixed(3)}\t${recvMs}\n`);
+      appendFileSync(timingFile, `${Date.now()}\t${path.split("?")[0]}\t${upstream.status}\t${total}\t${rtt.toFixed(3)}\t${recvMs}\t${evName}\t${toolId}\n`);
     }
     const answer = new Headers(upstream.headers);
     answer.delete("content-encoding");

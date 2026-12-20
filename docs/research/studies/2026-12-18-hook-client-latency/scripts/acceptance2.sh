@@ -68,7 +68,7 @@ svc() { systemctl --user "$@"; }
 
 act_cleanup() { # always: disable and remove the units and the drop-in, reload, forget failures
   [ -n "${PREFIX:-}" ] || return 0
-  case $PREFIX in hh-accept-*) ;; *) return 0 ;; esac
+  case $PREFIX in hh-accept-*|hh-accept4-*) ;; *) return 0 ;; esac
   svc disable --now "$PREFIX-agent.socket" "$PREFIX-relay.socket" >/dev/null 2>&1 || true
   svc stop "$PREFIX-agent.service" >/dev/null 2>&1 || true
   : # no deletes (owner rule): the unit files and drop-ins stay in ~/.config/systemd/user (listed in the summary)
@@ -82,7 +82,7 @@ act_cleanup() { # always: disable and remove the units and the drop-in, reload, 
 }
 
 act_setup() {
-  PREFIX=hh-accept-$$
+  PREFIX=${ACT_PREFIX:-hh-accept-$$}
   trap act_cleanup EXIT
   if [ -e "$RT/harness-hooks/agent.sock" ] || svc list-unit-files 2>/dev/null | grep -q "harness-hooks"; then
     echo "a real harness-hooks agent socket or unit exists: stopping" >&2; exit 3
