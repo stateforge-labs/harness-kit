@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, closeSync, cpSync, fchmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -281,6 +281,29 @@ async function agentStop(dir: string): Promise<void> {
   while (Date.now() < end && (await socketUp(sock))) await sleep(POLL_MS);
 }
 
+/**
+ * Writes `content` to a new file `<dir>/.<base>.tmp.<pid>.<random>` and renames it over `target`. The temp file is created with flag "wx" (O_EXCL), so a
+ * symlink planted at that name is never followed (the open fails), and its mode is set on the open descriptor, not by path.
+ */
+function writeReplacing(target: string, content: string | Uint8Array, mode: number): void {
+  // The name has a random part. A test can fix it (only with HOOK_TEST_SEAMS=1) to plant a symlink at exactly that name.
+  const suffix = process.env.HOOK_TEST_SEAMS === "1" && process.env.HOOK_TEST_TMP_SUFFIX ? process.env.HOOK_TEST_TMP_SUFFIX : `${process.pid}.${randomBytes(6).toString("hex")}`;
+  const tmp = join(dirname(target), `.${basename(target)}.tmp.${suffix}`);
+  const fd = openSync(tmp, "wx", mode);
+  try {
+    writeFileSync(fd, content);
+    fchmodSync(fd, mode);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    renameSync(tmp, target);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
 // claude-merge <settings.json> <marketplace path> [<earlier marketplace path>]: wrote | unchanged | differs. An entry that is exactly what an
 // earlier install wrote for <earlier marketplace path> (before G13: the bundle's own marketplace) is moved to the new path.
 function claudeMerge(file: string, marketplace: string, earlier?: string): void {
@@ -309,10 +332,7 @@ function claudeMerge(file: string, marketplace: string, earlier?: string): void 
     if (!earlier || !entryIs(earlier)) return out("differs");
   }
   const next = { ...cur, extraKnownMarketplaces: { ...(mk as Json | undefined), ...want.extraKnownMarketplaces }, enabledPlugins: { ...(ep as Json | undefined), ...want.enabledPlugins } };
-  const tmp = join(dirname(file), `.settings.json.tmp.${process.pid}`);
-  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode });
-  chmodSync(tmp, mode);
-  renameSync(tmp, file);
+  writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, mode);
   out("wrote");
 }
 
@@ -546,19 +566,21 @@ function claudeUnmerge(file: string, marketplace: string, earlier: string | unde
   const next: Json = { ...rest, ...(Object.keys(mkRest).length > 0 ? { extraKnownMarketplaces: mkRest } : {}), ...(Object.keys(epRest).length > 0 ? { enabledPlugins: epRest } : {}) };
   if (dry) return out("removed");
   const mode = lstatSync(file).mode & 0o777;
-  const tmp = join(dirname(file), `.settings.json.tmp.${process.pid}`);
-  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode });
-  chmodSync(tmp, mode);
-  renameSync(tmp, file);
+  writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, mode);
   out("removed");
 }
 
-// claude-drop-http <settings.json> <apply|check> <hook url>...: prints `http <Event> <url>` for each entry removed (or that would be), then
-// removed | unchanged | differs. It removes only what the checkout installer's old claude target printed (before ADR 0008):
-// a handler {"type":"http","url":"<base>/hook" or "<base>/hook/<harness>"} where <base> is one of the given URLs or the old default
-// (EnvDefault.HookUrl). Every other handler, group and key stays; the file is rewritten (same mode, temp file and rename) only when
-// something was removed. A symlink is never touched.
-function claudeDropHttp(file: string, mode: string, bases: string[]): void {
+// claude-drop-http <settings.json> <apply|check> <rendered hooks.json> <hook url>...: prints one line `removed <Event> <url> => <what happens to it>` for each entry
+// removed (or that would be), `backup <path>` when a backup was made, then removed | unchanged | differs.
+// It removes only the exact form that the checkout installer's old claude target printed (before ADR 0008): a handler with exactly the keys
+// {type, url, timeout}, type "http", timeout 10 or 60 and url `<base>/hook` or `<base>/hook/<harness>`, where <base> is one of the given URLs or the old default
+// (EnvDefault.HookUrl). An entry with headers, allowedEnvVars or any other key is the user's own and stays. Nothing is removed unless this very file enables
+// harness-hooks@harness-hooks (the prebuilt hooks cover the events). Every other handler, group and key stays. Before the first change a backup is made in
+// the same directory (never over an earlier one), then the file is rewritten (same mode, a new temp file and a rename). A symlink is never touched.
+const OLD_HTTP_KEYS = ["timeout", "type", "url"];
+const OLD_HTTP_TIMEOUTS = [10, 60];
+const printable = (text: string): string => text.replace(/[^\x20-\x7e]/g, "?");
+function claudeDropHttp(file: string, mode: string, renderedHooks: string, bases: string[]): void {
   if (!existsSync(file) || lstatSync(file).isSymbolicLink()) return out("unchanged");
   let cur: unknown;
   try {
@@ -568,9 +590,17 @@ function claudeDropHttp(file: string, mode: string, bases: string[]): void {
   }
   if (!isObject(cur) || (cur.hooks !== undefined && !isObject(cur.hooks))) return out("differs");
   if (cur.hooks === undefined) return out("unchanged");
+  if (!isObject(cur.enabledPlugins) || cur.enabledPlugins[PLUGIN_KEY] !== true) return out("unchanged");
+  // what our rendered hooks cover: event -> matcher (undefined: every tool)
+  const ours = new Map<string, string | undefined>();
+  const rendered = existsSync(renderedHooks) ? (JSON.parse(readFileSync(renderedHooks, "utf8")) as { hooks?: Record<string, Array<{ matcher?: string }>> }) : undefined;
+  for (const [event, groups] of Object.entries(rendered?.hooks ?? {})) ours.set(event, groups[0]?.matcher);
+  if (ours.size === 0) return out("unchanged");
   const trim = (u: string): string => u.replace(/\/+$/, "");
   const wanted = new Set<string>();
   for (const base of [...bases, EnvDefault.HookUrl]) if (base.trim() !== "") for (const tail of ["/hook", ...[...HARNESSES].map((h) => `/hook/${h}`)]) wanted.add(trim(base) + tail);
+  const isOldForm = (h: unknown): h is Json =>
+    isObject(h) && JSON.stringify(Object.keys(h).sort()) === JSON.stringify(OLD_HTTP_KEYS) && h.type === "http" && typeof h.url === "string" && wanted.has(trim(h.url)) && OLD_HTTP_TIMEOUTS.includes(h.timeout as number);
   const removed: string[] = [];
   const nextHooks: Json = {};
   for (const [event, groups] of Object.entries(cur.hooks as Json)) {
@@ -585,9 +615,13 @@ function claudeDropHttp(file: string, mode: string, bases: string[]): void {
         continue;
       }
       const kept = group.hooks.filter((h: unknown) => {
-        const ours = isObject(h) && h.type === "http" && typeof h.url === "string" && wanted.has(trim(h.url));
-        if (ours) removed.push(`http ${event} ${(h as Json).url as string}`);
-        return !ours;
+        if (!isOldForm(h)) return true;
+        let what: string;
+        if (!ours.has(event)) what = `removed, not covered by the eng hook set: ${printable(event)}`;
+        else if (ours.get(event) === undefined || ours.get(event) === group.matcher) what = "replaced by the prebuilt command";
+        else what = `removed; ${printable(event)} (tools other than ${ours.get(event)}) is not covered by the eng hook set`;
+        removed.push(`removed ${printable(event)} ${printable(h.url as string)} => ${what}`);
+        return false;
       });
       if (kept.length === group.hooks.length) keptGroups.push(group);
       else if (kept.length > 0) keptGroups.push({ ...group, hooks: kept });
@@ -595,16 +629,23 @@ function claudeDropHttp(file: string, mode: string, bases: string[]): void {
     if (keptGroups.length > 0) nextHooks[event] = keptGroups;
   }
   if (removed.length === 0) return out("unchanged");
-  for (const line of removed) out(line);
   if (mode === "apply") {
+    const fileMode = statSync(file).mode & 0o777;
+    // the backup: the original bytes, the original mode, a name that is never reused (O_EXCL)
+    const backup = `${file}.harness-hooks-backup.${Date.now()}`;
+    const fd = openSync(backup, "wx", fileMode);
+    try {
+      writeFileSync(fd, readFileSync(file));
+      fchmodSync(fd, fileMode);
+    } finally {
+      closeSync(fd);
+    }
+    out(`backup ${backup}`);
     const { hooks: _h, ...rest } = cur;
     const next: Json = { ...rest, ...(Object.keys(nextHooks).length > 0 ? { hooks: nextHooks } : {}) };
-    const fileMode = lstatSync(file).mode & 0o777;
-    const tmp = join(dirname(file), `.settings.json.tmp.${process.pid}`);
-    writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: fileMode });
-    chmodSync(tmp, fileMode);
-    renameSync(tmp, file);
+    writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, fileMode);
   }
+  for (const line of removed) out(line);
   out("removed");
 }
 
@@ -622,11 +663,10 @@ function claudeServeOld(rendered: string, old: string): void {
     const to = join(old, rel);
     const text = readFileSync(from);
     if (existsSync(to) && readFileSync(to).equals(text)) continue;
+    // A target that is a link or not a regular file is refused (its lstat mode would be 0777): the render is not served there, and the caller says so.
+    if (existsSync(to) && !lstatSync(to).isFile()) return out("refused: not a regular file: " + rel);
     const mode = existsSync(to) ? lstatSync(to).mode & 0o777 : FILE_MODE;
-    const tmp = join(dirname(to), `.${basename(to)}.tmp.${process.pid}`);
-    writeFileSync(tmp, text, { mode });
-    chmodSync(tmp, mode);
-    renameSync(tmp, to);
+    writeReplacing(to, text, mode & ~0o022);
     changed = true;
   }
   out(changed ? "synced" : "unchanged");
@@ -648,7 +688,7 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "units-render": unitsRender(a); break;
       case "launchd-render": launchdRender(a); break;
       case "claude-serve-old": claudeServeOld(a[0] ?? "", a[1] ?? ""); break;
-      case "claude-drop-http": claudeDropHttp(a[0] ?? "", a[1] ?? "check", a.slice(2)); break;
+      case "claude-drop-http": claudeDropHttp(a[0] ?? "", a[1] ?? "check", a[2] ?? "", a.slice(3)); break;
       case "claude-unmerge": claudeUnmerge(a[0] ?? "", a[1] ?? "", a[2] === "-" ? undefined : a[2], a[3] === "check"); break;
       default: fail("unknown install-helper command");
     }

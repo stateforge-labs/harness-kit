@@ -933,7 +933,9 @@ render_claude() { # -> CLAUDE_CHANGED
   rc_new=$(js claude-render "$rc_tmpl" "$(claude_marketplace)" "$STATE" "$M_VERSION" "$(current_manifest)") || die "cannot render the Claude marketplace"
   # Claude Code loads the plugin from the location it recorded at its last start for one more start after settings.json changes (measured): the
   # path an earlier install registered, $STATE/current/claude-marketplace, serves the same rendered hooks. It is never removed or emptied.
-  if [ -d "$STATE/current/claude-marketplace/harness-hooks" ]; then js claude-serve-old "$(claude_marketplace)" "$STATE/current/claude-marketplace" >/dev/null || warn "claude: cannot put the rendered hooks at $STATE/current/claude-marketplace"; fi
+  if [ -d "$STATE/current/claude-marketplace/harness-hooks" ]; then rc_serve=$(js claude-serve-old "$(claude_marketplace)" "$STATE/current/claude-marketplace") || warn "claude: cannot put the rendered hooks at $STATE/current/claude-marketplace"
+    case $rc_serve in refused*) warn "claude: the old registered path is not serving the rendered hooks (${rc_serve}); a Claude session that still loads it keeps the bundle template" ;; esac
+  fi
   CLAUDE_CHANGED=0
   [ "$rc_old" = "$rc_new" ] || CLAUDE_CHANGED=1
 }
@@ -1021,17 +1023,19 @@ wire_claude() {
   drop_old_http "$CLAUDE_DIR" apply
 }
 
-# Entries of the checkout installer's old claude target (ADR 0008: an `http` hook to <url>/hook or <url>/hook/<harness>) are replaced by the
-# prebuilt command. <dir> <apply|check>: removes only those entries from <dir>/settings.json and says which; any other hook stays.
+# Entries of the checkout installer's old claude target (ADR 0008: exactly {type: http, url: <url>/hook or <url>/hook/<harness>, timeout: 10 or 60}) are
+# removed from <dir>/settings.json, and only when that file enables the plugin whose hooks replace them. Each removed entry is said with what happens to its
+# event; a backup of the file is made first (the helper prints its path). Any other hook stays. <dir> <apply|check>. --uninstall does not call this:
+# the plugin is being removed there, so nothing would replace them.
 drop_old_http() {
   dh_file=$1/settings.json
   [ -f "$dh_file" ] && [ ! -L "$dh_file" ] || return 0
-  dh_out=$(js claude-drop-http "$dh_file" "$2" "$URL") || { warn "claude: cannot check $dh_file for old http hooks"; return 0; }
-  dh_res=unchanged
-  for dh_line in $(printf '%s\n' "$dh_out" | tr ' ' '~'); do
+  dh_out=$(js claude-drop-http "$dh_file" "$2" "$(claude_marketplace)/harness-hooks/hooks/hooks.json" "$URL") || { warn "claude: cannot check $dh_file for old http hooks"; return 0; }
+  dh_res=$(printf '%s\n' "$dh_out" | tail -n 1)
+  printf '%s\n' "$dh_out" | while IFS= read -r dh_line; do
     case $dh_line in
-      removed | unchanged | differs) dh_res=$dh_line ;;
-      http~*) dh_l=$(printf '%s' "$dh_line" | tr '~' ' '); if [ "$2" = apply ]; then say "claude: removed the old http hook (${dh_l#http }) from $dh_file; the prebuilt command replaces it"; else say "claude: would remove the old http hook (${dh_l#http }) from $dh_file"; fi ;;
+      backup\ *) say "claude: kept a backup of $dh_file before changing it: ${dh_line#backup }" ;;
+      removed\ *) if [ "$2" = apply ]; then say "claude: removed the old http hook (${dh_line#removed }) from $dh_file"; else say "claude: would remove the old http hook (${dh_line#removed }) from $dh_file"; fi ;;
     esac
   done
   [ "$dh_res" != differs ] || say "claude: $dh_file is not valid JSON; its hooks were not checked for old http entries."
@@ -1833,12 +1837,6 @@ do_uninstall() {
   fi
   un_cdir=$CLAUDE_DIR
   [ -n "$un_cdir" ] || { [ -f "$STATE/claude-config-dir" ] && un_cdir=$(cat "$STATE/claude-config-dir"); } || true
-  if [ -n "$un_cdir" ] && [ "$un_helper" = 1 ]; then
-    load_client_env
-    un_dh=check
-    [ "$APPLY" != 1 ] || un_dh=apply
-    drop_old_http "$un_cdir" "$un_dh"
-  fi
   if [ -n "$un_cdir" ] && [ -f "$un_cdir/settings.json" ] && [ ! -L "$un_cdir/settings.json" ] && [ "$un_helper" = 1 ]; then
     un_mode=
     [ "$APPLY" = 1 ] || un_mode=check

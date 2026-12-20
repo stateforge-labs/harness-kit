@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { reapNow, trackForTest } from "../reap-children.ts";
 
 // ADR 0008 follow-up: a failed, interrupted or terminated test run leaves no hooks-server behind.
 // The processes of one run are found by a unique marker in their environment, never by name.
@@ -115,5 +117,39 @@ describe("a test run leaves no hooks-server process behind", () => {
       .filter((f) => f.endsWith(".test.ts") && !f.startsWith("reap-"))
       .filter((f) => spawning.test(readFileSync(join(import.meta.dir, f), "utf8")) && !readFileSync(join(import.meta.dir, f), "utf8").includes("reapAfterAll();"));
     expect(missing).toEqual([]);
+  });
+
+  // Review 10, m8
+  test("a caller cannot turn detached off: the child leads its own process group, so the group kill reaches it", () => {
+    const child = Bun.spawn(["sleep", "30"], { detached: false, stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+    try {
+      // field 5 of /proc/<pid>/stat is the process group id
+      const stat = readFileSync(`/proc/${child.pid}/stat`, "utf8");
+      const pgrp = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
+      expect(pgrp).toBe(child.pid);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+
+  test("a failed group kill (ESRCH) is not turned into a kill of the single pid, which may belong to someone else", async () => {
+    // a grandchild that outlives its shell leads no group (it stays in the dead shell's), so `kill(-pid)` finds no group for it
+    const shell = Bun.spawn(["sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const pid = Number((await new Response(shell.stdout).text()).trim());
+    await shell.exited;
+    try {
+      expect(Number.isInteger(pid) && pid > 1).toBe(true);
+      expect(() => process.kill(-pid, 0)).toThrow();
+      trackForTest({ pid, exitCode: null });
+      reapNow();
+      await Bun.sleep(200);
+      expect(() => process.kill(pid, 0)).not.toThrow();
+    } finally {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // gone
+      }
+    }
   });
 });

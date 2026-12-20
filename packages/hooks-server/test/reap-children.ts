@@ -1,7 +1,7 @@
 // Test preload (bunfig.toml [test] preload): the children that tests start with Bun.spawn do not outlive the test run.
 //
 // What it does
-// - Bun.spawn is wrapped. Every child is started with `detached: true` (its own session and process group, stdio unchanged) and remembered.
+// - Bun.spawn is wrapped. Every child is started with `detached: true`, forced (a caller cannot turn it off: the group kill needs the child to lead its own process group; stdio unchanged) and remembered.
 // - `reapNow()` kills the process GROUP of every remembered child that is still alive (process.kill(-pid, SIGKILL)), so a wrapper such as
 //   `sh -c` or systemd-socket-activate dies together with what it started.
 // - A test file reaps at its own end by calling `reapAfterAll()` at its top level (it registers `afterAll(reapNow)` for that file). A preload cannot do
@@ -25,18 +25,21 @@ interface Child {
 const children = new Set<Child>();
 const original = Bun.spawn.bind(Bun);
 
+/** For the reaper's own test only: remembers a child that Bun.spawn did not start. */
+export function trackForTest(child: Child): void {
+  children.add(child);
+}
+
 /** Kills the process group of every child that was started and has not exited. */
 export function reapNow(): void {
   for (const child of children) {
     if (child.exitCode !== null) continue;
+    // Only the group is killed. A failed group kill (ESRCH: nothing is left in the group, and the pid may already belong to an unrelated process) is not
+    // turned into a kill of that single pid; a detached child leads its own group, so EPERM cannot happen for one of ours either.
     try {
       process.kill(-child.pid, "SIGKILL");
     } catch {
-      try {
-        process.kill(child.pid, "SIGKILL");
-      } catch {
-        // already gone
-      }
+      // the group is gone
     }
   }
   children.clear();
@@ -49,7 +52,7 @@ export function reapAfterAll(): void {
 
 const spawnReaped = ((...args: unknown[]): unknown => {
   const first = args[0];
-  const patched = Array.isArray(first) ? [first, { detached: true, ...((args[1] as object | undefined) ?? {}) }] : [{ detached: true, ...(first as object) }];
+  const patched = Array.isArray(first) ? [first, { ...((args[1] as object | undefined) ?? {}), detached: true }] : [{ ...(first as object), detached: true }];
   const child = (original as (...a: unknown[]) => Child & { exited: Promise<number> })(...patched);
   children.add(child);
   void child.exited.then(() => children.delete(child));
