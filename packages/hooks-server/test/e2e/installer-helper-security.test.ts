@@ -73,9 +73,9 @@ describe("m2: temp files are created exclusively; a symlink planted at the temp 
     // drop-http
     const drop = temp("helper-m2-drop");
     const dropFile = join(drop, "settings.json");
-    writeFileSync(dropFile, JSON.stringify({ enabledPlugins: { [KEY]: true }, hooks: { SubagentStart: [{ hooks: [OLD_ENTRY] }] } }), { mode: 0o600 });
+    writeFileSync(dropFile, JSON.stringify({ enabledPlugins: { [KEY]: true }, extraKnownMarketplaces: { "harness-hooks": { source: { source: "directory", path: rendered } } }, hooks: { SubagentStart: [{ hooks: [OLD_ENTRY] }] } }), { mode: 0o600 });
     const victim3 = plant(drop, "settings.json");
-    const dropped = helper(["claude-drop-http", dropFile, "apply", join(rendered, "harness-hooks", "hooks", "hooks.json"), "http://127.0.0.1:8787"], seam);
+    const dropped = helper(["claude-drop-http", dropFile, "apply", join(rendered, "harness-hooks", "hooks", "hooks.json"), "fresh", "http://127.0.0.1:8787"], seam);
     expect(readFileSync(victim3, "utf8")).toBe(VICTIM_TEXT);
     expect(dropped.code).not.toBe(0);
     expect(readFileSync(dropFile, "utf8")).toContain("8787");

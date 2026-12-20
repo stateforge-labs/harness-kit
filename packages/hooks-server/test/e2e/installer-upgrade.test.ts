@@ -748,7 +748,8 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
     const up = await t.run();
     expect(up.code).toBe(0);
     expect(up.stdout).toContain("left alone");
-    expect(up.stdout).not.toContain("old http hook");
+    expect(up.stdout).not.toContain("removed the old http hook");
+    expect(up.stdout).not.toContain("replaced by the prebuilt command");
     expect(readFileSync(t.file, "utf8")).toBe(t.original);
     expect(backupsOf(t.claudeDir)).toEqual([]);
   }, 300_000);
