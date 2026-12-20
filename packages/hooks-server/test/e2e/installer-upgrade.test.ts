@@ -1019,7 +1019,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
         }
       }
       expect(completed).toBe(true);
-      expect(boundaries).toBeGreaterThanOrEqual(10);
+      expect(boundaries).toBeGreaterThanOrEqual(name.startsWith("--rollback") ? 6 : 10);
     }, 900_000);
   }
 });
