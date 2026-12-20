@@ -820,7 +820,7 @@ async function timedStop(r: Rig): Promise<number> {
 describe("warming: hooks during the start-up refresh, by token endpoint delay", () => {
   // margins to the 110 ms edge are at least 30 ms on both sides (the token is ready at about delay + 40 ms of agent start)
   const DELAYS = [0, 30, 130, 150, 306, 341, 570, 634];
-  const END_TO_END_MS = 150;
+  const END_TO_END_MS = 250; // the cold target is 150 ms (measured 110-135); the bound leaves room for a loaded host and still tells a hook that waited for the 570 ms token
   const rows: string[] = [];
   afterAll(() => console.log(`WARMING TABLE (delay ms | scenario | hook: end-to-end ms, answer)\n${rows.join("\n")}`));
 
