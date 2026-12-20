@@ -31,3 +31,5 @@ the default `~/.local/share/harness-hooks`) for your dotfiles, or for
   on `PATH` (with `CLAUDE_CONFIG_DIR` set when `--claude-config-dir` was used). Run the same command by hand after
   `install.sh --apply` or `--rollback`.
 - `install.sh --check` compares the plugin version Claude has installed with the rendered marketplace.
+- On a machine without a systemd user manager (macOS, most containers), restart the Claude and Codex sessions that were
+  open during the upgrade from the first release: their cached commands cannot start the login agent once it has exited.
