@@ -21,7 +21,6 @@
 #
 # Never written: a token, a JWT, ~/.claude/settings.json (unless --claude-config-dir is given). The access token is in a
 # header file in the private temporary directory while the files are fetched, and the directory is removed when the script ends.
-# The relay key (config dir, relay.key, mode 0600) is made once and is never printed.
 set -eu
 umask 022
 
@@ -36,12 +35,6 @@ DEFAULT_ENV_HEADERS='ENG_PROJECT=project,ENG_AGENT_ROLE=role'
 LOCK_WAIT_STEPS=300
 STALE_LOCK_MINUTES=5
 VERSION_TIMEOUT_S=5
-# Below the Linux ephemeral range (32768+): 1000 user slots of 8 ports, so every port is below 28000.
-RELAY_PORT_BASE=20000
-RELAY_PORT_SPAN=8
-RELAY_PORT_USERS=1000
-RELAY_PORT_MIN=1024
-RELAY_PORT_MAX=65535
 HTTP_NOT_FOUND=404
 
 URL=
@@ -75,10 +68,6 @@ M_VERSION=
 M_PLATFORM=none
 M_ACTIVATION=none
 MANAGER=none
-HTTP_OK=0
-RELAY_WHY=
-RELAY_STATE_TTL_S=86400
-RELAY_PORT=
 SHIM_NEEDED=1
 
 say() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
@@ -112,7 +101,7 @@ script asks the login agent for the token (run 'harness-hooks login' first).
 Without --apply the script checks the manifest and prints what it would do. It writes nothing.
 
 --uninstall logs out, stops and removes the socket units, removes the harness wiring this script wrote (other entries are left and
-named), then the state directory, client.env and the relay key. It runs as you and never needs root.
+named), then the state directory and client.env. It runs as you and never needs root.
 EOF
 }
 
@@ -430,7 +419,7 @@ load_manifest() { # <manifest.txt>
         [ "$#" = 5 ] || { warn "the manifest has a malformed choice line"; return 1; }
         case $2 in claude | codex | opencode) ;; *) warn "the manifest names an unknown harness: $2"; return 1 ;; esac
         case $3 in '' | .* | *. | *..* | *[!A-Za-z.]*) warn "the manifest has an event name this script does not accept"; return 1 ;; esac
-        case $4 in http | aot | plugin | shim) ;; *) warn "the manifest names an unknown transport: $4"; return 1 ;; esac
+        case $4 in aot | plugin | shim) ;; *) warn "the manifest names an unknown transport: $4"; return 1 ;; esac
         case $5 in '' | *[!A-Za-z0-9._-]*) warn "the manifest has a row id this script does not accept"; return 1 ;; esac
         printf '%s\n' "$lm_line" >>"$TMP/choices.txt" ;;
       file | unpacked)
@@ -538,18 +527,10 @@ harness_version() {
   return 0
 }
 
-# The file the binary writes at SessionStart when the relay port is not held by this user's units (contract C11, C12): `<reason> <epoch s>`,
-# reason `other` or `none-persistent`. It stops only the `http` hooks, never the units; a good proof removes it, and it expires.
 # A relative XDG_STATE_HOME is ignored (the agent ignores it too): nothing is removed relative to the working directory.
 state_home() { case "${XDG_STATE_HOME:-}" in /*) printf '%s' "$XDG_STATE_HOME" ;; *) printf '%s/.local/state' "$HOME" ;; esac; }
-relay_state_file() { printf '%s/harness-hooks/relay-untrusted' "$(state_home)"; }
-relay_state_clear() {
-  rs_file=$(relay_state_file)
-  rm -f "${rs_file:?}" "$(dirname "$rs_file")"/relay-seen-none
-}
 
-# Whether this client fails closed. An `http` hook cannot fail closed (Claude Code does not block on a refused connection or a 403), so a
-# closed client tells the server (`fail=closed`) and gets no `http` hook. Closed is the union: the process environment OR client.env says
+# Whether this client fails closed (the hooks then deny when no answer comes). Closed is the union: the process environment OR client.env says
 # exactly `closed`. Any other value, junk or empty included, means "not closed" for that source. A transient environment value never
 # downgrades a closed install: only `--fail-open` does, and it rewrites the client.env line. The clients read it by the same rule
 # (src/env.ts), so a hook process and the installer agree.
@@ -572,8 +553,7 @@ fail_closed_note() {
   fi
 }
 
-# MANAGER=systemd only when this is Linux and a user manager answers (detected, never typed). The server chooses `http` hooks only for
-# systemd (F1); the client still proves the port before it renders one.
+# MANAGER=systemd only when this is Linux and a user manager answers (detected, never typed): the server then asks for socket activation.
 detect_manager() {
   MANAGER=none
   [ "$P_OS" = linux ] || return 0
@@ -593,7 +573,6 @@ build_query() {
   done
   detect_manager
   QUERY="$QUERY&manager=$MANAGER"
-  if fail_closed; then QUERY="$QUERY&fail=closed"; fi
   # Sessions that started before the first G13 refresh still run the first release's hook commands (Claude's cached plugin copy, Codex's
   # hooks.json read at start). They run shim/run-shim.sh, so while it is installed it stays: the server lists it on request. It goes with --uninstall.
   if [ -f "$STATE/current/shim/run-shim.sh" ]; then QUERY="$QUERY&shim=keep"; fi
@@ -913,35 +892,10 @@ codex_target() { printf '%s' "${CODEX_HOME:-$HOME/.codex}/hooks.json"; }
 opencode_target() { printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins/harness-hooks.js"; }
 rendered_dir() { printf '%s' "$STATE/rendered"; }
 claude_marketplace() { printf '%s' "$STATE/rendered/claude-marketplace"; }
-relay_key_file() {
-  if [ "${HOOK_TEST_SEAMS:-}" = 1 ] && [ -n "${HOOK_RELAY_KEY_FILE:-}" ]; then printf '%s' "$HOOK_RELAY_KEY_FILE"; else printf '%s' "$CONF/relay.key"; fi
-}
 
 # The manifest of the current bundle as text (an older bundle's manifest.json was converted to $TMP/installed-manifest.txt).
 current_manifest() {
   if [ -f "$STATE/current/manifest.txt" ]; then printf '%s' "$STATE/current/manifest.txt"; else printf '%s' "$TMP/installed-manifest.txt"; fi
-}
-
-valid_port() {
-  case $1 in '' | *[!0-9]*) return 1 ;; esac
-  [ "${#1}" -le 5 ] && [ "$1" -ge "$RELAY_PORT_MIN" ] && [ "$1" -le "$RELAY_PORT_MAX" ]
-}
-
-# The relay key (made once, never printed) and the port: kept when client.env has one, else the first free port of the user's range.
-prepare_relay() {
-  RELAY_PORT=
-  pr_old=
-  if safe_env_file "$CLIENT_ENV"; then pr_old=$(env_file_get HOOK_RELAY_PORT "$CLIENT_ENV"); fi
-  if valid_port "$pr_old"; then RELAY_PORT=$pr_old; fi
-  grep -q '^choice [a-z]* [A-Za-z]* http ' "$(current_manifest)" || return 0
-  [ -n "$HBIN" ] || [ -n "$HJS" ] || die "the manifest chooses an http hook but no install helper is available. Nothing was changed."
-  js relay-key "$(relay_key_file)" >/dev/null || die "cannot make the relay key $(relay_key_file)"
-  if [ -z "$RELAY_PORT" ]; then
-    pr_start=$((RELAY_PORT_BASE + ($(id -u) % RELAY_PORT_USERS) * RELAY_PORT_SPAN))
-    # Test seam: tests on one host share one user slot of 8 ports, so a machine may start elsewhere in the range.
-    if [ "${HOOK_TEST_SEAMS:-}" = 1 ] && valid_port "${HOOK_RELAY_PORT_BASE:-}"; then pr_start=$HOOK_RELAY_PORT_BASE; fi
-    RELAY_PORT=$(js free-port "$pr_start" "$RELAY_PORT_SPAN") || die "no free port from $pr_start for the relay"
-  fi
 }
 
 plugin_version_of() { # <marketplace dir> -> the version of its plugin.json (a file this script's helper wrote), or nothing
@@ -952,9 +906,7 @@ plugin_version_of() { # <marketplace dir> -> the version of its plugin.json (a f
 render_claude() { # -> CLAUDE_CHANGED
   mkdir -p "$(rendered_dir)" && chmod 700 "$(rendered_dir)"
   rc_old=$(plugin_version_of "$(claude_marketplace)")
-  rc_key=-
-  [ -n "$RELAY_PORT" ] && claude_uses_http && rc_key=$(relay_key_file)
-  rc_new=$(js claude-render "$STATE/current/claude-marketplace" "$(claude_marketplace)" "$STATE" "$M_VERSION" "$(current_manifest)" "${RELAY_PORT:--}" "$rc_key" "$DEFAULT_ENV_HEADERS") || die "cannot render the Claude marketplace"
+  rc_new=$(js claude-render "$STATE/current/claude-marketplace" "$(claude_marketplace)" "$STATE" "$M_VERSION" "$(current_manifest)") || die "cannot render the Claude marketplace"
   CLAUDE_CHANGED=0
   [ "$rc_old" = "$rc_new" ] || CLAUDE_CHANGED=1
 }
@@ -1079,7 +1031,7 @@ write_client_env() {
         case $we_t in '#'* | '') ;; *=*) we_key=$(env_key "$we_t") ;; esac
         case $we_t in '# written by harness-hooks'*) continue ;; esac
         case $we_key in
-          HOOK_URL | HOOK_AUTH_ISSUER | HOOK_AUTH_CLIENT_ID | HOOK_HEADERS_HELPER | HOOK_SHIM_ENV_HEADERS | HOOK_RUNTIME | HOOK_BIN | HOOK_RELAY_PORT | HOOK_RELAY_HTTP | HOOK_RELAY_UNIT)
+          HOOK_URL | HOOK_AUTH_ISSUER | HOOK_AUTH_CLIENT_ID | HOOK_HEADERS_HELPER | HOOK_SHIM_ENV_HEADERS | HOOK_RUNTIME | HOOK_BIN)
             [ "${we_line%%=*}" = "$we_key" ] || we_dropped="$we_dropped $we_key" ;;
           HOOK_SHIM_FAIL)
             if [ "$we_closed" = 1 ]; then
@@ -1101,8 +1053,6 @@ write_client_env() {
     if [ "$SHIM_NEEDED" = 1 ]; then we_rt=$RT; else we_rt=$(kept_runtime); fi
     if [ -n "$we_rt" ]; then printf 'HOOK_RUNTIME=%s\n' "$we_rt"; fi
     if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
-    if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
-    if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
     if [ "$FAIL_OPEN" = 1 ]; then printf 'HOOK_SHIM_FAIL=open\n'; elif [ "$we_closed" = 1 ]; then printf 'HOOK_SHIM_FAIL=closed\n'; fi
   } >"$we_new"
   if [ "$we_unsafe" = 1 ]; then warn "client.env was not safe (a link, or open to others), so nothing from it was kept."; fi
@@ -1139,15 +1089,11 @@ claude_update() {
   fi
 }
 
-# Everything that follows from the installed bundle and the relay decision (HTTP_OK): the rendered hook files and client.env.
+# Everything that follows from the installed bundle: the rendered hook files and client.env.
 render_all() {
   if wants claude; then render_claude; fi
   write_client_env
 }
-
-# Whether Claude events get the `http` transport (a hook that posts the relay key to the loopback port): the manifest says so AND the relay
-# was proven ours (HTTP_OK). An `http` choice without that proof is rendered as the binary, whatever the server answered.
-claude_uses_http() { [ "$HTTP_OK" = 1 ] && grep -q '^choice claude [A-Za-z]* http ' "$(current_manifest)"; }
 
 # Whether this bundle's hooks need the runtime: a platform without a binary, or an event that stays on the shim.
 shim_needed() { # <manifest.txt>
@@ -1162,8 +1108,8 @@ systemd_dir() {
 }
 launchd_dir() { printf '%s' "$HOME/Library/LaunchAgents"; }
 launchd_plist() { printf '%s/%s.plist' "$(launchd_dir)" "$LAUNCHD_LABEL"; }
-unit_files() { printf '%s-agent.socket %s-relay.socket %s-agent.service %s-warm.service' "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX"; }
-unit_sockets() { printf '%s-agent.socket %s-relay.socket' "$UNIT_PREFIX" "$UNIT_PREFIX"; }
+unit_files() { printf '%s-agent.socket %s-agent.service %s-warm.service' "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX"; }
+unit_sockets() { printf '%s-agent.socket' "$UNIT_PREFIX"; }
 have_unit_files() {
   for hu_n in $(unit_files); do unit_present "$hu_n" && return 0; done
   [ -e "$(launchd_plist)" ]
@@ -1190,9 +1136,9 @@ render_units() { # <systemd|launchd>
   ru_bin=$STATE/current/bin/harness-hooks
   if [ "$1" = systemd ]; then
     rm -rf "${TMP:?}/units"
-    js units-render "$STATE" "$ru_bin" "${RELAY_PORT:--}" "$TMP/units" "$UNIT_PREFIX"
+    js units-render "$STATE" "$ru_bin" "$TMP/units" "$UNIT_PREFIX"
   else
-    js launchd-render "$ru_bin" "${RELAY_PORT:--}" "$(agent_dir)/agent.sock" "$TMP/agent.plist" "$LAUNCHD_LABEL"
+    js launchd-render "$ru_bin" "$(agent_dir)/agent.sock" "$TMP/agent.plist" "$LAUNCHD_LABEL"
   fi
 }
 
@@ -1257,12 +1203,6 @@ apply_units() { # <systemd|launchd>
       # shellcheck disable=SC2046
       systemctl --user stop $(unit_sockets) "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
     fi
-    if [ -f "$TMP/units/$UNIT_PREFIX-relay.socket" ] && [ -n "$RELAY_PORT" ] && [ "$(js port-owner "$RELAY_PORT" 2>/dev/null)" != none ]; then
-      # The agent's own units stay (the cold start does not need the port); only the relay socket is left out, and so every http hook.
-      warn "the relay port $RELAY_PORT is already held by another process; the units have no relay socket"
-      RELAY_PORT=
-      render_units systemd || au_ok=0
-    fi
     mkdir -p "$(systemd_dir)"
     for au_n in $(unit_files); do
       [ "$au_ok" = 1 ] || break
@@ -1276,10 +1216,7 @@ apply_units() { # <systemd|launchd>
     done
     if [ "$au_ok" = 1 ]; then systemctl --user daemon-reload >/dev/null 2>&1 || au_ok=0; fi
     if [ "$au_ok" = 1 ]; then
-      au_socks=$UNIT_PREFIX-agent.socket
-      [ -f "$TMP/units/$UNIT_PREFIX-relay.socket" ] && au_socks="$au_socks $UNIT_PREFIX-relay.socket"
-      # shellcheck disable=SC2086
-      systemctl --user enable --now $au_socks >/dev/null 2>&1 || au_ok=0
+      systemctl --user enable --now "$UNIT_PREFIX-agent.socket" >/dev/null 2>&1 || au_ok=0
     fi
     # The start-up unit (R2) only matters at the next user-manager start: a failure to enable it leaves the sockets as they are.
     if [ "$au_ok" = 1 ] && [ -f "$TMP/units/$UNIT_PREFIX-warm.service" ]; then
@@ -1300,49 +1237,7 @@ apply_units() { # <systemd|launchd>
   remove_units
 }
 
-# 0 only with proof: the relay socket unit is installed and active AND the owner of the port in /proc/net/tcp(6) is this user. Anything else
-# (another user, nobody, no answer from the helper) is no proof: Claude Code does not authenticate the server an `http` hook posts the key to (F1).
-relay_ready() {
-  RELAY_WHY=
-  if fail_closed; then RELAY_WHY="this client fails closed and Claude Code does not block on a refused http hook"; return 1; fi
-  if [ "$M_ACTIVATION" != systemd ]; then RELAY_WHY="no user manager holds the relay port"; return 1; fi
-  if [ -z "$RELAY_PORT" ]; then RELAY_WHY="the relay port was held by another process, so the units have no relay socket"; return 1; fi
-  if [ ! -f "$(systemd_dir)/$UNIT_PREFIX-relay.socket" ]; then RELAY_WHY="the relay socket unit is not installed"; return 1; fi
-  if ! systemctl --user is-active --quiet "$UNIT_PREFIX-relay.socket" >/dev/null 2>&1; then RELAY_WHY="the relay socket unit is not active"; return 1; fi
-  rr_owner=$(js port-owner "$RELAY_PORT" 2>/dev/null) || rr_owner=
-  case $rr_owner in
-    self) return 0 ;;
-    other) RELAY_WHY="the relay port $RELAY_PORT belongs to another user" ;;
-    none) RELAY_WHY="nothing listens on the relay port $RELAY_PORT" ;;
-    *) RELAY_WHY="the owner of the relay port $RELAY_PORT cannot be read" ;;
-  esac
-  return 1
-}
-
-# Decides HTTP_OK once the units are in place and before anything is rendered with an `http` hook: the proof, or the binary for the tool events.
-# A good proof removes the relay-untrusted state; a state older than RELAY_STATE_TTL_S is dropped.
-relay_gate() {
-  HTTP_OK=0
-  rg_file=$(relay_state_file)
-  if [ -f "$rg_file" ]; then
-    rg_at=$(sed -n 's/^[a-z-]* \([0-9][0-9]*\)$/\1/p' "$rg_file" | head -n 1)
-    if [ -z "$rg_at" ] || [ $(($(date +%s) - rg_at)) -gt "$RELAY_STATE_TTL_S" ]; then
-      rm -f "${rg_file:?}"
-      say "relay: the earlier relay-untrusted state expired; the port is proven again"
-    else
-      say "relay: SessionStart saw the loopback port not held by your units ($(sed -n 's/^\([a-z-]*\) .*/\1/p' "$rg_file" | head -n 1)); proving it again"
-    fi
-  fi
-  grep -q '^choice claude [A-Za-z]* http ' "$(current_manifest)" || return 0
-  if relay_ready; then
-    HTTP_OK=1
-    relay_state_clear
-  else
-    warn "the Claude tool hooks cannot use http: $RELAY_WHY; using the binary for them"
-  fi
-}
-
-# After the files of a run are written: the units follow the installed binary and the relay port. Nothing changed, nothing called.
+# After the files of a run are written: the units follow the installed binary. Nothing changed, nothing called.
 manage_units() {
   mu_bin=$STATE/current/bin/harness-hooks
   if ! is_binary "$mu_bin"; then remove_units; return 0; fi
@@ -1544,11 +1439,9 @@ install_pass() {
   # From here the installed bundle is the one that runs (its helper, its template, its manifest).
   use_installed_helper || die "the installed bundle has no install helper"
   CLAUDE_CHANGED=0
-  # The relay port and key, then the units, then the proof, and only then the hook files: no `http` hook is rendered before the proof.
-  prepare_relay
+  # The units first, then the hook files.
   if [ "$SWAPPED" = 1 ]; then stop_agent; fi
   manage_units
-  if wants claude; then relay_gate; fi
   render_all
   record_file harnesses "$SEL"
   record_file negotiated "${QUERY%&shim=keep}"
@@ -1702,10 +1595,8 @@ do_rollback() {
   load_client_env
   if shim_needed "$(current_manifest)"; then SHIM_NEEDED=1; else SHIM_NEEDED=0; fi
   if [ "$SHIM_NEEDED" = 1 ] && [ -z "$RT" ]; then find_runtime || true; fi
-  prepare_relay
   stop_agent
   manage_units
-  if wants claude; then relay_gate; fi
   render_all
   if wants codex; then wire_codex; fi
   if wants claude; then say "claude: run 'claude plugin update $PLUGIN_KEY' to pick up the rolled back plugin."; fi
@@ -1721,8 +1612,6 @@ note() { printf 'note: %s\n' "$*"; }
 # The units (binary path only): the files match a fresh render and the sockets are active.
 check_units() {
   is_binary "$STATE/current/bin/harness-hooks" || return 0
-  RELAY_PORT=
-  if valid_port "${relay_port:-}"; then RELAY_PORT=$relay_port; fi
   cu_kind=
   [ "$M_ACTIVATION" = systemd ] || { note "activation: on demand (the server asks for none)"; return 0; }
   case $(uname -s 2>/dev/null) in Linux) cu_kind=systemd ;; Darwin) [ "$LAUNCHD_ENABLED" = 1 ] && cu_kind=launchd ;; esac
@@ -1781,14 +1670,12 @@ do_check() {
   client_url=
   rt_recorded=
   bin_recorded=
-  relay_port=
   client_issuer=
   if safe_env_file "$CLIENT_ENV"; then
     client_issuer=$(env_file_get HOOK_AUTH_ISSUER "$CLIENT_ENV")
     client_url=$(env_file_get HOOK_URL "$CLIENT_ENV")
     rt_recorded=$(env_file_get HOOK_RUNTIME "$CLIENT_ENV")
     bin_recorded=$(env_file_get HOOK_BIN "$CLIENT_ENV")
-    relay_port=$(env_file_get HOOK_RELAY_PORT "$CLIENT_ENV")
   fi
   if [ -n "$client_url" ]; then ok "client.env ($CLIENT_ENV)"; else bad "client.env missing, unsafe or without HOOK_URL: $CLIENT_ENV"; fi
   if [ -n "$client_issuer" ]; then ok "login issuer $client_issuer"; else bad "client.env has no HOOK_AUTH_ISSUER, so the hooks cannot log in: re-run install.sh with --issuer"; fi
@@ -1797,11 +1684,6 @@ do_check() {
   fi
   if shim_needed "$(current_manifest)"; then
     if [ -n "$rt_recorded" ] && [ -x "$rt_recorded" ]; then ok "runtime $rt_recorded"; else bad "HOOK_RUNTIME is not set, not executable or in a client.env the clients ignore: ${rt_recorded:-<unset>}"; fi
-  fi
-  if grep -q '^choice [a-z]* [A-Za-z]* http ' "$TMP/choices.txt"; then
-    key=$(relay_key_file)
-    if private_file "$key"; then ok "relay key (mode 600)"; else bad "the relay key $key is missing or open to others"; fi
-    if valid_port "${relay_port:-}"; then ok "relay port $relay_port"; else bad "HOOK_RELAY_PORT is not set in client.env"; fi
   fi
   check_units
   if wants codex; then
@@ -1910,19 +1792,13 @@ do_uninstall() {
     drop cli "$un_link"
   fi
 
-  # 4. the state, client.env and the relay key
+  # 4. the state and client.env
   if [ -d "$STATE" ] || [ -L "$STATE" ]; then
     un_any=1
     if [ "$APPLY" = 1 ]; then rm -rf "${STATE:?}"; say "state: removed $STATE"; else say "state: would remove $STATE"; fi
   fi
   if [ -f "$CLIENT_ENV" ] || [ -L "$CLIENT_ENV" ]; then un_any=1; drop client.env "$CLIENT_ENV"; fi
-  un_key=$(relay_key_file)
-  if [ -f "$un_key" ] || [ -L "$un_key" ]; then un_any=1; drop relay.key "$un_key"; fi
-  if [ -f "$(relay_state_file)" ] || [ -f "$(dirname "$(relay_state_file)")/relay-seen-none" ]; then
-    un_any=1
-    if [ "$APPLY" = 1 ]; then relay_state_clear; say "relay-untrusted: removed"; else say "relay-untrusted: would remove"; fi
-  fi
-  un_sd=$(dirname "$(relay_state_file)")
+  un_sd=$(state_home)/harness-hooks
   for un_f in last-hook login-needed; do
     if [ -f "$un_sd/$un_f" ] || [ -L "$un_sd/$un_f" ]; then
       un_any=1
