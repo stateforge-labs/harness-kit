@@ -2,6 +2,8 @@
 
 Status: **accepted**, amended by [ADR 0005](0005-a-hook-that-replaces-claude-behaviour-gets-that-behaviour-by-default.md) for the
 worktree events (recorded 2026-11-07 from the code comments it was written in; the decisions rest on four 2026-11-07 studies of the hook surface and captured payloads).
+Amended on 2026-12-20 by [ADR 0008](0008-every-claude-and-codex-hook-runs-the-prebuilt-program.md) (owner): the harness-hooks installer no
+longer renders Claude `http` hooks; every Claude event runs the prebuilt command, so point 5 below describes only hooks wired by hand.
 
 ## Context and Problem Statement
 

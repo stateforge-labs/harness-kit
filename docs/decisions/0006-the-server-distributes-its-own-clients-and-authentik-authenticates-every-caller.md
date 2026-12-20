@@ -13,6 +13,9 @@ per platform, `install.sh` asks the server for a manifest per client (`/install/
 `gzip` and a sha256 tool, not Node or Bun. The shim stays for other platforms. The "http hooks" and "local relay daemon" options below were rejected
 for the shim as it was; the login agent now relays hooks and Claude Code's http hooks reach it on loopback, with no token in the hook file. Authentication
 is unchanged. See [`docs/plans/g13-fast-hook-client/`](../plans/g13-fast-hook-client/plan.md).
+Amended on 2026-12-20 by [ADR 0008](0008-every-claude-and-codex-hook-runs-the-prebuilt-program.md) (owner): Claude's hooks drop HTTP; the
+prebuilt program handles every Claude event, as for Codex, and the agent has no loopback listener. The sentence above about http hooks on
+loopback no longer holds.
 Evidence: [install endpoint study](../research/studies/2026-12-18-g11-install-endpoint/README.md) (R-2026-12-18-01, confidence: medium), and
 [Authentik for the hooks-server to OHS leg](../research/studies/2026-12-18-ohs-caller-auth/README.md) (R-2026-12-18-02, confidence: medium;
 concluded and unchanged: it found a machine token feasible, and the owner chose otherwise).
