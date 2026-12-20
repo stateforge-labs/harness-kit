@@ -323,10 +323,14 @@ describe("e2e: /install/manifest negotiation", () => {
     expect((await fetch(`${gw.base}/hooks/install/${path}`, { method: "POST", body: "{}" })).status).toBe(405);
   });
 
-  test("the old /install/manifest.json stays byte-identical to the bundle file, and its listed files are served", async () => {
+  test("the old /install/manifest.json is the bundle file without the bin/<platform> entries, and its listed files are served", async () => {
     const { get, bundle } = await serve();
     const res = await get("manifest.json");
-    expect(Buffer.from(await res.arrayBuffer()).equals(readFileSync(join(bundle.dir, "manifest.json")))).toBe(true);
+    const doc = JSON.parse(await res.text()) as { files: { path: string; platform?: string }[] };
+    const full = JSON.parse(readFileSync(join(bundle.dir, "manifest.json"), "utf8")) as { files: { path: string; platform?: string }[] };
+    expect(full.files.some((f) => f.platform !== undefined)).toBe(true);
+    expect(doc.files.map((f) => f.path)).toEqual(full.files.filter((f) => f.platform === undefined).map((f) => f.path));
+    for (const f of doc.files) expect((await get(f.path)).status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/json");
     expect((await get("manifest.json?os=linux&arch=x64&claude=2.1.353")).headers.get("etag")).toBe(res.headers.get("etag"));
   });

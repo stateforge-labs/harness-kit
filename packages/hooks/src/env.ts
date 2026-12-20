@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 
@@ -211,7 +211,7 @@ export function parseClientEnv(text: string): Record<string, string> {
   return out;
 }
 
-/** The process environment with the client config file under it: a set process variable wins; an unsafe or missing file adds nothing. */
+/** The process environment with the client config file under it: a set process variable wins (except that `HOOK_SHIM_FAIL=closed` in either source closes); an unsafe or missing file adds nothing. */
 export function withClientFile(source: EnvSource = processEnv()): EnvSource {
   const file = clientEnvPath(source);
   if (!clientFileIsSafe(file)) return source;
@@ -223,6 +223,8 @@ export function withClientFile(source: EnvSource = processEnv()): EnvSource {
   }
   const merged: Record<string, string | undefined> = { ...source };
   for (const [key, value] of Object.entries(values)) if (merged[key] === undefined) merged[key] = value;
+  // Fail-closed is the union of the two: a process value that is open, empty or junk never opens a client whose file says `closed`.
+  if (values[EnvVar.ShimFail] === FailMode.Closed) merged[EnvVar.ShimFail] = FailMode.Closed;
   return merged;
 }
 
@@ -347,7 +349,8 @@ export interface InstallEnv {
 export function installEnv(source: EnvSource = processEnv()): InstallEnv {
   return {
     configHome: source[EnvVar.XdgConfigHome] ?? join(homedir(), ".config"),
-    stateHome: source[EnvVar.XdgStateHome] ?? join(homedir(), ".local", "state"),
+    // A relative XDG_STATE_HOME is not a directory the XDG rules allow; install.sh ignores it the same way.
+    stateHome: isAbsolute(source[EnvVar.XdgStateHome] ?? "") ? source[EnvVar.XdgStateHome]! : join(homedir(), ".local", "state"),
     codexHome: source[EnvVar.CodexHome] ?? join(homedir(), ".codex"),
   };
 }

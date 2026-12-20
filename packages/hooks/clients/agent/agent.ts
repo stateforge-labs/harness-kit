@@ -34,6 +34,12 @@ const QUEUED_SLACK_MS = 25;
 const AHEAD_BACKOFF_MS = 5000;
 const AHEAD_BACKOFF_MAX_MS = 60_000;
 const MS_PER_S = 1000;
+/** A test pauses the start-up (only with HOOK_TEST_SEAMS=1): `HOOK_AGENT_PRE_LISTEN_DELAY_MS` before the listeners, `HOOK_AGENT_PRE_READY_DELAY_MS` before the agent counts as ready. */
+const testDelay = (name: string): Promise<void> => {
+  const ms = process.env.HOOK_TEST_SEAMS === "1" ? Number(process.env[name]) : 0;
+  return Number.isFinite(ms) && ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+};
+
 /** The ahead timings can be shortened by a test (HOOK_TEST_SEAMS=1): margin and jitter in seconds, first backoff in ms. */
 function aheadTimings(): { marginS: number; jitterS: number; backoffMs: number } {
   const env = process.env;
@@ -129,7 +135,7 @@ class Agent {
   start(refresh: boolean): void {
     this.recordMissing = refresh;
     this.loading ??= this.loadStored();
-    if (refresh) this.warming = this.ensure().then(() => undefined, () => undefined).finally(() => (this.warming = undefined));
+    if (refresh) this.warming = this.ensure(false).then(() => undefined, () => undefined).finally(() => (this.warming = undefined));
   }
 
   private needLogin(reason: string): void {
@@ -159,7 +165,8 @@ class Agent {
   private warmBudget(arrived: number): number {
     const firstEnd = this.processStart + FIRST_HOOK_BUDGET_MS;
     const queued = this.readyAt === undefined || arrived <= this.readyAt + QUEUED_SLACK_MS;
-    return Math.max(0, queued && arrived <= firstEnd ? firstEnd - arrived : LATER_HOOK_BUDGET_MS);
+    // A queued hook began before the agent existed: past the start window it has no wait left. Only a hook that arrived at a serving agent counts from its own arrival.
+    return Math.max(0, queued ? firstEnd - arrived : LATER_HOOK_BUDGET_MS);
   }
 
   /** "warming" when the start-up refresh is still running after `waitMs`. */
@@ -254,8 +261,8 @@ class Agent {
     const life = Math.max(1, this.accessLifeS);
     const margin = Math.min(this.aheadTiming.marginS, life / 2);
     const jitter = Math.random() * Math.min(this.aheadTiming.jitterS, life / 10);
-    const floorS = Math.min(Math.max(AHEAD_FLOOR_S, life / 10), life / 2);
-    this.armAhead(Math.max(floorS, this.access.exp - nowSeconds() - margin - jitter) * MS_PER_S);
+    // Never sooner than 5 s: a token that is already over (a skewed clock, a broken provider) must not be renewed in a loop.
+    this.armAhead(Math.max(AHEAD_FLOOR_S, this.access.exp - nowSeconds() - margin - jitter) * MS_PER_S);
   }
 
   private armAhead(ms: number): void {
@@ -301,8 +308,14 @@ class Agent {
       this.access = { jwt: next.accessToken, exp: next.exp, user: next.user };
       this.accessLifeS = next.exp - nowSeconds();
       this.failedAt = 0;
-      this.aheadFailures = 0;
-      this.scheduleAhead();
+      if (this.usable() === undefined) {
+        // A token that is already (nearly) over is not a renewal: the next try waits as after a failure.
+        if (!this.aheadClosed && !this.dead) this.armAhead(Math.min(AHEAD_BACKOFF_MAX_MS, this.aheadTiming.backoffMs * 2 ** this.aheadFailures));
+        this.aheadFailures += 1;
+      } else {
+        this.aheadFailures = 0;
+        this.scheduleAhead();
+      }
     } catch (error) {
       if (generation !== this.generation) return;
       this.failedAt = Date.now();
@@ -314,7 +327,8 @@ class Agent {
   }
 
   /** Makes the access token fresh when it has under 120 s left: waits only when no valid token is left, else renews in the background. Several callers share one refresh. */
-  async ensure(): Promise<Access | Reason> {
+  /** `record`: say that a login is missing when there is none. The start-up refresh and a start-up wake-up (`warm`) do not: nobody asked for a login then. */
+  async ensure(record = true): Promise<Access | Reason> {
     await this.loading;
     if (this.refreshToken === undefined && this.access === undefined && Date.now() - this.reloadedAt > RELOAD_INTERVAL_MS) await this.loadStored();
     const fresh = (): boolean => this.access !== undefined && this.access.exp - nowSeconds() > REFRESH_MARGIN_S;
@@ -328,7 +342,7 @@ class Agent {
     const usable = this.usable();
     if (usable !== undefined) return usable;
     if (this.refreshToken !== undefined) return "refresh_failed";
-    if (this.recordMissing) this.needLogin(this.store.keyringUnreadable() ? LoginNeeded.KeyringUnavailable : LoginNeeded.NotLoggedIn);
+    if (record && this.recordMissing) this.needLogin(this.store.keyringUnreadable() ? LoginNeeded.KeyringUnavailable : LoginNeeded.NotLoggedIn);
     return "not_logged_in";
   }
 
@@ -346,7 +360,7 @@ class Agent {
     switch (request.op) {
       case "token":
       case "status": {
-        const got = await this.ensure();
+        const got = await this.ensure(request.warm !== true);
         // `definitive`: the provider refused the refresh token itself, so only a new login helps (not a network outage).
         if (typeof got === "string") return { ok: false, reason: got, ...(got === "refresh_failed" && this.dead ? { definitive: true } : {}) };
         return request.op === "token" ? { ok: true, authorization: `Bearer ${got.jwt}`, exp: got.exp } : { ok: true, user: got.user ?? "", exp: got.exp };
@@ -577,6 +591,7 @@ export async function runAgent(options: AgentOptions): Promise<number> {
       }
     }
     const handler = opHandler(agent);
+    await testDelay("HOOK_AGENT_PRE_LISTEN_DELAY_MS");
     try {
       listener = await listen(inherited.agent === undefined ? { unix: path, umask: SOCKET_UMASK } : { fd: inherited.agent }, handler);
     } catch (error) {
@@ -599,6 +614,7 @@ export async function runAgent(options: AgentOptions): Promise<number> {
       inherited.relay,
     );
     agent.relay = relay.status;
+    await testDelay("HOOK_AGENT_PRE_READY_DELAY_MS");
     agent.markReady();
   } finally {
     if (!activated) await releaseLock(lock);

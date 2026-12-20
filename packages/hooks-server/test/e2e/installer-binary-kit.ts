@@ -24,17 +24,20 @@ export async function prepareBinary(): Promise<void> {
 }
 
 /** A real bundle plus the platform binary, with the manifest.json fields the contract adds (platform, unpacked_sha256, unpacked_size). */
-export function bundleWithBinary(serial: number, platform = PLATFORM): string {
+export function bundleWithBinary(serial: number, platform = PLATFORM, others: string[] = []): string {
   return buildBundle({
     serial,
     edit(dir) {
       const gz = Bun.gzipSync(binary, { level: 9 });
-      const path = `bin/${platform}/harness-hooks.gz`;
-      mkdirSync(join(dir, "bin", platform), { recursive: true });
-      writeFileSync(join(dir, path), gz);
       const file = join(dir, "manifest.json");
       const manifest = JSON.parse(readFileSync(file, "utf8")) as { files: Record<string, unknown>[] };
-      manifest.files.push({ path, sha256: sha(gz), size: gz.length, platform, unpacked_sha256: sha(binary), unpacked_size: binary.length });
+      // `others`: more platforms with the same bytes, as the real build ships all of them
+      for (const name of [platform, ...others]) {
+        const path = `bin/${name}/harness-hooks.gz`;
+        mkdirSync(join(dir, "bin", name), { recursive: true });
+        writeFileSync(join(dir, path), gz);
+        manifest.files.push({ path, sha256: sha(gz), size: gz.length, platform: name, unpacked_sha256: sha(binary), unpacked_size: binary.length });
+      }
       manifest.files.sort((a, b) => ((a.path as string) < (b.path as string) ? -1 : 1));
       writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
     },

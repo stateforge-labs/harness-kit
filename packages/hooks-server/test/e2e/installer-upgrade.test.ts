@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
-import { CLAUDE_VERSION, CODEX_VERSION, bundleWithBinary, prepareBinary, setVersion } from "./installer-binary-kit.ts";
-import { INSTALL_SH, cleanupAll, install, makeMachine, sh, startFront, temp, workingUserManager, type Machine } from "./installer-kit.ts";
+import { createHash } from "node:crypto";
+import { CLAUDE_VERSION, CODEX_VERSION, PLATFORM, bundleWithBinary, prepareBinary, setVersion } from "./installer-binary-kit.ts";
+import { INSTALL_SH, cleanupAll, install, makeMachine, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
 
 // Upgrade from the installer that is released today (G12: no relay, no units, no --uninstall) to this one, with the G12 login agent running.
 
@@ -11,8 +12,15 @@ afterAll(cleanupAll);
 beforeAll(prepareBinary, 120_000);
 
 const RELEASED = "e2aa051";
+const RELEASED_FULL = "e2aa051e6deb5daaa8ffebabe6721c4cc1575e20";
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
 const released = Bun.spawnSync(["git", "-C", REPO, "cat-file", "-e", `${RELEASED}^{commit}`]).exitCode === 0;
+// The tests below need the released commit and `ss`; a missing one is a failure (a skipped upgrade test would report green).
+beforeAll(() => {
+  if (!released) throw new Error(`the commit ${RELEASED} (the released installer) is not in this clone: fetch it (git fetch --depth=1 origin ${RELEASED_FULL}); this test must not be skipped`);
+  for (const tool of ["ss", "pgrep"]) if (Bun.which(tool) === null) throw new Error(`${tool} is needed by the upgrade tests and is not on PATH (CI installs iproute2 and procps)`);
+});
+
 const NOT_A_STUB = "a".repeat(40);
 
 /** The released tree, exported from git, with the workspace links the build needs; builds its bundle and returns it with its install.sh. */
@@ -69,8 +77,19 @@ const listAll = (m: Machine): string[] => {
   return out.sort();
 };
 
-describe.skipIf(!released)("e2e: upgrade from the released installer, with its login agent running", () => {
-  test("the G13 install over a G12 install keeps the login, replaces the agent, re-renders the hooks; --uninstall leaves nothing of either", async () => {
+interface G12 {
+  front: Front;
+  m: Machine;
+  claudeDir: string;
+  empty: string[];
+  old: { bundle: string; script: string };
+  socket: string;
+  agent: ReturnType<typeof Bun.spawn>;
+  g12Pid: number;
+}
+
+/** The released installer, a login and its running agent. */
+async function g12Setup(): Promise<G12> {
     const front = await startFront();
     const m = makeMachine(["claude", "codex", "opencode"]);
     setVersion(m, "claude", CLAUDE_VERSION);
@@ -98,6 +117,12 @@ describe.skipIf(!released)("e2e: upgrade from the released installer, with its l
     expect(g12?.ok).toBe(true);
     const g12Pid = agent.pid;
     expect(existsSync(`/proc/${g12Pid}`)).toBe(true);
+  return { front, m, claudeDir, empty, old, socket, agent, g12Pid };
+}
+
+describe("e2e: upgrade from the released installer, with its login agent running", () => {
+  test("the G13 install over a G12 install keeps the login, replaces the agent, re-renders the hooks; --uninstall leaves nothing of either", async () => {
+    const { front, m, claudeDir, empty, socket, agent, g12Pid } = await g12Setup();
     const g12Files = listAll(m);
     expect(g12Files.some((f) => f.includes("/harness-hooks/current/")) || existsSync(join(m.stateDir, "current"))).toBe(true);
     expect(existsSync(join(m.home, ".config", "systemd"))).toBe(false);
@@ -146,5 +171,208 @@ describe.skipIf(!released)("e2e: upgrade from the released installer, with its l
     const left = listAll(m).filter((f) => !empty.includes(f));
     expect(left).toEqual([]);
     expect(JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8"))).toEqual({ theme: "dark" });
+  }, 300_000);
+});
+
+/** Stops the released agent: `stop`, then (the released agent can linger with its socket gone) a TERM, as an idle exit or a reboot would leave nothing. */
+const stopOld = async (ctx: G12): Promise<void> => {
+  await ask(ctx.socket, { op: "stop" });
+  ctx.agent.kill();
+  await Promise.race([ctx.agent.exited, Bun.sleep(10_000)]);
+  expect(ctx.agent.exitCode === null && ctx.agent.signalCode === null).toBe(false);
+  for (let i = 0; i < 50 && existsSync(ctx.socket); i++) await Bun.sleep(100);
+};
+const oldAgents = (stateDir: string): string => Bun.spawnSync(["pgrep", "-fa", `${stateDir}/versions/1/agent/harness-hooks.mjs`]).stdout.toString();
+
+
+describe("e2e: upgrade when the released login agent is not running or does not answer", () => {
+  test("agent stopped (after a reboot or its idle exit): the installer starts the released agent, reads the token once, stops it again; the login survives", async () => {
+    const ctx = await g12Setup();
+    const { front, m, claudeDir, socket } = ctx;
+    await stopOld(ctx);
+    await front.plug(bundleWithBinary(2));
+    const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(oldAgents(m.stateDir)).toBe("");
+    expect(existsSync(socket)).toBe(false);
+    const bin = join(m.stateDir, "current", "bin", "harness-hooks");
+    const p = Bun.spawn([bin, "hook", "claude", "SessionStart"], { env: { ...m.env, HOOK_URL: front.hooksUrl }, stdin: new Blob([JSON.stringify({ hook_event_name: "SessionStart", session_id: "stopped-1" })]), stdout: "pipe", stderr: "pipe" });
+    const [out] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+    expect(out).toContain("Delegation rules (harness-hooks server)");
+    expect(m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);
+  }, 300_000);
+
+  test("agent that accepts and never answers: the install fails clearly within the bound and writes nothing", async () => {
+    const ctx = await g12Setup();
+    const { front, m, claudeDir, socket } = ctx;
+    await stopOld(ctx);
+    const hung = Bun.listen({ unix: socket, socket: { data() {}, open() {} } });
+    try {
+      await front.plug(bundleWithBinary(2));
+      const before = listAll(m).join("\n");
+      const t0 = performance.now();
+      const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect(up.code).toBe(1);
+      expect(up.stderr).toContain("gave no token within 15 s");
+      expect(performance.now() - t0).toBeLessThan(40_000);
+      expect(Bun.spawnSync(["readlink", join(m.stateDir, "current")]).stdout.toString().trim()).toBe("versions/1");
+      expect(existsSync(join(m.stateDir, "versions", "2"))).toBe(false);
+      expect(existsSync(join(m.home, ".config", "systemd"))).toBe(false);
+      expect(listAll(m).filter((f) => !f.endsWith("agent.sock")).join("\n")).toBe(before.split("\n").filter((f) => !f.endsWith("agent.sock")).join("\n"));
+    } finally {
+      hung.stop(true);
+    }
+  }, 300_000);
+
+  test("a socket directory that others can enter is not trusted: no token is read from it and nothing is written", async () => {
+    const ctx = await g12Setup();
+    const { front, m, claudeDir, socket } = ctx;
+    await front.plug(bundleWithBinary(2));
+    chmodSync(join(m.runtime, "harness-hooks"), 0o750);
+    const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect(up.code).toBe(1);
+    expect(Bun.spawnSync(["readlink", join(m.stateDir, "current")]).stdout.toString().trim()).toBe("versions/1");
+    chmodSync(join(m.runtime, "harness-hooks"), 0o700);
+    expect(existsSync(socket)).toBe(true);
+  }, 300_000);
+});
+
+// Day one of G13: the released client refreshes itself first (a SessionStart command hook starts `install.sh --refresh --apply --quiet`
+// when refresh.stamp is a day old), so the released script meets a server that serves the G13 manifest and bundle.
+describe("e2e: the released client's own daily refresh meets a G13 server", () => {
+  /** The SessionStart command of an installed hook file, as the harness would run it. */
+  const sessionStartCommand = (file: string, pluginRoot?: string): string => {
+    const hooks = JSON.parse(readFileSync(file, "utf8")).hooks.SessionStart[0].hooks[0] as { command: string; args?: string[] };
+    const parts = [hooks.command, ...(hooks.args ?? [])].join(" ");
+    return pluginRoot === undefined ? parts : parts.replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginRoot);
+  };
+  const touchAgo = (path: string, ago: string): void => void Bun.spawnSync(["touch", "-d", ago, path]);
+  const pgrepRefresh = (): boolean => Bun.spawnSync(["pgrep", "-f", "install.sh --refresh"]).exitCode === 0;
+
+  async function fire(m: Machine, command: string, session: string): Promise<string> {
+    const p = Bun.spawn(["sh", "-c", command], { env: { ...m.env }, stdin: new Blob([JSON.stringify({ hook_event_name: "SessionStart", session_id: session })]), stdout: "pipe", stderr: "pipe" });
+    const [out] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return out;
+  }
+  async function refreshDone(): Promise<void> {
+    await Bun.sleep(500);
+    for (let i = 0; i < 600 && pgrepRefresh(); i++) await Bun.sleep(200);
+  }
+
+  const ALL = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"];
+  const realBundle = (serial: number) => bundleWithBinary(serial, PLATFORM, ALL.filter((p) => p !== PLATFORM));
+  const hash = (file: string): string => createHash("sha256").update(readFileSync(file)).digest("hex");
+  /** Every regular file under the home with its content hash; what a refresh must not change once the install has settled. */
+  const contents = (m: Machine): string =>
+    Bun.spawnSync(["sh", "-c", `cd '${m.home}' && find . -type f ! -path './.bun/*' ! -name 'refresh.*' ! -name last-hook ! -name login-needed ! -name refresh-token -exec sha256sum {} + | sort -k2`]).stdout.toString();
+  const answerOf = async (m: Machine, command: string, session: string): Promise<string> => (await fire(m, command, session)).trim();
+  const realAnswer = (out: string): boolean => out.includes("Delegation rules (harness-hooks server)");
+  const trigger = async (m: Machine, claudeCmd: string, session: string): Promise<void> => {
+    // the way run-shim.sh reads its clock: refresh.stamp (24 h) and refresh.attempt (15 min) are files whose mtime is compared; both made old here
+    for (const f of ["refresh.stamp", "refresh.attempt"]) {
+      const path = join(m.stateDir, f);
+      writeFileSync(path, "", { flag: "a" });
+      touchAgo(path, "2 days ago");
+    }
+    await fire(m, claudeCmd, session);
+    await refreshDone();
+  };
+
+  test("day one: the released client refreshes against the G13 bundle, lands on a working install, and the next refresh converges to G13 and is then stable", async () => {
+    const { front, m, claudeDir, socket, agent, g12Pid } = await g12Setup();
+    const authentik = m.authentik;
+    await front.plug(realBundle(2));
+    const claudeFile = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
+    const pluginRoot = join(m.stateDir, "current", "claude-marketplace", "harness-hooks");
+    const claudeCmd = sessionStartCommand(claudeFile, pluginRoot);
+    const codexFile = join(m.home, ".codex", "hooks.json");
+    // trigger: the SessionStart command hook the released install wired runs run-shim.sh, which starts `install.sh --refresh --apply --quiet` detached
+    const mark = front.requests.length;
+    await trigger(m, claudeCmd, "day-one-1");
+    const got = front.requests.slice(mark);
+    expect(got.some((r) => r.endsWith("/install/manifest.json"))).toBe(true);
+    // the released client has no use for the compiled binaries: it must not be sent four of them
+    expect(got.filter((r) => /\/install\/bin\/[a-z0-9]+-[a-z0-9]+\//.test(r))).toEqual([]);
+
+    // --- the old refresh landed: a coherent install of the new bundle on the released wiring
+    const cur = join(m.stateDir, "current");
+    expect(Bun.spawnSync(["readlink", cur]).stdout.toString().trim()).toBe("versions/2");
+    expect(readdirSync(join(m.stateDir, "versions")).sort()).toEqual(["1", "2"]);
+    const manifest = JSON.parse(readFileSync(join(cur, "manifest.json"), "utf8")) as { serial: number; files: { path: string; sha256: string }[] };
+    expect(manifest.serial).toBe(2);
+    for (const f of manifest.files) expect({ path: f.path, sha: hash(join(cur, f.path)) }).toEqual({ path: f.path, sha: f.sha256 });
+    expect(readFileSync(join(m.confDir, "client.env"), "utf8")).toContain("HOOK_RUNTIME=");
+    for (const file of [claudeFile, codexFile]) expect(existsSync(/run-shim\.sh/.test(sessionStartCommand(file, pluginRoot)) ? sessionStartCommand(file, pluginRoot).split(" ")[1]! : "")).toBe(true);
+    // the old agent is gone and nothing stale answers; the next hooks start the agent of the new bundle on the same login
+    await Promise.race([agent.exited, Bun.sleep(5000)]);
+    expect(agent.exitCode).not.toBeNull();
+    const posts = (): number => front.requests.filter((r) => r.startsWith("POST ")).length;
+    const before = posts();
+    expect(realAnswer(await answerOf(m, claudeCmd, "day-one-2"))).toBe(true);
+    expect(realAnswer(await answerOf(m, sessionStartCommand(codexFile), "day-one-codex"))).toBe(true);
+    expect(posts()).toBe(before + 2);
+    expect(Bun.spawnSync(["ss", "-H", "-lxp"]).stdout.toString().split("\n").filter((l) => l.includes(socket))).toHaveLength(1);
+    expect(authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);
+    expect(existsSync(claudeDir)).toBe(true);
+
+    // --- the next refresh runs the new bundle's own install.sh and converges to G13; Claude and Codex move together
+    workingUserManager(m);
+    await trigger(m, claudeCmd, "day-one-3");
+    expect(readFileSync(join(m.confDir, "client.env"), "utf8")).toContain("HOOK_BIN=");
+    const rendered = join(m.stateDir, "rendered");
+    const g13Claude = join(rendered, "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
+    // Claude's settings moved with Codex: the rendered marketplace, not the first release's one
+    const settings = readFileSync(join(claudeDir, "settings.json"), "utf8");
+    expect(settings).toContain(join(rendered, "claude-marketplace"));
+    expect(settings).not.toContain(join(m.stateDir, "current", "claude-marketplace"));
+    expect(readFileSync(g13Claude, "utf8")).not.toContain("run-shim.sh");
+    expect(readFileSync(codexFile, "utf8")).not.toContain("run-shim.sh");
+    expect(readFileSync(codexFile, "utf8")).toBe(readFileSync(join(rendered, "codex-hooks.json"), "utf8"));
+    expect(realAnswer(await answerOf(m, sessionStartCommand(g13Claude, join(rendered, "claude-marketplace", "harness-hooks")), "day-one-4"))).toBe(true);
+    expect(realAnswer(await answerOf(m, sessionStartCommand(codexFile), "day-one-codex-2"))).toBe(true);
+    expect(authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);
+
+    // --- stable: a third refresh changes nothing
+    const settled = contents(m);
+    await trigger(m, sessionStartCommand(g13Claude, join(rendered, "claude-marketplace", "harness-hooks")), "day-one-5");
+    expect(contents(m)).toBe(settled);
+    const stable = await sh([join(m.stateDir, "current", "install.sh"), "--check"], { ...m.env, HOOK_URL: front.hooksUrl });
+    expect({ code: stable.code, out: stable.stdout, err: stable.stderr }).toEqual({ code: 0, out: expect.any(String), err: expect.any(String) });
+  }, 400_000);
+
+  test("day one with the released agent stopped: the released script starts its own agent, refreshes, and leaves no old agent running", async () => {
+    const ctx = await g12Setup();
+    const { front, m } = ctx;
+    await stopOld(ctx);
+    await front.plug(realBundle(2));
+    const claudeFile = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
+    const pluginRoot = join(m.stateDir, "current", "claude-marketplace", "harness-hooks");
+    const claudeCmd = sessionStartCommand(claudeFile, pluginRoot);
+    await trigger(m, claudeCmd, "stopped-day-one");
+    expect(Bun.spawnSync(["readlink", join(m.stateDir, "current")]).stdout.toString().trim()).toBe("versions/2");
+    expect(oldAgents(m.stateDir)).toBe("");
+    expect(realAnswer(await answerOf(m, claudeCmd, "stopped-day-two"))).toBe(true);
+    expect(realAnswer(await answerOf(m, sessionStartCommand(join(m.home, ".codex", "hooks.json")), "stopped-codex"))).toBe(true);
+    expect(m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);
+  }, 300_000);
+
+  test("a released client that never refreshes keeps working against the G13 server: its hooks get real answers and its check passes", async () => {
+    const { front, m } = await g12Setup();
+    await front.plug(realBundle(2));
+    for (const f of ["refresh.stamp", "refresh.attempt"]) writeFileSync(join(m.stateDir, f), "");
+    const claudeFile = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
+    const pluginRoot = join(m.stateDir, "current", "claude-marketplace", "harness-hooks");
+    const before = front.requests.filter((r) => r.startsWith("POST ")).length;
+    expect(realAnswer(await answerOf(m, sessionStartCommand(claudeFile, pluginRoot), "never-1"))).toBe(true);
+    expect(realAnswer(await answerOf(m, sessionStartCommand(join(m.home, ".codex", "hooks.json")), "never-codex"))).toBe(true);
+    // a tool hook goes through the same shim and reaches the server
+    const tool = Bun.spawn(["sh", "-c", `sh ${pluginRoot}/shim/run-shim.sh claude PreToolUse`], { env: m.env, stdin: new Blob([JSON.stringify({ hook_event_name: "PreToolUse", session_id: "never-2", tool_name: "Bash", tool_input: { command: "ls" } })]), stdout: "pipe", stderr: "pipe" });
+    await Promise.all([new Response(tool.stdout).text(), tool.exited]);
+    expect(front.requests.filter((r) => r.startsWith("POST ")).length).toBe(before + 3);
+    // its own script's check: manifest and every file, with the hashes the manifest names
+    const check = await sh([join(m.stateDir, "current", "install.sh"), "--check"], m.env);
+    expect(check.code).toBe(0);
+    // nothing was refreshed behind its back
+    expect(Bun.spawnSync(["readlink", join(m.stateDir, "current")]).stdout.toString().trim()).toBe("versions/1");
   }, 300_000);
 });

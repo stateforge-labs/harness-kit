@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLATFORM, bareTools, bundleWithBinary, prepareBinary, setVersion, CLAUDE_VERSION, CODEX_VERSION } from "./installer-binary-kit.ts";
-import { INSTALL_SH, PROC_TABLE_SH, cleanupAll, install, makeMachine, procNet, sh, snapshot, startFront, stopAgent, type Front, type Machine } from "./installer-kit.ts";
+import { INSTALL_SH, PROC_TABLE_SH, cleanupAll, install, makeMachine, procNet, sh, snapshot, startFront, stopAgent, temp, type Front, type Machine } from "./installer-kit.ts";
 
 // G13 contract C10: install.sh puts the agent behind systemd user sockets (Linux) or a launchd agent (macOS) on the binary path, keeps
 // them in step with the bundle on refresh, reports them in --check and removes them with --uninstall. CI-able: `systemctl`, `loginctl`
@@ -275,6 +275,32 @@ describe("e2e: units that the render leaves out are disabled (m7)", () => {
     expect(existsSync(join(unitDir(m), RELAY_SOCKET))).toBe(false);
     expect(existsSync(join(unitDir(m), WARM_SERVICE))).toBe(true);
     expect(mutating(m)).not.toContain(`systemctl --user disable --now ${WARM_SERVICE}`);
+  }, 90_000);
+});
+
+describe("e2e: a unit whose file is gone but whose wants link is left (m5)", () => {
+  test("--uninstall still disables it, one call for that name", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    expect((await install(front, m)).code).toBe(0);
+    rmSync(join(unitDir(m), WARM_SERVICE));
+    mkdirSync(join(unitDir(m), "default.target.wants"), { recursive: true });
+    symlinkSync(join(unitDir(m), WARM_SERVICE), join(unitDir(m), "default.target.wants", WARM_SERVICE));
+    clearLog(m);
+    expect((await uninstall(m, ["--apply"])).code).toBe(0);
+    expect(mutating(m)).toContain(`systemctl --user disable --now ${WARM_SERVICE}`);
+  }, 90_000);
+
+  test("a relative XDG_STATE_HOME is ignored: --uninstall removes nothing relative to the working directory", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    expect((await install(front, m)).code).toBe(0);
+    const cwd = temp("rel-state");
+    mkdirSync(join(cwd, "rel", "harness-hooks"), { recursive: true });
+    writeFileSync(join(cwd, "rel", "harness-hooks", "last-hook"), "1\n");
+    const p = Bun.spawn(["sh", join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], { cwd, env: { ...m.env, XDG_STATE_HOME: "rel" }, stdout: "pipe", stderr: "pipe" });
+    await p.exited;
+    expect(existsSync(join(cwd, "rel", "harness-hooks", "last-hook"))).toBe(true);
   }, 90_000);
 });
 

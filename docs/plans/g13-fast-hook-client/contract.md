@@ -114,8 +114,7 @@ unpacked <sha256> <size> <path>      (only for .gz files: the sha256 and size af
 helper for a runtime) and, when the shim or OpenCode is used, the sh wrapper and the agent bundle; the shim files only when some event
 uses `shim`; the OpenCode plugin when OpenCode is present; the Claude marketplace template when Claude is present (its shim copies only
 when a Claude event uses `shim`); the Codex template when Codex is present (the renderer keeps its events, matchers and timeouts). A
-bundle without a binary for the asked platform answers `platform none`. The old `GET /install/manifest.json` stays as it is (G11
-clients).
+bundle without a binary for the asked platform answers `platform none`. The old `GET /install/manifest.json` (no query: G11 clients and the bootstrap) lists the bundle without its `bin/<platform>/` files, so an old client does not download four binaries.
 
 Serving: the bundle's `manifest.json` gains `platform` on binary entries and `unpacked_sha256`/`unpacked_size` on `.gz` entries.
 Binaries are not kept in memory: their sha256 is checked once at load (streamed), and they are served from disk with a streaming body.
@@ -272,7 +271,7 @@ inside the 150 ms cold budget.
   `self` (the owner uid of the port in `/proc/net/tcp(6)` is this user). `none`, `other`, an empty answer or an unreadable table are no proof. Without proof
   the render turns every `http` choice into the binary, whatever the server answered (the query is the client's own word, so the server cannot enforce it), and
   prints why. A port that another process holds at `enable` time leaves out the relay socket only: the agent units stay (the cold start does not need the port).
-- A client that fails closed (`HOOK_SHIM_FAIL=closed` in the environment or `client.env`, which now carries that key) sends `fail=closed`. One rule everywhere: a value in the process environment wins over `client.env`; the install writes a closed value it sees in its environment into `client.env`, so a run or a process without that environment agrees; the server then chooses no
+- A client that fails closed (`HOOK_SHIM_FAIL=closed` in the environment or `client.env`, which now carries that key) sends `fail=closed`. One rule everywhere (installer, binary, agent, shim): the client is closed when the process environment OR a safe `client.env` says exactly `closed`; any other value (`open`, junk, empty) means not closed for that source, so a transient environment value never opens a client whose file says closed. The install writes a closed value it sees into `client.env`. The only way back is `install.sh --fail-open`, which writes `HOOK_SHIM_FAIL=open` and says so. An unsafe `client.env` (a link, open to others) still closes the install (with a warning) and is rewritten safe; the clients ignore an unsafe file until it is fixed. OpenCode's plugin reads `HOOK_PLUGIN_FAIL`, which `client.env` does not carry, so it is not affected; the server then chooses no
   `http` row (reason in the manifest), and the client demotes by itself too. Claude Code treats a refused connection or a 403 from an `http` hook as non-blocking, so
   enforcement would be lost; `onFailure: block` is not used (it needs Claude Code 2.1.295 or newer, G11 plan). A fail-closed install has the binary for every event.
   The relay key of an old session is not accepted after a rotation.

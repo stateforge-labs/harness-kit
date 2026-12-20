@@ -56,6 +56,7 @@ ROLLBACK=0
 REFRESH=0
 UNINSTALL=0
 ALLOW_DOWNGRADE=0
+FAIL_OPEN=0
 QUIET=0
 CLAUDE_DIR=
 TMP=
@@ -98,7 +99,7 @@ trap 'exit 143' TERM HUP
 usage() {
   cat <<'EOF'
 usage: install.sh --url <https base> --issuer <OIDC issuer url> [--client-id <id>] [--login-file <file>]
-                  [--harness claude,codex,opencode] [--claude-config-dir <dir>] [--apply] [--allow-downgrade] [--quiet]
+                  [--harness claude,codex,opencode] [--claude-config-dir <dir>] [--apply] [--allow-downgrade] [--fail-open] [--quiet]
        install.sh --check [--harness ...] [--claude-config-dir <dir>]
        install.sh --rollback [--apply]
        install.sh --refresh [--apply] [--quiet]     (reads HOOK_URL from client.env; the token comes from the login agent)
@@ -132,6 +133,7 @@ while [ "$#" -gt 0 ]; do
     --refresh) REFRESH=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --allow-downgrade) ALLOW_DOWNGRADE=1; shift ;;
+    --fail-open) FAIL_OPEN=1; shift ;;
     --quiet) QUIET=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -476,19 +478,36 @@ harness_version() {
 
 # The file the binary writes at SessionStart when the relay port is not held by this user's units (contract C11, C12): `<reason> <epoch s>`,
 # reason `other` or `none-persistent`. It stops only the `http` hooks, never the units; a good proof removes it, and it expires.
-relay_state_file() { printf '%s/harness-hooks/relay-untrusted' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+# A relative XDG_STATE_HOME is ignored (the agent ignores it too): nothing is removed relative to the working directory.
+state_home() { case "${XDG_STATE_HOME:-}" in /*) printf '%s' "$XDG_STATE_HOME" ;; *) printf '%s/.local/state' "$HOME" ;; esac; }
+relay_state_file() { printf '%s/harness-hooks/relay-untrusted' "$(state_home)"; }
 relay_state_clear() {
   rs_file=$(relay_state_file)
   rm -f "${rs_file:?}" "$(dirname "$rs_file")"/relay-seen-none
 }
 
-# Whether this client fails closed (HOOK_SHIM_FAIL=closed): an `http` hook cannot, because Claude Code does not block on a refused connection
-# or a 403, so the server is told and no event gets `http`. The rule is the clients': a value in the process environment wins over client.env.
-# A closed value seen in the environment is written to client.env (write_client_env), so a later run and a process without it agree.
+# Whether this client fails closed. An `http` hook cannot fail closed (Claude Code does not block on a refused connection or a 403), so a
+# closed client tells the server (`fail=closed`) and gets no `http` hook. Closed is the union: the process environment OR client.env says
+# exactly `closed`. Any other value, junk or empty included, means "not closed" for that source. A transient environment value never
+# downgrades a closed install: only `--fail-open` does, and it rewrites the client.env line. The clients read it by the same rule
+# (src/env.ts), so a hook process and the installer agree.
 fail_closed() {
-  [ -z "${HOOK_SHIM_FAIL:-}" ] || { [ "$HOOK_SHIM_FAIL" = closed ]; return; }
-  safe_env_file "$CLIENT_ENV" || return 1
-  [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV")" = closed ]
+  [ "$FAIL_OPEN" = 1 ] && return 1
+  [ "${HOOK_SHIM_FAIL:-}" = closed ] && return 0
+  [ -f "$CLIENT_ENV" ] && [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV")" = closed ]
+}
+
+# Said once per run: what decides, and the way out, when the sources disagree or the file cannot be trusted.
+fail_closed_note() {
+  if [ "$FAIL_OPEN" = 1 ]; then say "fail-open: --fail-open was given; HOOK_SHIM_FAIL=open is written to client.env"; return 0; fi
+  fcn_file=
+  if [ -f "$CLIENT_ENV" ]; then fcn_file=$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV"); fi
+  if [ "$fcn_file" = closed ] && [ "${HOOK_SHIM_FAIL-closed}" != closed ]; then
+    warn "client.env says HOOK_SHIM_FAIL=closed; the environment value '$HOOK_SHIM_FAIL' does not open it. This client stays closed. To open it, run this with --fail-open."
+  fi
+  if [ "$fcn_file" = closed ] && [ -f "$CLIENT_ENV" ] && ! safe_env_file "$CLIENT_ENV"; then
+    warn "client.env says HOOK_SHIM_FAIL=closed but is not safe (a link, or open to others): this install is closed, and the clients ignore an unsafe client.env until its permissions are fixed."
+  fi
 }
 
 # MANAGER=systemd only when this is Linux and a user manager answers (detected, never typed). The server chooses `http` hooks only for
@@ -503,6 +522,7 @@ detect_manager() {
 
 # QUERY=os=..&arch=..&claude=..&manager=..: the selected harnesses with their versions, 0 for one whose version cannot be read (the server then chooses the shim).
 build_query() {
+  fail_closed_note
   QUERY="os=$P_OS&arch=$P_ARCH"
   for bq_h in claude codex opencode; do
     wants "$bq_h" || continue
@@ -628,28 +648,92 @@ login_headers_sh() { # <login file>
   (umask 077; printf 'authorization: Bearer %s\n' "$lh_token" >"$TMP/headers")
 }
 
-# An install of the first release has no helper but a running login agent that holds the login: ask it for the token (the runtime that
-# release runs on is on PATH). Writes $TMP/headers; fails when there is no such agent, no runtime or no login. Never prints a token.
+# An install of the first release has no helper but a login agent that holds the login. Ask it for the token the way the released script
+# did: when nothing answers, start the released agent (`sh bin/harness-hooks agent`, under its start lock), wait up to 15 s, read the
+# token once, and stop that agent again. The socket directory and socket must be this user's, the directory closed to others. Writes
+# $TMP/headers; fails (nothing written) when there is no such install, no runtime, no login or no answer. Never prints a token.
 legacy_agent_headers() {
   [ -f "$STATE/current/agent/harness-hooks.mjs" ] || return 1
   [ -n "$RT" ] || find_runtime || return 1
-  "$RT" -e 'const [dir, out] = process.argv.slice(1);
-const c = require("node:net").createConnection(require("node:path").join(dir, "agent.sock"));
-let buf = "";
-const give = (code) => process.exit(code);
-setTimeout(() => give(1), 10000).unref();
-c.on("connect", () => c.write("{\"op\":\"token\"}\n"));
-c.on("data", (d) => {
-  buf += d;
-  if (!buf.includes("\n")) return;
-  try {
-    const r = JSON.parse(buf.split("\n")[0]);
-    if (r.ok !== true || typeof r.authorization !== "string" || !/^Bearer [A-Za-z0-9._~+\/=-]+$/.test(r.authorization)) give(3);
-    require("node:fs").writeFileSync(out, "authorization: " + r.authorization + "\n", { mode: 0o600 });
-    give(0);
-  } catch { give(1); }
+  cat >"$TMP/legacy-headers.cjs" <<'LEGACY_JS'
+const fs = require("node:fs"), net = require("node:net"), path = require("node:path"), cp = require("node:child_process");
+const [dir, out, wrapper, runtime] = process.argv.slice(2);
+const sock = path.join(dir, "agent.sock");
+const deadline = Date.now() + 15000;
+const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+const TOKEN = /^[A-Za-z0-9._~+\/=-]+$/;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ours = (st) => uid === undefined || st.uid === uid;
+function dirOk(create) {
+  let st;
+  try { st = fs.lstatSync(dir); } catch (e) {
+    if (!create || e.code !== "ENOENT") return false;
+    try { fs.mkdirSync(dir, { mode: 0o700 }); st = fs.lstatSync(dir); } catch { return false; }
+  }
+  return st.isDirectory() && ours(st) && (st.mode & 0o077) === 0;
+}
+function sockOk() {
+  try { const st = fs.lstatSync(sock); return st.isSocket() && ours(st); } catch (e) { return e.code === "ENOENT"; }
+}
+const ask = (request) => new Promise((resolve) => {
+  const left = deadline - Date.now();
+  if (left <= 0) return resolve({ status: "late" });
+  let connected = false, done = false, buf = "";
+  const c = net.createConnection(sock);
+  const end = (r) => { if (done) return; done = true; clearTimeout(timer); c.destroy(); resolve(r); };
+  const timer = setTimeout(() => end({ status: "late" }), left);
+  c.setEncoding("utf8");
+  c.on("connect", () => { connected = true; c.write(JSON.stringify(request) + "\n"); });
+  c.on("data", (d) => {
+    buf += d;
+    const nl = buf.indexOf("\n");
+    if (nl < 0 && buf.length < 16384) return;
+    try { end({ status: "reply", value: JSON.parse(buf.slice(0, nl < 0 ? undefined : nl)) }); } catch { end({ status: "broken" }); }
+  });
+  c.on("error", () => end({ status: connected ? "broken" : "down" }));
+  c.on("close", () => end({ status: connected ? "broken" : "down" }));
 });
-c.on("error", () => give(1));' "$(agent_dir)" "$TMP/headers" 2>/dev/null
+let child;
+let started = false;
+async function finish(code) {
+  if (started) {
+    await ask({ op: "stop" }).catch(() => undefined);
+    for (let i = 0; i < 50; i++) { if ((await ask({ op: "status" })).status === "down") break; await sleep(100); }
+    if (child && child.pid) { try { process.kill(child.pid, "SIGTERM"); } catch {} }
+  }
+  process.exit(code);
+}
+(async () => {
+  if (!dirOk(false) && !(fs.existsSync(wrapper) && dirOk(true))) process.exit(1);
+  if (!sockOk()) process.exit(1);
+  let r = await ask({ op: "token" });
+  if (r.status === "down" && fs.existsSync(wrapper)) {
+    const lock = path.join(dir, "start.lock");
+    let mine = false;
+    try { fs.mkdirSync(lock, { mode: 0o700 }); mine = true; } catch {}
+    try {
+      if (mine) {
+        child = cp.spawn("sh", [wrapper, "agent"], { detached: true, stdio: "ignore", env: { ...process.env, HOOK_RUNTIME: runtime } });
+        child.on("error", () => {});
+        child.unref();
+        started = true;
+      }
+      for (;;) {
+        r = await ask({ op: "token" });
+        if (r.status !== "down" || Date.now() >= deadline) break;
+        await sleep(50);
+      }
+    } finally { if (mine) { try { fs.rmSync(lock, { recursive: true, force: true }); } catch {} } }
+  }
+  const v = r.status === "reply" ? r.value : undefined;
+  if (!v || v.ok !== true) return finish(v ? 3 : 1);
+  const good = typeof v.authorization === "string" && v.authorization.startsWith("Bearer ") && TOKEN.test(v.authorization.slice(7)) && typeof v.exp === "number" && v.exp > Date.now() / 1000;
+  if (!good) return finish(1);
+  fs.writeFileSync(out, "authorization: " + v.authorization + "\n", { mode: 0o600 });
+  return finish(0);
+})().catch(() => finish(1));
+LEGACY_JS
+  "$RT" "$TMP/legacy-headers.cjs" "$(agent_dir)" "$TMP/headers" "$STATE/current/bin/harness-hooks" "$RT" 2>/dev/null && [ -s "$TMP/headers" ]
 }
 
 # Writes $TMP/headers (a curl header file, mode 600) from the login file, else from the login agent. Never prints a token.
@@ -665,6 +749,7 @@ get_token() {
   have_helper || use_installed_helper || {
     if legacy_agent_headers; then return 0; fi
     if [ "$REFRESH" = 1 ]; then say "refresh: the installed bundle has no install helper; skipped"; exit 0; fi
+    if [ -f "$STATE/current/agent/harness-hooks.mjs" ]; then die "the login agent of the installed first release gave no token within 15 s. Run 'harness-hooks login' (or pass --login-file) and run this again. Nothing was written."; fi
     die "not logged in (no login agent is installed yet). Run 'harness-hooks login' once it is, or the bootstrap, or pass --login-file. Nothing was written."
   }
   gt_rc=0
@@ -900,7 +985,7 @@ write_client_env() {
     if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
     if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
     we_closed=0
-    if fail_closed; then we_closed=1; printf 'HOOK_SHIM_FAIL=closed\n'; fi
+    if [ "$FAIL_OPEN" = 1 ]; then we_closed=1; printf 'HOOK_SHIM_FAIL=open\n'; elif fail_closed; then we_closed=1; printf 'HOOK_SHIM_FAIL=closed\n'; fi
     if [ -f "$CLIENT_ENV" ]; then
       while IFS= read -r we_line || [ -n "$we_line" ]; do
         case $we_line in
@@ -967,7 +1052,7 @@ launchd_plist() { printf '%s/%s.plist' "$(launchd_dir)" "$LAUNCHD_LABEL"; }
 unit_files() { printf '%s-agent.socket %s-relay.socket %s-agent.service %s-warm.service' "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX"; }
 unit_sockets() { printf '%s-agent.socket %s-relay.socket' "$UNIT_PREFIX" "$UNIT_PREFIX"; }
 have_unit_files() {
-  for hu_n in $(unit_files); do [ -e "$(systemd_dir)/$hu_n" ] && return 0; done
+  for hu_n in $(unit_files); do unit_present "$hu_n" && return 0; done
   [ -e "$(launchd_plist)" ]
 }
 
@@ -1019,6 +1104,13 @@ units_differ() { # <systemd|launchd>
   [ "$ud_diff" = 1 ]
 }
 
+# Whether a unit name is known to the user manager here: its file, or a link to it from a *.wants directory (a link can outlive its file).
+unit_present() { # <name>
+  [ -e "$(systemd_dir)/$1" ] && return 0
+  for up_l in "$(systemd_dir)"/*.wants/"$1"; do [ -L "$up_l" ] && return 0; done
+  return 1
+}
+
 # Stops and removes the units this script wrote. Quiet when there are none.
 remove_units() {
   have_unit_files || return 0
@@ -1026,7 +1118,7 @@ remove_units() {
   if [ "$ACT" = systemd ]; then
     # One call per unit file that exists: one unknown name must not stop the others from being disabled.
     for ru_d in $(unit_sockets) "$UNIT_PREFIX-warm.service"; do
-      [ -e "$(systemd_dir)/$ru_d" ] && { systemctl --user disable --now "$ru_d" >/dev/null 2>&1 || true; }
+      if unit_present "$ru_d"; then systemctl --user disable --now "$ru_d" >/dev/null 2>&1 || true; fi
     done
     systemctl --user stop "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
   elif [ "$ACT" = launchd ]; then
@@ -1065,7 +1157,7 @@ apply_units() { # <systemd|launchd>
         put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0
       else
         # A unit the new bundle does not have (a rollback to an older one) is disabled before its file goes, so no link is left dangling.
-        [ -e "$(systemd_dir)/$au_n" ] && { systemctl --user disable --now "$au_n" >/dev/null 2>&1 || true; }
+        if unit_present "$au_n"; then systemctl --user disable --now "$au_n" >/dev/null 2>&1 || true; fi
         rm -f "$(systemd_dir)"/"${au_n:?}"
       fi
     done
@@ -1348,7 +1440,20 @@ install_pass() {
   if wants codex; then wire_codex; fi
   if wants opencode; then wire_opencode; fi
   if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
+  if wants claude && [ "$REFRESH" = 1 ]; then refresh_claude_wiring; fi
   lock_release
+}
+
+# A refresh does not wire Claude, except for an install of the first release: its settings point at $STATE/current/claude-marketplace (shim
+# hooks). They move to the rendered marketplace with Codex, so the two harnesses are never on different versions.
+refresh_claude_wiring() {
+  rc_dir=$CLAUDE_DIR
+  [ -n "$rc_dir" ] || { [ -f "$STATE/claude-config-dir" ] && rc_dir=$(cat "$STATE/claude-config-dir"); } || true
+  [ -n "$rc_dir" ] && [ -f "$rc_dir/settings.json" ] && [ ! -L "$rc_dir/settings.json" ] || return 0
+  grep -qF "$STATE/current/claude-marketplace" "$rc_dir/settings.json" 2>/dev/null || return 0
+  CLAUDE_DIR=$rc_dir
+  wire_claude
+  CLAUDE_CHANGED=1
 }
 
 do_install() {

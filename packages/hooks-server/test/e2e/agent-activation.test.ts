@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { packageVersion } from "@stateforge-labs/harness-hooks";
 import { buildCli, installSecretToolStub, makeSandbox, type Sandbox } from "./agent-kit.ts";
 import { startFakeAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
@@ -644,6 +644,8 @@ describe("the agent's login when the OS starts it (C9)", () => {
     const r = await rig({ login: false });
     const agent = await r.box.startCli(["agent"]);
     void agent.result();
+    // nothing is recorded by the start-up; the first ask for a login does
+    await eventually(async () => ((await r.box.ask({ op: "status" }).catch(() => undefined)) === undefined ? undefined : true));
     await eventually(async () => ((await stateFile(r)) === undefined ? undefined : true));
     expect(await stateFile(r)).toEqual({ reason: "not_logged_in", mode: 0o600 });
     expect(await r.box.ask({ op: "hook", harness: "claude", body: JSON.stringify(payload("nl-1")) })).toEqual({ ok: false, reason: "not_logged_in", definitive: true });
@@ -657,6 +659,8 @@ describe("the agent's login when the OS starts it (C9)", () => {
     const env = { ...stub.env, HOOK_TOKEN_STORE: undefined, FAKE_KEYRING_BROKEN: "all" };
     const agent = await r.box.startCli(["agent"], { env });
     void agent.result();
+    // the state is written when something asks for a login (the start-up refresh alone says nothing)
+    await eventually(async () => ((await r.box.ask({ op: "status" }).catch(() => undefined)) === undefined ? undefined : true));
     await eventually(async () => ((await stateFile(r)) === undefined ? undefined : true));
     expect(await stateFile(r)).toEqual({ reason: "keyring_unavailable", mode: 0o600 });
     expect(await r.box.ask({ op: "hook", harness: "claude", body: JSON.stringify(payload("kr-1")) })).toEqual({ ok: false, reason: "not_logged_in", definitive: true });
@@ -814,7 +818,7 @@ async function timedStop(r: Rig): Promise<number> {
 // (a command hook: process start included in its time), the tool events are Claude http hooks to the relay. All times are end to end, from
 // before the connect or the spawn.
 describe("warming: hooks during the start-up refresh, by token endpoint delay", () => {
-  const DELAYS = [0, 60, 150, 306, 341, 570, 634];
+  const DELAYS = [0, 60, 100, 150, 306, 341, 570, 634];
   const END_TO_END_MS = 150;
   const rows: string[] = [];
   afterAll(() => console.log(`WARMING TABLE (delay ms | scenario | hook: end-to-end ms, answer)\n${rows.join("\n")}`));
@@ -865,7 +869,7 @@ describe("warming: hooks during the start-up refresh, by token endpoint delay", 
       const out = [await aotSessionStart(r, `wa-${delay}`, t0)];
       rows.push(line(delay, "a", out, await firstRealAt(r, out, t0, `wa-${delay}`)));
       for (const o of out) expect(o.ms).toBeLessThan(END_TO_END_MS);
-      // the activating hook counts from the process start: 110 ms. Real when the refresh ends inside it, {} when it ends after it.
+      // the activating hook counts from the process start: 110 ms. Real when the refresh ends inside it (0 and 60 ms), {} when it ends after it (100 ms: measured, the answer comes at about 155 ms).
       expect(out[0]!.real).toBe(delay <= 60);
     });
 
@@ -916,6 +920,37 @@ describe("warming: a hook that was not queued", () => {
     const res = await relayPost(r, "late-1");
     await res.text();
     expect(seen.some((x) => x.session === "late-1")).toBe(true);
+  });
+});
+
+// A queued hook that is read after the start window has no wait left: it began before the agent existed.
+describe("warming: a queued hook read after the 110 ms start window", () => {
+  const SEAMS = { HOOK_TEST_SEAMS: "1" };
+
+  test("the agent boots for 500 ms before it listens: the hook that activated it is answered {} at once when it is read (it does not wait 110 ms more), not before", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_PRE_LISTEN_DELAY_MS: "500" } });
+    r.fake.refreshDelayMs = 3000;
+    await activator(r, [binary, "agent"]);
+    const t0 = performance.now();
+    const res = await relayPost(r, "late-q-1");
+    expect(await res.json()).toEqual({});
+    const ms = performance.now() - t0;
+    expect(ms).toBeGreaterThan(450);
+    expect(ms).toBeLessThan(610);
+    expect(seen).toHaveLength(0);
+  });
+
+  test("the agent never marks itself ready (a pause there): a hook that arrives at 250 ms is answered {} at once, not after another 110 ms", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_PRE_READY_DELAY_MS: "3000" } });
+    r.fake.refreshDelayMs = 4000;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    await eventually(async () => ((await r.box.ask({ op: "relay" }).catch(() => undefined))?.ok === true ? true : undefined), 10_000);
+    await Bun.sleep(250);
+    const t0 = performance.now();
+    const res = await relayPost(r, "late-q-2");
+    expect(await res.json()).toEqual({});
+    expect(performance.now() - t0).toBeLessThan(80);
   });
 });
 
@@ -1018,6 +1053,39 @@ describe("refresh ahead (R1)", () => {
     expect(r.fake.grants("refresh_token")).toHaveLength(2);
   }, 60_000);
 
+  test("a token without an iat claim is planned from its exp: no loop", async () => {
+    const r = await rig({ env: { ...SEAMS } });
+    r.fake.omitIat = true;
+    r.fake.accessTtlS = 120;
+    await firstToken(r);
+    const base = r.fake.grants("refresh_token").length;
+    await Bun.sleep(8000);
+    expect(r.fake.grants("refresh_token").length - base).toBeLessThanOrEqual(1);
+  }, 60_000);
+
+  test("a provider that issues tokens that are already over: the renewal backs off (5 s, 10 s), it does not run every few seconds", async () => {
+    const r = await rig({ env: { ...SEAMS } });
+    r.fake.accessTtlS = -30;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    await eventually(async () => (r.fake.grants("refresh_token").length >= 1 ? true : undefined));
+    await Bun.sleep(12_000);
+    // the start-up try, then the timer at 5 s and at 15 s: at most 3 in 12 s (a 5 s floor alone would give 3, a 0.5 s one gives 20)
+    expect(r.fake.grants("refresh_token").length).toBeLessThanOrEqual(3);
+  }, 60_000);
+
+  test("a hook that arrives while the timer's renewal is in flight shares it: one grant, and the next one is planned from the new token", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "6" } });
+    r.fake.accessTtlS = 12;
+    await firstToken(r);
+    r.fake.refreshDelayMs = 1500;
+    // the timer fires at about 6 s; a hook comes in 400 ms after it
+    await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined), 12_000);
+    expect((await relayPost(r, "share-1")).status).toBe(200);
+    await Bun.sleep(3500);
+    expect(r.fake.grants("refresh_token")).toHaveLength(2);
+  }, 60_000);
+
   test("a failed background refresh is retried with backoff, and a hook meanwhile still gets the valid token", async () => {
     const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "8", HOOK_AGENT_AHEAD_BACKOFF_MS: "400" } });
     r.fake.accessTtlS = 14;
@@ -1107,6 +1175,19 @@ describe("start-up of the user manager (R2): harness-hooks warm", () => {
     expect(r.fake.grants("refresh_token")).toHaveLength(0);
   });
 
+  /** The agent processes that run under this rig's runtime directory. */
+  const agentPids = (r: Rig): number[] => {
+    const out: number[] = [];
+    for (const name of readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        const cmd = readFileSync(`/proc/${name}/cmdline`, "utf8").split("\0");
+        if (cmd[0] === binary && cmd[1] === "agent" && readFileSync(`/proc/${name}/environ`, "utf8").includes(`XDG_RUNTIME_DIR=${dirname(r.box.socketDir)}\0`)) out.push(Number(name));
+      } catch {}
+    }
+    return out;
+  };
+
   test("a keyring that cannot be read and no file: warm stops the agent too and leaves no record", async () => {
     const r = await rig({ login: false });
     const stub = await installSecretToolStub(r.box.root);
@@ -1115,8 +1196,20 @@ describe("start-up of the user manager (R2): harness-hooks warm", () => {
     await activator(r, [binary, "agent"]);
     setLastHook(r, 60);
     expect((await warm(r)).code).toBe(0);
-    await Bun.sleep(800);
+    await eventually(async () => (agentPids(r).length === 0 ? true : undefined), 10_000);
     expect(await readFile(loginNeededPath(r), "utf8").catch(() => "")).toBe("");
+  });
+
+  test("a record that a real hook wrote is not erased by a later start-up wake-up", async () => {
+    const r = await rig({ login: false });
+    await activator(r, [binary, "agent"]);
+    expect((await relayPost(r, "rec-1")).status).toBe(200);
+    await eventually(async () => ((await readFile(loginNeededPath(r), "utf8").catch(() => "")).startsWith("not_logged_in ") ? true : undefined));
+    const record = await readFile(loginNeededPath(r), "utf8");
+    setLastHook(r, 60);
+    expect((await warm(r)).code).toBe(0);
+    await Bun.sleep(800);
+    expect(await readFile(loginNeededPath(r), "utf8")).toBe(record);
   });
 
   test("a real hook records the time, mode 0600, at most once a minute", async () => {
