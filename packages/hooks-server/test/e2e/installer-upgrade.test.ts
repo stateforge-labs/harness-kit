@@ -21,6 +21,10 @@ beforeAll(() => {
   for (const tool of ["ss", "pgrep"]) if (Bun.which(tool) === null) throw new Error(`${tool} is needed by the upgrade tests and is not on PATH (CI installs iproute2 and procps)`);
 });
 
+/** Printed when a first-release install is upgraded on a host without a systemd user manager. */
+const RESTART_NOTE = "restart open Claude and Codex sessions: sessions opened before this upgrade cannot restart the login agent on a host without a systemd user manager";
+const withoutNote = (stderr: string): string => stderr.split("\n").filter((l) => !l.includes(RESTART_NOTE)).join("\n");
+
 const NOT_A_STUB = "a".repeat(40);
 
 /** The released tree, exported from git, with the workspace links the build needs; builds its bundle and returns it with its install.sh. */
@@ -131,7 +135,8 @@ describe("e2e: upgrade from the released installer, with its login agent running
     workingUserManager(m);
     await front.plug(bundleWithBinary(2));
     const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
-    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    expect({ code: up.code, stderr: withoutNote(up.stderr) }).toEqual({ code: 0, stderr: "" });
+    expect(up.stderr).not.toContain(RESTART_NOTE); // a user manager is in use: the socket unit starts the agent for old sessions
     // the old agent is gone (stopped by the install), and its socket is not left behind
     await Promise.race([agent.exited, Bun.sleep(5000)]);
     expect(agent.exitCode).not.toBeNull();
@@ -195,9 +200,10 @@ describe("e2e: upgrade when the released login agent is not running or does not 
     await stopOld(ctx);
     await front.plug(bundleWithBinary(2));
     const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
-    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    expect({ code: up.code, stderr: withoutNote(up.stderr) }).toEqual({ code: 0, stderr: "" });
     expect(oldAgents(m.stateDir)).toBe("");
     expect(existsSync(socket)).toBe(false);
+    expect(up.stderr).toContain(RESTART_NOTE); // no user manager on this host
     const bin = join(m.stateDir, "current", "bin", "harness-hooks");
     const p = Bun.spawn([bin, "hook", "claude", "SessionStart"], { env: { ...m.env, HOOK_URL: front.hooksUrl }, stdin: new Blob([JSON.stringify({ hook_event_name: "SessionStart", session_id: "stopped-1" })]), stdout: "pipe", stderr: "pipe" });
     const [out] = await Promise.all([new Response(p.stdout).text(), p.exited]);
@@ -214,7 +220,7 @@ describe("e2e: upgrade when the released login agent is not running or does not 
     Bun.spawnSync(["touch", "-d", "1 minute ago", lock]);
     await front.plug(bundleWithBinary(2));
     const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
-    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    expect({ code: up.code, stderr: withoutNote(up.stderr) }).toEqual({ code: 0, stderr: "" });
     expect(oldAgents(m.stateDir)).toBe("");
     expect(existsSync(lock)).toBe(false);
     expect(existsSync(socket)).toBe(false);
@@ -231,7 +237,7 @@ describe("e2e: upgrade when the released login agent is not running or does not 
     setTimeout(() => rmSync(lock, { recursive: true, force: true }), 8000);
     const t0 = performance.now();
     const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
-    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    expect({ code: up.code, stderr: withoutNote(up.stderr) }).toEqual({ code: 0, stderr: "" });
     expect(performance.now() - t0).toBeLessThan(40_000);
     expect(oldAgents(m.stateDir)).toBe("");
   }, 300_000);
