@@ -57,6 +57,7 @@ REFRESH=0
 UNINSTALL=0
 ALLOW_DOWNGRADE=0
 FAIL_OPEN=0
+FROM_FIRST_RELEASE=0
 QUIET=0
 CLAUDE_DIR=
 TMP=
@@ -1477,7 +1478,7 @@ install_pass() {
   if wants claude; then relay_gate; fi
   render_all
   record_file harnesses "$SEL"
-  record_file negotiated "$QUERY"
+  record_file negotiated "${QUERY%&shim=keep}"
   if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
   rm -f "${STATE:?}"/no-runtime
 
@@ -1502,7 +1503,7 @@ refresh_claude_wiring() {
   fi
   # Claude may be wired by hand (a printed block, managed settings, dotfiles): it keeps the first release's marketplace, which still works
   # (shim hooks), while Codex moves. Say so, with the command that moves it.
-  if [ "$M_PLATFORM" != none ] && ! { [ -n "$rc_dir" ] && grep -qF "$(claude_marketplace)" "$rc_dir/settings.json" 2>/dev/null; }; then
+  if [ "$FROM_FIRST_RELEASE" = 1 ] && [ "$M_PLATFORM" != none ] && ! { [ -n "$rc_dir" ] && grep -qF "$(claude_marketplace)" "$rc_dir/settings.json" 2>/dev/null; }; then
     rc_msg="Claude Code still uses the first release's marketplace path ($STATE/current/claude-marketplace) from a setting this script did not write. It keeps working. To move it to the new hooks, run: $STATE/current/install.sh --apply --claude-config-dir <your Claude config directory> (or print the block with install.sh and put it into your settings)."
     warn "$rc_msg"
     printf '%s\n' "$rc_msg" >"$TMP/claude-notice"
@@ -1511,6 +1512,9 @@ refresh_claude_wiring() {
 }
 
 do_install() {
+  # The first release never wrote `negotiated`: an install that has `current` and not that file is the first release's.
+  FROM_FIRST_RELEASE=0
+  if [ -e "$STATE/current" ] && [ ! -f "$STATE/negotiated" ]; then FROM_FIRST_RELEASE=1; fi
   if [ "$REFRESH" = 1 ]; then
     if ! installed_serial >/dev/null; then say "refresh: nothing is installed; skipped"; exit 0; fi
     safe_env_file "$CLIENT_ENV" || [ -n "${HOOK_URL:-}" ] || { say "refresh: no safe client.env; skipped"; exit 0; }
