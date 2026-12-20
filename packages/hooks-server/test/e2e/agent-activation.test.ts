@@ -993,8 +993,11 @@ describe("refresh ahead (R1)", () => {
     const t0 = performance.now();
     await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined), 12_000);
     const at = performance.now() - t0;
-    expect(at).toBeGreaterThan(2500);
-    expect(at).toBeLessThan(8000);
+    // about 4 s after the token (half of its 8 s life is the margin); then it plans the next one for 4 s later, not at once
+    expect(at).toBeGreaterThan(3000);
+    expect(at).toBeLessThan(5500);
+    await Bun.sleep(2000);
+    expect(r.fake.grants("refresh_token")).toHaveLength(2);
   }, 60_000);
 
   test("a failed background refresh is retried with backoff, and a hook meanwhile still gets the valid token", async () => {
@@ -1008,6 +1011,20 @@ describe("refresh ahead (R1)", () => {
     expect(ms).toBeLessThan(WARM_BUDGET_MS);
     expect(seen.at(-1)!.authorization).toBe(`Bearer ${token}`);
     await eventually(async () => (r.fake.grants("refresh_token").length === 4 ? true : undefined), 10_000);
+  }, 60_000);
+
+  // B1: with a margin as long as the token's life (or longer) the timer used to fire at once, again and again, and lose its handle each time.
+  test.each([
+    { ttl: 200, max: 1, why: "a lifetime under the 300 s margin" },
+    { ttl: 120, max: 1, why: "a lifetime of 120 s with the default margin" },
+    { ttl: 12, max: 4, why: "a very short lifetime (half of it is the margin, 5 s the least delay)" },
+  ])("refresh ahead does not loop: $why gives at most $max renewals in 12 s", async ({ ttl, max }) => {
+    const r = await rig();
+    r.fake.accessTtlS = ttl;
+    await firstToken(r);
+    const base = r.fake.grants("refresh_token").length;
+    await Bun.sleep(12_000);
+    expect(r.fake.grants("refresh_token").length - base).toBeLessThanOrEqual(max);
   }, 60_000);
 
   test("after the token ended during a long gap the on-demand path applies as before: the hook waits for the renewal (measured)", async () => {

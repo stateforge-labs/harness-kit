@@ -28,6 +28,7 @@ const RETRY_AFTER_FAILURE_MS = 5000;
  */
 const AHEAD_MARGIN_S = 300;
 const AHEAD_JITTER_S = 30;
+const AHEAD_FLOOR_S = 5;
 const AHEAD_BACKOFF_MS = 5000;
 const AHEAD_BACKOFF_MAX_MS = 60_000;
 const MS_PER_S = 1000;
@@ -98,6 +99,8 @@ class Agent {
   /** The refresh-ahead timer (unref'd: it never keeps the process alive) and how many tries in a row failed. */
   private ahead: ReturnType<typeof setTimeout> | undefined;
   private aheadFailures = 0;
+  /** Lifetime in seconds of the access token last received (its `exp` minus the time it arrived): the margin and the delay follow it. */
+  private accessLifeS = 0;
   private aheadClosed = false;
   private readonly aheadTiming = aheadTimings();
   /** The start-up refresh while it runs (C9): every hook that arrives meanwhile waits for it, within its own budget. */
@@ -226,27 +229,35 @@ class Agent {
     clearTimeout(this.ahead);
   }
 
-  /** Plans the next background refresh for the current access token (a jitter spreads many clients). */
+  /**
+   * Plans the next background refresh for the current access token. The margin is the configured one, but never more than half of the
+   * token's lifetime (a 5 minute token would otherwise be renewed at once, again and again); the delay never drops under 5 s or a tenth of
+   * the lifetime (at most half of it); a jitter of at most a tenth of the lifetime spreads many clients.
+   */
   private scheduleAhead(): void {
     clearTimeout(this.ahead);
     if (this.aheadClosed || this.access === undefined || this.refreshToken === undefined || this.dead) return;
-    const jitter = Math.random() * this.aheadTiming.jitterS;
-    const leftMs = Math.max(0, (this.access.exp - nowSeconds() - this.aheadTiming.marginS - jitter) * MS_PER_S);
-    this.armAhead(Math.max(leftMs, MS_PER_S));
+    const life = Math.max(1, this.accessLifeS);
+    const margin = Math.min(this.aheadTiming.marginS, life / 2);
+    const jitter = Math.random() * Math.min(this.aheadTiming.jitterS, life / 10);
+    const floorS = Math.min(Math.max(AHEAD_FLOOR_S, life / 10), life / 2);
+    this.armAhead(Math.max(floorS, this.access.exp - nowSeconds() - margin - jitter) * MS_PER_S);
   }
 
   private armAhead(ms: number): void {
+    clearTimeout(this.ahead);
     this.ahead = setTimeout(() => void this.refreshAhead(), ms);
     this.ahead.unref();
   }
 
   private async refreshAhead(): Promise<void> {
     if (this.aheadClosed || this.dead || this.refreshToken === undefined) return;
+    const before = this.access;
     this.inflight ??= this.renew().finally(() => (this.inflight = undefined));
     await this.inflight;
-    // A renewed token has scheduled the next one. A failed try is repeated with backoff while the old token is still valid.
+    // A renewed token has scheduled the next one (and reset the failures). A failed try is repeated with backoff while the old token is valid.
+    if (this.access !== before) return;
     if (this.aheadClosed || this.dead || this.usable() === undefined) return;
-    if (this.access !== undefined && this.access.exp - nowSeconds() > this.aheadTiming.marginS) return;
     this.armAhead(Math.min(AHEAD_BACKOFF_MAX_MS, this.aheadTiming.backoffMs * 2 ** this.aheadFailures));
     this.aheadFailures += 1;
   }
@@ -274,6 +285,7 @@ class Agent {
         );
       }
       this.access = { jwt: next.accessToken, exp: next.exp, user: next.user };
+      this.accessLifeS = next.exp - nowSeconds();
       this.failedAt = 0;
       this.aheadFailures = 0;
       this.scheduleAhead();
@@ -400,6 +412,7 @@ class Agent {
     this.refreshToken = tokens.refreshToken;
     this.storedToken = tokens.refreshToken;
     this.access = { jwt: tokens.accessToken, exp: tokens.exp, user: claims.user };
+    this.accessLifeS = tokens.exp - nowSeconds();
     this.dead = false;
     this.failedAt = 0;
     this.aheadFailures = 0;
