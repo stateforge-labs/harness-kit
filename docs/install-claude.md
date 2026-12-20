@@ -32,4 +32,6 @@ the default `~/.local/share/harness-hooks`) for your dotfiles, or for
   `install.sh --apply` or `--rollback`.
 - `install.sh --check` compares the plugin version Claude has installed with the rendered marketplace.
 - On a machine without a systemd user manager (macOS, most containers), restart the Claude and Codex sessions that were
-  open during the upgrade from the first release: their cached commands cannot start the login agent once it has exited.
+  open during the upgrade from the first release. Their cached commands cannot start the login agent once the upgrade
+  (or later its 8 h idle exit) has stopped it. Until a newer session's hook starts the agent again, a closed client in
+  such a session denies every tool call, and an open one gets no policy.
