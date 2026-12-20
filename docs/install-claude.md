@@ -19,6 +19,9 @@ the default `~/.local/share/harness-hooks`) for your dotfiles, or for
 - Every event is a command hook in exec form (no shell): `command` `$STATE/current/bin/harness-hooks`, `args` `["hook","claude","<Event>"]` (10 s). There is no `http`
   hook. A platform without a binary, or a Claude Code older than the matrix rows, gets the old shim for those events:
   `sh ${CLAUDE_PLUGIN_ROOT}/shim/run-shim.sh claude <Event>` (exec form). No helper runs inside Claude, and Claude never fetches code from the server.
+- Each device needs one run of the G13 `install.sh`. The first release's own refresh lands the new bundle but keeps the
+  shim hooks; the next refresh (or `sh "${XDG_DATA_HOME:-$HOME/.local/share}/harness-hooks/current/install.sh" --refresh --apply`
+  by hand) runs the G13 script and switches every event to the prebuilt command.
 - An entry from before G13 (`.../current/claude-marketplace`) is moved to the rendered marketplace on the next install or refresh. Any other
   `harness-hooks` entry is left as it is, and the block is printed.
 - `install.sh ... --claude-config-dir <dir>` merges the same two keys into `<dir>/settings.json` (temp file plus

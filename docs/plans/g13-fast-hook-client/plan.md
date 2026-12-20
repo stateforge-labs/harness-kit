@@ -95,8 +95,18 @@ it stays fail-open (`{}`).
 
 ## Delivery
 
-One harness-kit MR (parallel agents by area: agent relay; AOT binary + CI matrix build; manifest negotiation + install.sh;
-Server-Timing), two Sonnet reviews, before/after numbers in the MR. A k3s MR only to pin the new image.
+One harness-kit MR (parallel agents by area: login agent and its `hook` op; AOT binary + CI matrix build; manifest negotiation +
+install.sh; Server-Timing), two Sonnet reviews, before/after numbers in the MR. A k3s MR only to pin the new image.
+
+### Rollout notes
+
+- Each device needs one run of the G13 `install.sh` (supervisor, 2026-12-20). The released client's own daily refresh
+  (G12 code) lands the new bundle but keeps the shim hooks at `$STATE/current/claude-marketplace`, and it does not switch
+  Claude or Codex to the prebuilt command. The G13 script does that, and it also writes the rendered hooks to the old
+  registered path that Claude Code still loads for one more session start. Until that run, hooks work on the shim path
+  (about 70-85 ms p50, a deny when the client is closed). The next daily refresh runs the G13 script by itself; to switch at once, run
+  `sh "${XDG_DATA_HOME:-$HOME/.local/share}/harness-hooks/current/install.sh" --refresh --apply` once after the first refresh.
+- Open Claude and Codex sessions keep their cached commands until they restart.
 
 ## Owner decisions (2026-12-18)
 
