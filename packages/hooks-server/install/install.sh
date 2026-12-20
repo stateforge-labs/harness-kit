@@ -982,18 +982,23 @@ harness_dirs() { case $1 in claude) printf 'claude-marketplace claude-template' 
 carry_wired() {
   cw_list=
   for cw_h in claude codex opencode; do
-    # a rollback stages nothing, so no harness is "brought" by it: every wired one needs its files in the target directory
+    # a rollback stages nothing, so no harness is "brought" by it: every harness needs its files in the target directory
     if [ "${4:-}" != all ] && wants "$cw_h"; then continue; fi
-    harness_wired "$cw_h" || continue
     cw_m=$(harness_marker "$cw_h")
     [ -f "$1/$cw_m" ] && continue
-    if [ ! -f "$2/$cw_m" ]; then
+    cw_wired=0
+    if harness_wired "$cw_h"; then cw_wired=1; fi
+    if [ -f "$2/$cw_m" ]; then
+      # Everything the running version has is carried, wired or not: a harness can be wired where detection does not look (managed settings, a path spelled
+      # through a link). Detection decides only the stop below and the word in the line.
+      cw_list="$cw_list $cw_h:$cw_wired"
+    elif [ "$cw_wired" = 1 ]; then
       warn "$(harness_label "$cw_h") is installed and wired, but neither the new version nor the one that runs now has its files, and this run does not select it. Run once with --harness including $cw_h (for example --harness claude,codex,opencode)."
       return 1
     fi
-    cw_list="$cw_list $cw_h"
   done
-  for cw_h in $cw_list; do
+  for cw_e in $cw_list; do
+    cw_h=${cw_e%:*}
     for cw_d in $(harness_dirs "$cw_h"); do
       [ -d "$2/$cw_d" ] || continue
       [ ! -e "$1/$cw_d" ] || continue
@@ -1002,7 +1007,8 @@ carry_wired() {
       if ! { cp -R "$2/$cw_d" "$cw_tmp" && mv "$cw_tmp" "$1/$cw_d"; }; then rm -rf "${cw_tmp:?}"; return 2; fi
       CARRIED="$CARRIED $1/$cw_d"
     done
-    say "$(harness_label "$cw_h") stays at serial $3; run with --harness $cw_h to update it"
+    if [ "${cw_e#*:}" = 1 ]; then cw_word=wired; else cw_word="not detected as wired"; fi
+    say "$(harness_label "$cw_h") ($cw_word) stays at serial $3; run with --harness $cw_h to update it"
   done
   return 0
 }

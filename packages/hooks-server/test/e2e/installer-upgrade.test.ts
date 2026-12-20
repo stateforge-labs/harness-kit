@@ -1257,8 +1257,8 @@ describe("e2e: the http drop, the modes of what an agent reads, and a failed pre
     await front.plug(bundleWithBinary(2));
     const codexOnly = await install(front, m, ["--apply", "--harness", "codex", "--claude-config-dir", claudeDir], INSTALL_SH);
     expect({ code: codexOnly.code, stderr: codexOnly.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(codexOnly.stdout).toContain("OpenCode stays at serial 1; run with --harness opencode to update it");
-    expect(codexOnly.stdout).toContain("Claude stays at serial 1; run with --harness claude to update it");
+    expect(codexOnly.stdout).toContain("OpenCode (wired) stays at serial 1; run with --harness opencode to update it");
+    expect(codexOnly.stdout).toContain("Claude (wired) stays at serial 1; run with --harness claude to update it");
     expect(codexOnly.stdout).not.toContain("Codex stays at serial");
     const v2 = join(m.stateDir, "versions", "2");
     expect(existsSync(join(v2, "opencode", "harness-hooks.js"))).toBe(true);
@@ -1278,7 +1278,7 @@ describe("e2e: the http drop, the modes of what an agent reads, and a failed pre
     expect(readFileSync(join(m.stateDir, "harnesses"), "utf8").trim().split(",").sort()).toEqual(["claude", "codex", "opencode"]);
   }, 300_000);
 
-  test("(a) the record and the real install disagree: a harness that is wired but not recorded is carried, one that is recorded but not wired is not", async () => {
+  test("(a) the record and the real install disagree: a harness that is wired but not recorded is carried; one that is recorded but not detected as wired is carried too and the line says so", async () => {
     const { front, m, claudeDir } = await machine();
     await front.plug(bundleWithBinary(1));
     const full = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
@@ -1289,9 +1289,10 @@ describe("e2e: the http drop, the modes of what an agent reads, and a failed pre
     await front.plug(bundleWithBinary(2));
     const run = await install(front, m, ["--apply", "--harness", "codex", "--claude-config-dir", claudeDir], INSTALL_SH);
     expect({ code: run.code, stderr: run.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(run.stdout).not.toContain("OpenCode stays");
-    expect(existsSync(join(m.stateDir, "versions", "2", "opencode"))).toBe(false);
-    expect(run.stdout).toContain("Claude stays at serial 1");
+    // not detected as wired, but the running version has its files: they are carried anyway, and the line says what detection found
+    expect(run.stdout).toContain("OpenCode (not detected as wired) stays at serial 1");
+    expect(existsSync(join(m.stateDir, "versions", "2", "opencode", "harness-hooks.js"))).toBe(true);
+    expect(run.stdout).toContain("Claude (wired) stays at serial 1");
   }, 300_000);
 
   test("(c) a wired harness whose files are in neither version stops the run before the swap: nothing changed, byte for byte; selecting it is the way through", async () => {
@@ -1437,5 +1438,38 @@ describe("e2e: the http drop, the modes of what an agent reads, and a failed pre
     expect({ code: run.code, stderr: run.stderr }).toEqual({ code: 0, stderr: "" });
     expect(run.stdout).not.toContain("Claude stays at serial");
   }, 300_000);
+
+  test("FOLLOW-UP-1: Claude wired by hand where the installer does not look (managed settings; a path spelled through a linked home) is carried by a selective run and its start runs only the prebuilt command", async () => {
+    for (const spelling of ["first-release path in a managed settings file", "rendered path through a symlinked home"]) {
+      const { front, m, claudeDir, file } = await machine();
+      await front.plug(bundleWithBinary(1));
+      const full = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ spelling, code: full.code, stderr: full.stderr }).toEqual({ spelling, code: 0, stderr: "" });
+      // the settings the installer wrote leave the places it searches ...
+      writeFileSync(file, '{ "theme": "dark" }\n', { mode: 0o600 });
+      // ... and Claude is wired where it does not look
+      const managed = join(m.home, "etc", "claude-code", "managed-settings.d");
+      mkdirSync(managed, { recursive: true });
+      const homeLink = join(temp("linked-home"), "home");
+      symlinkSync(m.home, homeLink);
+      const path = spelling.startsWith("first-release") ? join(m.stateDir, "current", "claude-marketplace") : join(homeLink, ".local", "share", "harness-hooks", "rendered", "claude-marketplace");
+      const wiring = { extraKnownMarketplaces: { "harness-hooks": { source: { source: "directory", path } } }, enabledPlugins: { "harness-hooks@harness-hooks": true } };
+      writeFileSync(join(managed, "harness-hooks.json"), `${JSON.stringify(wiring)}\n`);
+      // the Claude session model reads the settings Claude would merge: the user's file plus the managed one
+      const view = temp("claude-view");
+      writeFileSync(join(view, "settings.json"), `${JSON.stringify(wiring)}\n`);
+      await front.plug(bundleWithBinary(2));
+      const run = await install(front, m, ["--apply", "--harness", "codex", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ spelling, code: run.code, stderr: run.stderr }).toEqual({ spelling, code: 0, stderr: "" });
+      expect(run.stdout).toContain("Claude (not detected as wired) stays at serial 1");
+      expect({ spelling, carried: existsSync(join(m.stateDir, "versions", "2", "claude-marketplace", "harness-hooks", "hooks", "hooks.json")) }).toEqual({ spelling, carried: true });
+      const start = startClaude(view);
+      expect({ spelling, loaded: start.loadedFrom !== undefined, n: start.hooks.length > 0 }).toEqual({ spelling, loaded: true, n: true });
+      for (const { event, handler } of start.hooks) {
+        const text = [handler.command, ...((handler.args as string[] | undefined) ?? [])].join(" ");
+        expect({ spelling, event, prebuilt: handler.type === "command" && text.startsWith(`${m.stateDir}/current/bin/harness-hooks hook `) && !/run-shim|hook-shim/.test(text) }).toEqual({ spelling, event, prebuilt: true });
+      }
+    }
+  }, 600_000);
 });
 
