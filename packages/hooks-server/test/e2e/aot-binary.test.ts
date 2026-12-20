@@ -168,7 +168,7 @@ const pct = (xs: number[], f: number): number => [...xs].sort((a, b) => a - b)[M
 const WAIT_LINE = /harness-hooks hook: login wait (\d+) ms/;
 /** How long the agent made the hook wait for the login (the binary prints it with HOOK_TEST_SEAMS=1; contract C9). */
 const waitOf = (r: Ran): number => Number(WAIT_LINE.exec(r.stderr)?.[1] ?? Number.NaN);
-const WARM_RUNS = 30;
+const WARM_RUNS = 200;
 const WARM_P50_MS = 30;
 const WARM_P95_MS = 50;
 const COLD_OUTSIDE_WAIT_MS = 150;
@@ -199,7 +199,9 @@ describe("e2e: the latency targets of ADR 0008, through the real hooks-server an
       expect(seen.length - before).toBe(WARM_RUNS);
       const p50 = pct(times, 0.5);
       const p95 = pct(times, 0.95);
-      console.log(`LATENCY ${harness.name} warm, n=${WARM_RUNS}: p50 ${p50.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (targets ${WARM_P50_MS} / ${WARM_P95_MS})`);
+      const max = Math.max(...times);
+      console.log(`LATENCY ${harness.name} warm, n=${WARM_RUNS}: p50 ${p50.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, max ${max.toFixed(1)} ms (targets ${WARM_P50_MS} / ${WARM_P95_MS}); payload ${body.length} bytes`);
+      if (process.env.LATENCY_DUMP) writeFileSync(`${process.env.LATENCY_DUMP}.${harness.name}.json`, JSON.stringify({ times, bytes: body.length }));
       expect(p50).toBeLessThanOrEqual(WARM_P50_MS);
       expect(p95).toBeLessThanOrEqual(WARM_P95_MS);
     }, 120_000);
