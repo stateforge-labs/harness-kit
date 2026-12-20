@@ -67,8 +67,12 @@ async function concatenatedDeclarations(entry: string): Promise<string> {
 
 beforeAll(async () => {
   const build = Bun.spawn(["bun", "run", "build"], { cwd: pkg, stdout: "pipe", stderr: "pipe", env: consumerEnv() });
-  const buildErr = await new Response(build.stderr).text();
-  if ((await build.exited) !== 0) throw new Error(`build failed:\n${buildErr}`);
+  const [buildOut, buildErr] = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text()]);
+  const buildCode = await build.exited;
+  if (buildCode !== 0) {
+    const tail = (text: string) => text.split("\n").slice(-50).join("\n");
+    throw new Error(`build failed: exit code ${buildCode}, signal ${build.signalCode ?? "none"}\n--- stdout (last 50 lines) ---\n${tail(buildOut)}\n--- stderr (last 50 lines) ---\n${tail(buildErr)}`);
+  }
 
   consumer = await mkdtemp(join(tmpdir(), "harness-adapters-consumer-"));
   await mkdir(join(consumer, "node_modules", "@stateforge-labs"), { recursive: true });
