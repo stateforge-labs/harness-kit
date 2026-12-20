@@ -114,8 +114,7 @@ unpacked <sha256> <size> <path>      (only for .gz files: the sha256 and size af
 helper for a runtime) and, when the shim or OpenCode is used, the sh wrapper and the agent bundle; the shim files only when some event
 uses `shim`; the OpenCode plugin when OpenCode is present; the Claude marketplace template when Claude is present (its shim copies only
 when a Claude event uses `shim`); the Codex template when Codex is present (the renderer keeps its events, matchers and timeouts). A
-bundle without a binary for the asked platform answers `platform none`. The old `GET /install/manifest.json` stays as it is (G11
-clients).
+bundle without a binary for the asked platform answers `platform none`. The old `GET /install/manifest.json` (no query: G11 clients and the bootstrap) lists the bundle without its `bin/<platform>/` files, so an old client does not download four binaries.
 
 Serving: the bundle's `manifest.json` gains `platform` on binary entries and `unpacked_sha256`/`unpacked_size` on `.gz` entries.
 Binaries are not kept in memory: their sha256 is checked once at load (streamed), and they are served from disk with a streaming body.

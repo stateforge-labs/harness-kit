@@ -182,7 +182,7 @@ const stopOld = async (ctx: G12): Promise<void> => {
   expect(ctx.agent.exitCode === null && ctx.agent.signalCode === null).toBe(false);
   for (let i = 0; i < 50 && existsSync(ctx.socket); i++) await Bun.sleep(100);
 };
-const oldAgents = (): string => Bun.spawnSync(["pgrep", "-fa", "versions/1/agent/harness-hooks.mjs"]).stdout.toString();
+const oldAgents = (stateDir: string): string => Bun.spawnSync(["pgrep", "-fa", `${stateDir}/versions/1/agent/harness-hooks.mjs`]).stdout.toString();
 
 
 describe("e2e: upgrade when the released login agent is not running or does not answer", () => {
@@ -193,7 +193,7 @@ describe("e2e: upgrade when the released login agent is not running or does not 
     await front.plug(bundleWithBinary(2));
     const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
     expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(oldAgents()).toBe("");
+    expect(oldAgents(m.stateDir)).toBe("");
     expect(existsSync(socket)).toBe(false);
     const bin = join(m.stateDir, "current", "bin", "harness-hooks");
     const p = Bun.spawn([bin, "hook", "claude", "SessionStart"], { env: { ...m.env, HOOK_URL: front.hooksUrl }, stdin: new Blob([JSON.stringify({ hook_event_name: "SessionStart", session_id: "stopped-1" })]), stdout: "pipe", stderr: "pipe" });
@@ -350,7 +350,7 @@ describe("e2e: the released client's own daily refresh meets a G13 server", () =
     const claudeCmd = sessionStartCommand(claudeFile, pluginRoot);
     await trigger(m, claudeCmd, "stopped-day-one");
     expect(Bun.spawnSync(["readlink", join(m.stateDir, "current")]).stdout.toString().trim()).toBe("versions/2");
-    expect(oldAgents()).toBe("");
+    expect(oldAgents(m.stateDir)).toBe("");
     expect(realAnswer(await answerOf(m, claudeCmd, "stopped-day-two"))).toBe(true);
     expect(realAnswer(await answerOf(m, sessionStartCommand(join(m.home, ".codex", "hooks.json")), "stopped-codex"))).toBe(true);
     expect(m.authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);

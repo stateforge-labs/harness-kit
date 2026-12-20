@@ -644,6 +644,8 @@ describe("the agent's login when the OS starts it (C9)", () => {
     const r = await rig({ login: false });
     const agent = await r.box.startCli(["agent"]);
     void agent.result();
+    // nothing is recorded by the start-up; the first ask for a login does
+    await eventually(async () => ((await r.box.ask({ op: "status" }).catch(() => undefined)) === undefined ? undefined : true));
     await eventually(async () => ((await stateFile(r)) === undefined ? undefined : true));
     expect(await stateFile(r)).toEqual({ reason: "not_logged_in", mode: 0o600 });
     expect(await r.box.ask({ op: "hook", harness: "claude", body: JSON.stringify(payload("nl-1")) })).toEqual({ ok: false, reason: "not_logged_in", definitive: true });
