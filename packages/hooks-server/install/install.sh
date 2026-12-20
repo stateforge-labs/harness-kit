@@ -64,6 +64,8 @@ P_OS=
 P_ARCH=
 QUERY=
 SEL=
+CARRIED=
+SYNC_WRITTEN=
 M_SERIAL=
 M_VERSION=
 M_PLATFORM=none
@@ -633,8 +635,8 @@ lock_release() {
   if [ "$LOCKED" = 1 ]; then rm -rf "${STATE:?}"/lock; LOCKED=0; fi
 }
 
-put_file() { # <source> <destination> <mode>   (temp file in the same directory, then rename)
-  pf_tmp=$2.tmp.$$
+put_file() { # <source> <destination> <mode>   (an exclusive temp file in the same directory, then rename: a link planted at a temp name is never followed)
+  pf_tmp=$(mktemp "$(dirname "$2")/.$(basename "$2").XXXXXX") || return 1
   if cp "$1" "$pf_tmp" && chmod "$3" "$pf_tmp" && mv -f "$pf_tmp" "$2"; then return 0; fi
   rm -f "${pf_tmp:?}"
   return 1
@@ -949,20 +951,22 @@ claude_template() {
 }
 
 # ---- wired harnesses: one rule for Claude, Codex and OpenCode
-# A harness is WIRED when something really installed points at this state directory (the install record is not consulted):
+# A harness is WIRED when something really installed points at this state directory (the install record is not consulted; a link is followed, because a
+# dotfile manager makes these files links):
 #   opencode: the loader file at the OpenCode plugin path, a regular file that names our loader;
-#   codex:    the Codex hooks.json, a regular file that names a command under $STATE/current/;
+#   codex:    the Codex hooks.json, a file that names a command under $STATE/current/;
 #   claude:   a settings.json (the --claude-config-dir given, the recorded one, or CLAUDE_CONFIG_DIR / ~/.claude) that names a path under $STATE/.
 harness_wired() { # <harness>
   case $1 in
-    opencode) hw_f=$(opencode_target); [ -f "$hw_f" ] && [ ! -L "$hw_f" ] && grep -q 'harness-hooks-loader' "$hw_f" 2>/dev/null ;;
-    codex) hw_f=$(codex_target); [ -f "$hw_f" ] && [ ! -L "$hw_f" ] && grep -qF "$STATE/current/" "$hw_f" 2>/dev/null ;;
+    opencode) hw_f=$(opencode_target); [ -f "$hw_f" ] && grep -q 'harness-hooks-loader' "$hw_f" 2>/dev/null ;;
+    codex) hw_f=$(codex_target); [ -f "$hw_f" ] && grep -qF "$STATE/current/" "$hw_f" 2>/dev/null ;;
     claude)
       hw_rec=
       [ -f "$STATE/claude-config-dir" ] && hw_rec=$(cat "$STATE/claude-config-dir")
       for hw_d in "$CLAUDE_DIR" "$hw_rec" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; do
         [ -n "$hw_d" ] || continue
-        if [ -f "$hw_d/settings.json" ] && [ ! -L "$hw_d/settings.json" ] && grep -qF "$STATE/" "$hw_d/settings.json" 2>/dev/null; then return 0; fi
+        # a link (a dotfile manager) is followed: the target's content decides; the marketplace path of ours must be in it
+        if [ -f "$hw_d/settings.json" ] && { grep -qF "$STATE/rendered/claude-marketplace" "$hw_d/settings.json" 2>/dev/null || grep -qF "$STATE/current/claude-marketplace" "$hw_d/settings.json" 2>/dev/null; }; then return 0; fi
       done
       return 1 ;;
     *) return 1 ;;
@@ -974,16 +978,17 @@ harness_dirs() { case $1 in claude) printf 'claude-marketplace claude-template' 
 
 # Before the swap the new version directory holds the files of every wired harness: the selected ones are the new bundle's, each other one is carried from
 # the version that runs now. A line says so. <new dir> <old dir> <old serial> -> 0, 1 (nothing written: a wired harness has files in neither directory,
-# and this run does not select it), 2 (a copy failed)
+# and this run does not select it; <all> as a 4th argument: whatever the run selects), 2 (a copy failed)
 carry_wired() {
   cw_list=
   for cw_h in claude codex opencode; do
-    if wants "$cw_h"; then continue; fi
+    # a rollback stages nothing, so no harness is "brought" by it: every wired one needs its files in the target directory
+    if [ "${4:-}" != all ] && wants "$cw_h"; then continue; fi
     harness_wired "$cw_h" || continue
     cw_m=$(harness_marker "$cw_h")
     [ -f "$1/$cw_m" ] && continue
     if [ ! -f "$2/$cw_m" ]; then
-      warn "$(harness_label "$cw_h") is installed and wired, but neither the new version nor the one that runs now has its files, and this run does not select it. Nothing was changed. Run once with --harness including $cw_h (for example --harness claude,codex,opencode)."
+      warn "$(harness_label "$cw_h") is installed and wired, but neither the new version nor the one that runs now has its files, and this run does not select it. Run once with --harness including $cw_h (for example --harness claude,codex,opencode)."
       return 1
     fi
     cw_list="$cw_list $cw_h"
@@ -995,6 +1000,7 @@ carry_wired() {
       cw_tmp=$1/$cw_d.carry.$$
       rm -rf "${cw_tmp:?}"
       if ! { cp -R "$2/$cw_d" "$cw_tmp" && mv "$cw_tmp" "$1/$cw_d"; }; then rm -rf "${cw_tmp:?}"; return 2; fi
+      CARRIED="$CARRIED $1/$cw_d"
     done
     say "$(harness_label "$cw_h") stays at serial $3; run with --harness $cw_h to update it"
   done
@@ -1043,23 +1049,37 @@ prepare_old_path() { # <version dir> <manifest.txt> -> 0 ready (or nothing to do
   return "$po_rc"
 }
 
-# prepare_old_path failed: stop before the swap. <rc> <version dir> <what dir: 1 made by this run | 0 existing and updated in place | 2 rollback target>
+# prepare_old_path or carry_wired failed: stop before the swap, and say exactly what this run had written and what it removed again.
+# <rc> <version dir> <1 new dir made by this run | 0 existing dir updated in place | 2 rollback target> [carry]
+# Only what this run created is removed (the new dir, or the dirs carry_wired copied in); a dir that existed before stays, with the files this run wrote into
+# it listed.
 prepare_failed() {
   pf_rc=$1
-  if [ "${4:-}" = carry ]; then
-    if [ "$pf_rc" = 1 ]; then
-      [ "$3" != 1 ] || rm -rf "${2:?}"
-      die "the installed version stays as it was."
-    fi
-    die "cannot carry the files of a wired harness into $2. Run this script again."
+  pf_removed=
+  pf_kept=
+  if [ "$3" = 1 ]; then
+    rm -rf "${2:?}"
+    pf_removed=" the new version directory $2"
+  else
+    for pf_c in $CARRIED; do
+      rm -rf "${pf_c:?}"
+      pf_removed="$pf_removed $pf_c"
+    done
+    if [ "$3" = 0 ]; then pf_kept=$SYNC_WRITTEN; fi
   fi
-  if [ "$pf_rc" = 1 ] && [ "$3" != 0 ]; then
-    [ "$3" != 1 ] || rm -rf "${2:?}"
-    die "cannot get the Claude hooks of the version ready (no usable install helper, or the render failed). Nothing was changed: the installed version stays as it was."
-  elif [ "$pf_rc" = 1 ]; then
-    die "cannot get the Claude hooks of the version ready (no usable install helper, or the render failed). Nothing that an agent loads was changed; the version directory $2 was updated in place before this step."
+  pf_partial=0
+  if [ "$pf_rc" = 2 ] && [ "${4:-}" != carry ] && [ "$3" != 1 ]; then pf_partial=1; fi
+  if [ "${4:-}" = carry ] && [ "$pf_rc" = 1 ]; then pf_why="a wired harness has no files to carry"; elif [ "${4:-}" = carry ]; then pf_why="cannot carry the files of a wired harness"
+  elif [ "$pf_rc" = 1 ]; then pf_why="cannot get the Claude hooks of the version ready (no usable install helper, or the render failed)"
+  else pf_why="cannot put the rendered Claude hooks at the old registered path of $2"; fi
+  if [ -z "$pf_kept" ] && [ "$pf_partial" = 0 ]; then
+    die "$pf_why. Nothing was changed${pf_removed:+ (what this run had written was removed again:$pf_removed)}; the installed version stays as it was."
   fi
-  die "cannot put the rendered Claude hooks at the old registered path of $2. The hooks there may be only partly updated (each file whole); run this script again."
+  pf_msg="$pf_why."
+  [ -z "$pf_removed" ] || pf_msg="$pf_msg Removed again (this run had created it):$pf_removed."
+  [ -z "$pf_kept" ] || pf_msg="$pf_msg The directory $2 existed before; this run had written these files into it, and they stay:$pf_kept."
+  [ "$pf_partial" = 0 ] || pf_msg="$pf_msg The hooks at the old registered path of $2 may be only partly updated (each file whole)."
+  die "$pf_msg The installed version is still the one that runs."
 }
 
 
@@ -1547,13 +1567,14 @@ sync_tree() { # <from> <to>
         claude-marketplace/*)
           sy_m=$2/claude-template/${sy_p#claude-marketplace/}
           mkdir -p "$(dirname "$sy_m")"
-          if ! { [ -f "$sy_m" ] && cmp -s "$1/$sy_p" "$sy_m"; }; then put_file "$1/$sy_p" "$sy_m" "$sy_mode" || return 1; fi
+          if ! { [ -f "$sy_m" ] && cmp -s "$1/$sy_p" "$sy_m"; }; then put_file "$1/$sy_p" "$sy_m" "$sy_mode" || return 1; SYNC_WRITTEN="$SYNC_WRITTEN claude-template/${sy_p#claude-marketplace/}"; fi
           case $sy_p in claude-marketplace/harness-hooks/hooks/hooks.json | claude-marketplace/harness-hooks/.claude-plugin/plugin.json) continue ;; esac ;;
       esac
     fi
     mkdir -p "$2/$(dirname "$sy_p")"
     if [ -f "$2/$sy_p" ] && [ ! -L "$2/$sy_p" ] && cmp -s "$1/$sy_p" "$2/$sy_p"; then continue; fi
     put_file "$1/$sy_p" "$2/$sy_p" "$sy_mode" || return 1
+    SYNC_WRITTEN="$SYNC_WRITTEN $sy_p"
     if [ "$sy_p" = bin/harness-hooks ]; then SYNC_BIN=1; fi
   done <"$TMP/sync.new"
   while IFS= read -r sy_p; do
@@ -1818,7 +1839,7 @@ do_rollback() {
   lock_acquire "$LOCK_WAIT_STEPS" || die "another install holds $STATE/lock"
   # The directory that becomes current is finished first (its old registered path serves the rendered hooks), as in an install.
   select_harnesses
-  carry_wired "$STATE/$prev" "$STATE/versions/$CUR" "$CUR" || prepare_failed $? "$STATE/$prev" 2 carry
+  carry_wired "$STATE/$prev" "$STATE/versions/$CUR" "$CUR" all || prepare_failed $? "$STATE/$prev" 2 carry
   prepare_old_path "$STATE/$prev" "$rb_man" || prepare_failed $? "$STATE/$prev" 2
   kill_point old-path-prepared
   link_swap previous "versions/$CUR"

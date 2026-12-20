@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { CLAUDE_VERSION, CODEX_VERSION, PLATFORM, bundleWithBinary, changeBundleFile, prepareBinary, setVersion } from "./installer-binary-kit.ts";
@@ -1314,6 +1314,128 @@ describe("e2e: the http drop, the modes of what an agent reads, and a failed pre
     // selecting it is the exception
     const through = await install(front, m, ["--apply", "--harness", "codex,opencode", "--claude-config-dir", claudeDir], INSTALL_SH);
     expect({ code: through.code, stderr: through.stderr }).toEqual({ code: 0, stderr: "" });
+  }, 300_000);
+
+  test("MAJOR-3: a harness wired through a link (a dotfile manager) is detected, carried by a selective run and keeps working", async () => {
+    // each case: which file becomes a link, the selective run, and what must survive in the new version directory
+    const cases: Array<{ name: string; link: (m: Machine, claudeDir: string, dotfiles: string) => void; harness: string; survives: string }> = [
+      {
+        name: "OpenCode loader",
+        link: (m, _c, dot) => linkOut(join(m.home, ".config", "opencode", "plugins", "harness-hooks.js"), join(dot, "loader.js")),
+        harness: "codex",
+        survives: join("opencode", "harness-hooks.js"),
+      },
+      {
+        name: "Codex hooks.json",
+        link: (m, _c, dot) => linkOut(join(m.home, ".codex", "hooks.json"), join(dot, "hooks.json")),
+        harness: "opencode",
+        survives: join("codex", "hooks.json.tmpl"),
+      },
+      {
+        name: "Claude settings.json",
+        link: (_m, claudeDir, dot) => linkOut(join(claudeDir, "settings.json"), join(dot, "settings.json")),
+        harness: "codex",
+        survives: join("claude-marketplace", "harness-hooks", "hooks", "hooks.json"),
+      },
+    ];
+    for (const c of cases) {
+      const { front, m, claudeDir } = await machine();
+      await front.plug(bundleWithBinary(1));
+      const full = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ name: c.name, code: full.code, stderr: full.stderr }).toEqual({ name: c.name, code: 0, stderr: "" });
+      const dot = temp("dotfiles");
+      c.link(m, claudeDir, dot);
+      await front.plug(bundleWithBinary(2));
+      const run = await install(front, m, ["--apply", "--harness", c.harness, "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ name: c.name, code: run.code }).toEqual({ name: c.name, code: 0 });
+      expect({ name: c.name, kept: existsSync(join(m.stateDir, "versions", "2", c.survives)) }).toEqual({ name: c.name, kept: true });
+      // the link itself was not written through
+      expect({ name: c.name, link: lstatSync(c.name === "OpenCode loader" ? join(m.home, ".config", "opencode", "plugins", "harness-hooks.js") : c.name === "Codex hooks.json" ? join(m.home, ".codex", "hooks.json") : join(claudeDir, "settings.json")).isSymbolicLink() }).toEqual({ name: c.name, link: true });
+    }
+  }, 600_000);
+
+  /** Moves `file` to `target` (a dotfiles directory) and leaves a link where it was. */
+  function linkOut(file: string, target: string): void {
+    writeFileSync(target, readFileSync(file));
+    rmSync(file);
+    symlinkSync(target, file);
+  }
+
+  test("B: put_file writes through an exclusive temp file: a link planted at the old predictable name or at a guessed name is never followed", async () => {
+    const { front, m, claudeDir } = await machine();
+    await front.plug(bundleWithBinary(1));
+    const outside = temp("outside");
+    const victim = join(outside, "victim.txt");
+    writeFileSync(victim, "VICTIM\n");
+    const dirs = [m.confDir, m.stateDir, join(m.home, ".codex"), join(m.home, ".config", "opencode", "plugins")];
+    for (const dir of dirs) mkdirSync(dir, { recursive: true });
+    // the installer's pid is known before it runs (the shell execs the script after a pause), so the old name `<dest>.tmp.<pid>` can be planted
+    const pidFile = join(outside, "pid");
+    const go = join(outside, "go");
+    const args = installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    const proc = Bun.spawn(["sh", "-c", 'printf %s "$$" > "$PID_FILE"; while [ ! -e "$GO_FILE" ]; do sleep 0.05; done; exec sh "$@"', "sh", ...args], { env: { ...m.env, PID_FILE: pidFile, GO_FILE: go }, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    for (let i = 0; i < 100 && !existsSync(pidFile); i++) await Bun.sleep(50);
+    const pid = readFileSync(pidFile, "utf8").trim();
+    const dests = [join(m.confDir, "client.env"), join(m.stateDir, "harnesses"), join(m.stateDir, "negotiated"), join(m.home, ".codex", "hooks.json"), join(m.home, ".config", "opencode", "plugins", "harness-hooks.js")];
+    for (const dest of dests) {
+      for (const name of [`${dest}.tmp.${pid}`, `${dest}.tmp`, join(dirname(dest), `.${basename(dest)}.tmp`), join(dirname(dest), `.${basename(dest)}.XXXXXX`)]) symlinkSync(victim, name);
+    }
+    writeFileSync(go, "");
+    const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    expect({ code: await proc.exited, stderr }).toEqual({ code: 0, stderr: "" });
+    void stdout;
+    expect(readFileSync(victim, "utf8")).toBe("VICTIM\n");
+    for (const dest of dests) expect({ dest, written: existsSync(dest) && !lstatSync(dest).isSymbolicLink() }).toEqual({ dest, written: true });
+  }, 300_000);
+
+  test("C: a failed preparation says exactly what this run wrote and removed: a rollback that had carried files, and an existing version directory", async () => {
+    // (1) rollback: the previous version has no OpenCode files (it was installed without OpenCode), the running one has; the rollback carries them in, then fails
+    {
+      const { front, m, claudeDir } = await machine();
+      await front.plug(bundleWithBinary(1));
+      const first = await install(front, m, ["--apply", "--harness", "claude,codex", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: "" });
+      await front.plug(bundleWithBinary(2));
+      const second = await install(front, m, ["--apply", "--harness", "claude,codex,opencode", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ code: second.code, stderr: second.stderr }).toEqual({ code: 0, stderr: "" });
+      const dirs = [join(m.home, ".local"), join(m.home, ".config"), join(m.home, ".codex"), claudeDir];
+      const before = state(dirs);
+      const rb = await sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, HOOK_TEST_SEAMS: "1", HOOK_TEST_FAIL_PREPARE: "1" });
+      expect(rb.code).not.toBe(0);
+      expect(rb.stderr).toContain(`Nothing was changed (what this run had written was removed again: ${join(m.stateDir, "versions", "1", "opencode")})`);
+      expect(state(dirs)).toBe(before);
+    }
+    // (2) the target directory existed before: the same serial with a changed template is synced in place, then the preparation fails
+    {
+      const { front, m, claudeDir } = await machine();
+      await front.plug(bundleWithBinary(1));
+      const first = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+      expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: "" });
+      const note = "a changed template description";
+      await front.plug(bundleWithBinary(1, PLATFORM, [], (dir) => changeBundleFile(dir, "claude-marketplace/.claude-plugin/marketplace.json", `{ "name": "harness-hooks", "owner": { "name": "x" }, "plugins": [{ "name": "harness-hooks", "source": "./harness-hooks", "description": "${note}" }] }\n`)));
+      const failed = await sh(installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), { ...m.env, HOOK_TEST_SEAMS: "1", HOOK_TEST_FAIL_PREPARE: "1" });
+      expect(failed.code).not.toBe(0);
+      const version = join(m.stateDir, "versions", "1");
+      expect(failed.stderr).toContain(`The directory ${version} existed before; this run had written these files into it, and they stay:`);
+      expect(failed.stderr).toContain("claude-template/.claude-plugin/marketplace.json");
+      expect(failed.stderr).not.toContain("Nothing was changed");
+      // exactly that: the directory was not removed, the written file is there
+      expect(readFileSync(join(version, "claude-template", ".claude-plugin", "marketplace.json"), "utf8")).toContain(note);
+      expect(readlinkSync(join(m.stateDir, "current"))).toBe("versions/1");
+    }
+  }, 600_000);
+
+  test("D: Claude counts as wired only when settings.json names our marketplace, not any text with the state path", async () => {
+    const { front, m, claudeDir, file } = await machine();
+    await front.plug(bundleWithBinary(1));
+    const first = await install(front, m, ["--apply", "--harness", "codex", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: "" });
+    // a settings.json that merely mentions the state directory
+    writeFileSync(file, `${JSON.stringify({ note: `${m.stateDir}/somewhere` })}\n`, { mode: 0o600 });
+    await front.plug(bundleWithBinary(2));
+    const run = await install(front, m, ["--apply", "--harness", "codex", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: run.code, stderr: run.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(run.stdout).not.toContain("Claude stays at serial");
   }, 300_000);
 });
 
