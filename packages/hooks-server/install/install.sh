@@ -628,28 +628,92 @@ login_headers_sh() { # <login file>
   (umask 077; printf 'authorization: Bearer %s\n' "$lh_token" >"$TMP/headers")
 }
 
-# An install of the first release has no helper but a running login agent that holds the login: ask it for the token (the runtime that
-# release runs on is on PATH). Writes $TMP/headers; fails when there is no such agent, no runtime or no login. Never prints a token.
+# An install of the first release has no helper but a login agent that holds the login. Ask it for the token the way the released script
+# did: when nothing answers, start the released agent (`sh bin/harness-hooks agent`, under its start lock), wait up to 15 s, read the
+# token once, and stop that agent again. The socket directory and socket must be this user's, the directory closed to others. Writes
+# $TMP/headers; fails (nothing written) when there is no such install, no runtime, no login or no answer. Never prints a token.
 legacy_agent_headers() {
   [ -f "$STATE/current/agent/harness-hooks.mjs" ] || return 1
   [ -n "$RT" ] || find_runtime || return 1
-  "$RT" -e 'const [dir, out] = process.argv.slice(1);
-const c = require("node:net").createConnection(require("node:path").join(dir, "agent.sock"));
-let buf = "";
-const give = (code) => process.exit(code);
-setTimeout(() => give(1), 10000).unref();
-c.on("connect", () => c.write("{\"op\":\"token\"}\n"));
-c.on("data", (d) => {
-  buf += d;
-  if (!buf.includes("\n")) return;
-  try {
-    const r = JSON.parse(buf.split("\n")[0]);
-    if (r.ok !== true || typeof r.authorization !== "string" || !/^Bearer [A-Za-z0-9._~+\/=-]+$/.test(r.authorization)) give(3);
-    require("node:fs").writeFileSync(out, "authorization: " + r.authorization + "\n", { mode: 0o600 });
-    give(0);
-  } catch { give(1); }
+  cat >"$TMP/legacy-headers.cjs" <<'LEGACY_JS'
+const fs = require("node:fs"), net = require("node:net"), path = require("node:path"), cp = require("node:child_process");
+const [dir, out, wrapper, runtime] = process.argv.slice(2);
+const sock = path.join(dir, "agent.sock");
+const deadline = Date.now() + 15000;
+const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+const TOKEN = /^[A-Za-z0-9._~+\/=-]+$/;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ours = (st) => uid === undefined || st.uid === uid;
+function dirOk(create) {
+  let st;
+  try { st = fs.lstatSync(dir); } catch (e) {
+    if (!create || e.code !== "ENOENT") return false;
+    try { fs.mkdirSync(dir, { mode: 0o700 }); st = fs.lstatSync(dir); } catch { return false; }
+  }
+  return st.isDirectory() && ours(st) && (st.mode & 0o077) === 0;
+}
+function sockOk() {
+  try { const st = fs.lstatSync(sock); return st.isSocket() && ours(st); } catch (e) { return e.code === "ENOENT"; }
+}
+const ask = (request) => new Promise((resolve) => {
+  const left = deadline - Date.now();
+  if (left <= 0) return resolve({ status: "late" });
+  let connected = false, done = false, buf = "";
+  const c = net.createConnection(sock);
+  const end = (r) => { if (done) return; done = true; clearTimeout(timer); c.destroy(); resolve(r); };
+  const timer = setTimeout(() => end({ status: "late" }), left);
+  c.setEncoding("utf8");
+  c.on("connect", () => { connected = true; c.write(JSON.stringify(request) + "\n"); });
+  c.on("data", (d) => {
+    buf += d;
+    const nl = buf.indexOf("\n");
+    if (nl < 0 && buf.length < 16384) return;
+    try { end({ status: "reply", value: JSON.parse(buf.slice(0, nl < 0 ? undefined : nl)) }); } catch { end({ status: "broken" }); }
+  });
+  c.on("error", () => end({ status: connected ? "broken" : "down" }));
+  c.on("close", () => end({ status: connected ? "broken" : "down" }));
 });
-c.on("error", () => give(1));' "$(agent_dir)" "$TMP/headers" 2>/dev/null
+let child;
+let started = false;
+async function finish(code) {
+  if (started) {
+    await ask({ op: "stop" }).catch(() => undefined);
+    for (let i = 0; i < 50; i++) { if ((await ask({ op: "status" })).status === "down") break; await sleep(100); }
+    if (child && child.pid) { try { process.kill(child.pid, "SIGTERM"); } catch {} }
+  }
+  process.exit(code);
+}
+(async () => {
+  if (!dirOk(false) && !(fs.existsSync(wrapper) && dirOk(true))) process.exit(1);
+  if (!sockOk()) process.exit(1);
+  let r = await ask({ op: "token" });
+  if (r.status === "down" && fs.existsSync(wrapper)) {
+    const lock = path.join(dir, "start.lock");
+    let mine = false;
+    try { fs.mkdirSync(lock, { mode: 0o700 }); mine = true; } catch {}
+    try {
+      if (mine) {
+        child = cp.spawn("sh", [wrapper, "agent"], { detached: true, stdio: "ignore", env: { ...process.env, HOOK_RUNTIME: runtime } });
+        child.on("error", () => {});
+        child.unref();
+        started = true;
+      }
+      for (;;) {
+        r = await ask({ op: "token" });
+        if (r.status !== "down" || Date.now() >= deadline) break;
+        await sleep(50);
+      }
+    } finally { if (mine) { try { fs.rmSync(lock, { recursive: true, force: true }); } catch {} } }
+  }
+  const v = r.status === "reply" ? r.value : undefined;
+  if (!v || v.ok !== true) return finish(v ? 3 : 1);
+  const good = typeof v.authorization === "string" && v.authorization.startsWith("Bearer ") && TOKEN.test(v.authorization.slice(7)) && typeof v.exp === "number" && v.exp > Date.now() / 1000;
+  if (!good) return finish(1);
+  fs.writeFileSync(out, "authorization: " + v.authorization + "\n", { mode: 0o600 });
+  return finish(0);
+})().catch(() => finish(1));
+LEGACY_JS
+  "$RT" "$TMP/legacy-headers.cjs" "$(agent_dir)" "$TMP/headers" "$STATE/current/bin/harness-hooks" "$RT" 2>/dev/null && [ -s "$TMP/headers" ]
 }
 
 # Writes $TMP/headers (a curl header file, mode 600) from the login file, else from the login agent. Never prints a token.
@@ -665,6 +729,7 @@ get_token() {
   have_helper || use_installed_helper || {
     if legacy_agent_headers; then return 0; fi
     if [ "$REFRESH" = 1 ]; then say "refresh: the installed bundle has no install helper; skipped"; exit 0; fi
+    if [ -f "$STATE/current/agent/harness-hooks.mjs" ]; then die "the login agent of the installed first release gave no token within 15 s. Run 'harness-hooks login' (or pass --login-file) and run this again. Nothing was written."; fi
     die "not logged in (no login agent is installed yet). Run 'harness-hooks login' once it is, or the bootstrap, or pass --login-file. Nothing was written."
   }
   gt_rc=0
