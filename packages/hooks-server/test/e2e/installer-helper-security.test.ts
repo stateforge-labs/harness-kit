@@ -73,9 +73,9 @@ describe("m2: temp files are created exclusively; a symlink planted at the temp 
     // drop-http
     const drop = temp("helper-m2-drop");
     const dropFile = join(drop, "settings.json");
-    writeFileSync(dropFile, JSON.stringify({ enabledPlugins: { [KEY]: true }, hooks: { SubagentStart: [{ hooks: [OLD_ENTRY] }] } }), { mode: 0o600 });
+    writeFileSync(dropFile, JSON.stringify({ enabledPlugins: { [KEY]: true }, extraKnownMarketplaces: { "harness-hooks": { source: { source: "directory", path: rendered } } }, hooks: { SubagentStart: [{ hooks: [OLD_ENTRY] }] } }), { mode: 0o600 });
     const victim3 = plant(drop, "settings.json");
-    const dropped = helper(["claude-drop-http", dropFile, "apply", join(rendered, "harness-hooks", "hooks", "hooks.json"), "http://127.0.0.1:8787"], seam);
+    const dropped = helper(["claude-drop-http", dropFile, "apply", join(rendered, "harness-hooks", "hooks", "hooks.json"), "fresh", "http://127.0.0.1:8787"], seam);
     expect(readFileSync(victim3, "utf8")).toBe(VICTIM_TEXT);
     expect(dropped.code).not.toBe(0);
     expect(readFileSync(dropFile, "utf8")).toContain("8787");
@@ -125,3 +125,33 @@ describe("m1: claude-serve-old never gives a link's mode to a file, and refuses 
     expect(readFileSync(join(old, "harness-hooks", "hooks", "hooks.json"), "utf8")).toContain('"new"');
   });
 });
+
+describe("MINOR-1: claude-serve-old masks group and other write on a target it does not rewrite", () => {
+  test("equal content, 0666: the file ends without group or world write", () => {
+    const base = temp("helper-m1-equal");
+    const hooks = { SubagentStart: [{ hooks: [{ type: "command", command: "same" }] }] };
+    const rendered = marketplace(join(base, "rendered"), hooks, "2.0.0");
+    const old = marketplace(join(base, "old"), hooks, "2.0.0");
+    const files = [join(old, "harness-hooks", "hooks", "hooks.json"), join(old, "harness-hooks", ".claude-plugin", "plugin.json")];
+    for (const file of files) chmodSync(file, 0o666);
+    expect(helper(["claude-serve-old", rendered, old]).stdout).toBe("unchanged");
+    for (const file of files) expect(modeOf(file) & 0o022).toBe(0);
+  });
+
+  test("claude-merge and claude-drop-http rewrite settings.json without group or world write", () => {
+    const dir = temp("helper-m1-settings");
+    const rendered = marketplace(join(dir, "rendered"), { SubagentStart: [{ hooks: [{ type: "command", command: "x" }] }] });
+    const file = join(dir, "settings.json");
+    writeFileSync(file, '{ "theme": "dark" }\n');
+    chmodSync(file, 0o666);
+    expect(helper(["claude-merge", file, rendered, "-"]).stdout.split("\n").pop()).toBe("wrote");
+    expect(modeOf(file) & 0o022).toBe(0);
+    const doc = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...doc, hooks: { SubagentStart: [{ hooks: [OLD_ENTRY] }] } }));
+    chmodSync(file, 0o666);
+    const dropped = helper(["claude-drop-http", file, "apply", join(rendered, "harness-hooks", "hooks", "hooks.json"), "fresh", "http://127.0.0.1:8787"]);
+    expect(dropped.stdout.split("\n").pop()).toBe("removed");
+    expect(modeOf(file) & 0o022).toBe(0);
+  });
+});
+

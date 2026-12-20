@@ -748,7 +748,8 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
     const up = await t.run();
     expect(up.code).toBe(0);
     expect(up.stdout).toContain("left alone");
-    expect(up.stdout).not.toContain("old http hook");
+    expect(up.stdout).not.toContain("removed the old http hook");
+    expect(up.stdout).not.toContain("replaced by the prebuilt command");
     expect(readFileSync(t.file, "utf8")).toBe(t.original);
     expect(backupsOf(t.claudeDir)).toEqual([]);
   }, 300_000);
@@ -840,9 +841,60 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
     expect({ at, mixed: /run-shim|hook-shim/.test(text) && text.includes("/bin/harness-hooks\"") && text.includes('"hook"') }).toEqual({ at, mixed: false });
   }
 
+  /** Codex's hooks.json and OpenCode's loader at any boundary: each command resolves to a file of the installed bundle that exists and can run. */
+  function expectSurfaces(m: Machine, claudeDir: string, at: string): void {
+    JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8")); // never half written
+    const codex = join(m.home, ".codex", "hooks.json");
+    if (existsSync(codex)) {
+      const doc = JSON.parse(readFileSync(codex, "utf8")) as { hooks?: Record<string, Array<{ hooks?: Handler[] }>> };
+      let seen = 0;
+      for (const [event, groups] of Object.entries(doc.hooks ?? {})) {
+        for (const g of groups) for (const h of g.hooks ?? []) {
+          seen++;
+          const command = [String(h.command), ...((h.args as string[] | undefined) ?? [])].join(" ");
+          const binary = `${m.stateDir}/current/bin/harness-hooks`;
+          const shim = command.match(/^sh (\S+\/shim\/run-shim\.sh) codex \w+$/);
+          const aot = command.startsWith(`${binary} hook codex `);
+          const file = shim !== null ? shim[1]! : binary;
+          expect({ at, event, command, ours: shim !== null || aot, resolves: (shim !== null || aot) && existsSync(file) && (shim !== null || (lstatSync(file).mode & 0o111) !== 0) }).toEqual({ at, event, command, ours: true, resolves: true });
+        }
+      }
+      expect({ at, codexHooks: seen > 0 }).toEqual({ at, codexHooks: true });
+    }
+    const loader = join(m.home, ".config", "opencode", "plugins", "harness-hooks.js");
+    if (existsSync(loader)) {
+      // the plugin file OpenCode loads imports `current/opencode/harness-hooks.js` of the state directory
+      expect({ at, loaderBundle: existsSync(join(m.stateDir, "current", "opencode", "harness-hooks.js")) }).toEqual({ at, loaderBundle: true });
+    }
+  }
+
+  /** The complete new state that a second run must reach after any kill. */
+  function expectComplete(m: Machine, claudeDir: string, serial: number, at: string): void {
+    expect({ at, current: readlinkSync(join(m.stateDir, "current")) }).toEqual({ at, current: `versions/${serial}` });
+    const rendered = join(m.stateDir, "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
+    const old = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
+    expect({ at, rendered: classify(m, rendered), old: classify(m, old) }).toEqual({ at, rendered: "prebuilt", old: "prebuilt" });
+    expect({ at, same: readFileSync(old, "utf8") === readFileSync(rendered, "utf8") }).toEqual({ at, same: true });
+    const codex = JSON.parse(readFileSync(join(m.home, ".codex", "hooks.json"), "utf8")) as { hooks: Record<string, Array<{ hooks: Handler[] }>> };
+    for (const [event, groups] of Object.entries(codex.hooks)) for (const g of groups) for (const h of g.hooks) expect({ at, event, cmd: [h.command, ...((h.args as string[] | undefined) ?? [])].join(" ").startsWith(`${m.stateDir}/current/bin/harness-hooks hook codex `) }).toEqual({ at, event, cmd: true });
+    const settings = JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8")) as { extraKnownMarketplaces?: Record<string, { source?: { path?: string } }>; enabledPlugins?: Record<string, unknown>; hooks?: Record<string, unknown[]> };
+    expect({ at, path: settings.extraKnownMarketplaces?.["harness-hooks"]?.source?.path, enabled: settings.enabledPlugins?.["harness-hooks@harness-hooks"] }).toEqual({ at, path: join(m.stateDir, "rendered", "claude-marketplace"), enabled: true });
+    expect({ at, http: JSON.stringify(settings.hooks ?? {}).includes('"type":"http"') }).toEqual({ at, http: false });
+    expect({ at, bin: readFileSync(join(m.confDir, "client.env"), "utf8").includes(`HOOK_BIN=${m.stateDir}/current/bin/harness-hooks`) }).toEqual({ at, bin: true });
+  }
+
   interface Scenario {
     /** A machine in its starting state and the run to be killed. */
-    prepare(): Promise<{ m: Machine; claudeDir: string; run: (env: Record<string, string>) => Promise<{ code: number }>; shimOk: () => boolean; cleanup?: () => void }>;
+    prepare(): Promise<{
+      m: Machine;
+      claudeDir: string;
+      run: (env: Record<string, string>) => Promise<{ code: number }>;
+      shimOk: () => boolean;
+      cleanup?: () => void;
+      /** The second run after a kill: the complete new state it must reach (the serial that `current` names, and whether Claude is wired by this install). */
+      recover?: () => Promise<{ code: number; stderr: string }>;
+      final: number;
+    }>;
   }
 
   // each serial's bundle is built once for the whole describe (a real bundle with the binary is ~40 MB)
@@ -855,7 +907,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
 
   async function g13Machine(upTo: number) {
     const front = await startFront();
-    const m = makeMachine(["claude", "codex"]);
+    const m = makeMachine(["claude", "codex", "opencode"]);
     setVersion(m, "claude", CLAUDE_VERSION);
     setVersion(m, "codex", CODEX_VERSION);
     workingUserManager(m);
@@ -872,11 +924,19 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
     return { front, m, claudeDir };
   }
 
+  /** The old checkout installer's printed block, pasted into settings.json by hand (the drop step of the install must remove it). */
+  const addOldHttp = (claudeDir: string, url: string): void => {
+    const file = join(claudeDir, "settings.json");
+    const doc = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, `${JSON.stringify({ ...doc, hooks: { SubagentStart: [{ hooks: [{ type: "http", url: `${url}/hook`, timeout: 10 }] }] } }, null, 2)}\n`);
+  };
+
   const scenarios: Record<string, Scenario> = {
     "install over G12": {
       async prepare() {
         const { front, m, claudeDir, agent } = await g12Setup();
         startClaude(claudeDir);
+        addOldHttp(claudeDir, front.hooksUrl);
         workingUserManager(m);
         await front.plug(bundleOf(2));
         const g12Dir = readlinkSync(join(m.stateDir, "current"));
@@ -887,20 +947,23 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
           // the G12 directory is the old complete state while `current` still names it
           shimOk: () => readlinkSync(join(m.stateDir, "current")) === g12Dir,
           cleanup: () => agent.kill(),
+          recover: () => install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH),
+          final: 2,
         };
       },
     },
     "G13 serial change": {
       async prepare() {
         const { front, m, claudeDir } = await g13Machine(1);
+        addOldHttp(claudeDir, front.hooksUrl);
         await front.plug(bundleOf(2));
-        return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false };
+        return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false, recover: () => install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), final: 2 };
       },
     },
     "--rollback": {
       async prepare() {
         const { front, m, claudeDir } = await g13Machine(2);
-        return { m, claudeDir, run: (env) => sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, ...env }), shimOk: () => false };
+        return { m, claudeDir, run: (env) => sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, ...env }), shimOk: () => false, recover: () => install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), final: 2 };
       },
     },
     "--rollback to a directory without claude-template (a first G13 build)": {
@@ -910,14 +973,21 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
         // make version 1 look like one that was installed before the template was kept: its claude-marketplace is the pristine template again
         for (const file of [join("hooks", "hooks.json"), join(".claude-plugin", "plugin.json")]) writeFileSync(join(prev, "claude-marketplace", "harness-hooks", file), readFileSync(join(prev, "claude-template", "harness-hooks", file)));
         rmSync(join(prev, "claude-template"), { recursive: true });
-        return { m, claudeDir, run: (env) => sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, ...env }), shimOk: () => false };
+        return { m, claudeDir, run: (env) => sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, ...env }), shimOk: () => false, recover: () => install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), final: 2 };
       },
     },
     "--harness codex after a Claude install": {
       async prepare() {
         const { front, m, claudeDir } = await g13Machine(1);
         await front.plug(bundleOf(2));
-        return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--harness", "codex"], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false };
+        return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--harness", "codex"], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false, recover: () => install(front, m, ["--apply", "--harness", "codex"], INSTALL_SH), final: 2 };
+      },
+    },
+    "--harness opencode after a full install": {
+      async prepare() {
+        const { front, m, claudeDir } = await g13Machine(1);
+        await front.plug(bundleOf(2));
+        return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--harness", "opencode"], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false, recover: () => install(front, m, ["--apply", "--harness", "opencode"], INSTALL_SH), final: 2 };
       },
     },
   };
@@ -926,6 +996,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
     test(`${name}: killed at boundary 1, 2, ... until the run completes, every start is usable`, async () => {
       let completed = false;
       let boundaries = 0;
+      let lastErr = "";
       for (let n = 1; n <= 40 && !completed; n++) {
         const t = await scenario.prepare();
         try {
@@ -933,9 +1004,17 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
           const ran = await t.run({ HOOK_TEST_SEAMS: "1", HOOK_TEST_KILL_AT: String(n), HOOK_TEST_KILL_TRACE: trace });
           const labels = existsSync(trace) ? readFileSync(trace, "utf8").trim().split("\n") : [];
           const at = `${name} @${n} (${labels[labels.length - 1] ?? "start"})`;
+          lastErr = (ran as { stderr?: string }).stderr ?? "";
           if (ran.code === 0) completed = true;
           else boundaries = n;
           expectUsable(t.m, t.claudeDir, at, t.shimOk());
+          expectSurfaces(t.m, t.claudeDir, at);
+          // recovery: the second run, with no kill, ends in the complete new state
+          if (ran.code !== 0 && t.recover !== undefined) {
+            const again = await t.recover();
+            expect({ at, code: again.code, stderr: again.stderr.split("\n").filter((l) => !l.includes(RESTART_NOTE)).join("\n") }).toEqual({ at, code: 0, stderr: "" });
+            expectComplete(t.m, t.claudeDir, t.final, at);
+          }
         } finally {
           t.cleanup?.();
           // no login agent may outlive its boundary's machine: stop what that machine started, then check
@@ -949,8 +1028,8 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
           for (const dir of [t.m.home, t.m.env.TMPDIR ?? ""]) if (dir.startsWith(`${tmpdir()}/`)) rmSync(dir, { recursive: true, force: true });
         }
       }
-      expect(completed).toBe(true);
-      expect(boundaries).toBeGreaterThanOrEqual(5);
+      expect({ completed, lastErr }).toEqual({ completed: true, lastErr: expect.any(String) });
+      expect(boundaries).toBeGreaterThanOrEqual(name.startsWith("--rollback") ? 6 : 10);
     }, 900_000);
   }
 });
@@ -1077,3 +1156,164 @@ describe("e2e: the template copy and the old registered path", () => {
     expect(() => startClaude(dir)).toThrow(/unmeasured/);
   });
 });
+
+// ---------------------------------------------------------------- batch 7: a foreign marketplace, modes, a failed preparation
+
+describe("e2e: the http drop, the modes of what an agent reads, and a failed preparation", () => {
+  async function machine(harnesses = ["claude", "codex", "opencode"]) {
+    const front = await startFront();
+    const m = makeMachine(harnesses);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    return { front, m, claudeDir, file: join(claudeDir, "settings.json") };
+  }
+  const mode = (path: string): number => lstatSync(path).mode & 0o777;
+
+  test("MAJOR-1: our key enabled with a foreign marketplace path: the old http entries stay, and the line says why (never 'replaced')", async () => {
+    const { front, m, claudeDir, file } = await machine();
+    await front.plug(bundleWithBinary(1));
+    const entry = { type: "http", url: `${front.hooksUrl}/hook`, timeout: 10 };
+    const doc = { enabledPlugins: { "harness-hooks@harness-hooks": true }, extraKnownMarketplaces: { "harness-hooks": { source: { source: "directory", path: "/somewhere/of/the/users/own" } } }, hooks: { SubagentStart: [{ hooks: [entry] }] } };
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(file, 0o600);
+    const before = readFileSync(file, "utf8");
+    const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(up.stdout).toContain("left alone");
+    expect(up.stdout).toContain(`left the old http hook (SubagentStart ${front.hooksUrl}/hook => left: this file registers another marketplace for harness-hooks than the rendered one, so the prebuilt hooks are not what loads) in ${file}`);
+    expect(up.stdout).not.toContain("replaced by the prebuilt command");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(readdirSync(claudeDir).filter((f) => f.includes("backup"))).toEqual([]);
+  }, 300_000);
+
+  test("MINOR-1: the installer's rewrite of settings.json removes group and other write; a file it does not rewrite is only reported", async () => {
+    const { front, m, claudeDir, file } = await machine();
+    await front.plug(bundleWithBinary(1));
+    writeFileSync(file, '{ "theme": "dark" }\n');
+    chmodSync(file, 0o666);
+    const first = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(mode(file)).toBe(0o644);
+    // not rewritten now: the mode stays as the user has it, and it is reported
+    chmodSync(file, 0o666);
+    const second = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect(second.code).toBe(0);
+    expect(second.stdout).toContain("unchanged");
+    expect(mode(file)).toBe(0o666);
+    expect(second.stderr).toContain(`${file} can be written by group or others`);
+  }, 300_000);
+
+  /** Every file under the dirs: its sha256 (a link: its target), sorted. */
+  const state = (dirs: string[]): string => {
+    const rows: string[] = [];
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir).sort()) {
+        const path = join(dir, name);
+        const st = lstatSync(path);
+        if (st.isSymbolicLink()) rows.push(`${path} -> ${readlinkSync(path)}`);
+        else if (st.isDirectory()) {
+          rows.push(`${path}/`);
+          walk(path);
+        } else rows.push(`${path} ${createHash("sha256").update(readFileSync(path)).digest("hex")} ${st.mode & 0o777}`);
+      }
+    };
+    for (const dir of dirs) if (existsSync(dir)) walk(dir);
+    return rows.join("\n");
+  };
+
+  test("MINOR-3: when the Claude hooks of the new version cannot be made ready, the installer stops before the swap and the old state is byte for byte as it was", async () => {
+    const { front, m, claudeDir } = await machine();
+    await front.plug(bundleWithBinary(1));
+    const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    const dirs = [join(m.home, ".local"), join(m.home, ".config"), join(m.home, ".codex"), claudeDir];
+    const before = state(dirs);
+    await front.plug(bundleWithBinary(2));
+    const failed = await sh(installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), { ...m.env, HOOK_TEST_SEAMS: "1", HOOK_TEST_FAIL_PREPARE: "1" });
+    expect(failed.code).not.toBe(0);
+    expect(failed.stderr).toContain("Nothing was changed");
+    expect(state(dirs)).toBe(before);
+    // a rollback that cannot prepare its target stops the same way
+    const ok = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect(ok.code).toBe(0);
+    const before2 = state(dirs);
+    const rb = await sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, HOOK_TEST_SEAMS: "1", HOOK_TEST_FAIL_PREPARE: "1" });
+    expect(rb.code).not.toBe(0);
+    expect(rb.stderr).toContain("Nothing was changed");
+    expect(state(dirs)).toBe(before2);
+  }, 300_000);
+
+  const sha256 = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
+  const refreshArgs = (m: Machine, front: Front) => [join(m.stateDir, "current", "install.sh"), "--refresh", "--apply"] as const;
+
+  test("a run that selects only Codex carries the wired OpenCode and Claude files, says so per harness, and a refresh then updates every wired harness", async () => {
+    const { front, m, claudeDir } = await machine();
+    await front.plug(bundleWithBinary(1));
+    const full = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: full.code, stderr: full.stderr }).toEqual({ code: 0, stderr: "" });
+    await front.plug(bundleWithBinary(2));
+    const codexOnly = await install(front, m, ["--apply", "--harness", "codex", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: codexOnly.code, stderr: codexOnly.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(codexOnly.stdout).toContain("OpenCode stays at serial 1; run with --harness opencode to update it");
+    expect(codexOnly.stdout).toContain("Claude stays at serial 1; run with --harness claude to update it");
+    expect(codexOnly.stdout).not.toContain("Codex stays at serial");
+    const v2 = join(m.stateDir, "versions", "2");
+    expect(existsSync(join(v2, "opencode", "harness-hooks.js"))).toBe(true);
+    expect(existsSync(join(v2, "claude-marketplace", "harness-hooks", "hooks", "hooks.json"))).toBe(true);
+    // the record says only Codex; what is really installed says three
+    expect(readFileSync(join(m.stateDir, "harnesses"), "utf8").trim()).toBe("codex");
+    // serial 3 arrives: the automatic refresh brings every wired harness to it
+    const bundle3 = bundleWithBinary(3);
+    await front.plug(bundle3);
+    const refreshed = await sh([...refreshArgs(m, front)], { ...m.env, HOOK_URL: front.hooksUrl });
+    expect({ code: refreshed.code, stderr: refreshed.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(readlinkSync(join(m.stateDir, "current"))).toBe("versions/3");
+    expect(refreshed.stdout).not.toContain("stays at serial");
+    const v3 = join(m.stateDir, "versions", "3");
+    expect(sha256(join(v3, "opencode", "harness-hooks.js"))).toBe(sha256(join(bundle3, "opencode", "harness-hooks.js")));
+    expect(sha256(join(v3, "claude-template", "harness-hooks", "hooks", "hooks.json"))).toBe(sha256(join(bundle3, "claude-marketplace", "harness-hooks", "hooks", "hooks.json")));
+    expect(readFileSync(join(m.stateDir, "harnesses"), "utf8").trim().split(",").sort()).toEqual(["claude", "codex", "opencode"]);
+  }, 300_000);
+
+  test("(a) the record and the real install disagree: a harness that is wired but not recorded is carried, one that is recorded but not wired is not", async () => {
+    const { front, m, claudeDir } = await machine();
+    await front.plug(bundleWithBinary(1));
+    const full = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect(full.code).toBe(0);
+    // the user removed the OpenCode loader by hand, but the record still names opencode
+    rmSync(join(m.home, ".config", "opencode", "plugins", "harness-hooks.js"));
+    writeFileSync(join(m.stateDir, "harnesses"), "claude,codex,opencode\n");
+    await front.plug(bundleWithBinary(2));
+    const run = await install(front, m, ["--apply", "--harness", "codex", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: run.code, stderr: run.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(run.stdout).not.toContain("OpenCode stays");
+    expect(existsSync(join(m.stateDir, "versions", "2", "opencode"))).toBe(false);
+    expect(run.stdout).toContain("Claude stays at serial 1");
+  }, 300_000);
+
+  test("(c) a wired harness whose files are in neither version stops the run before the swap: nothing changed, byte for byte; selecting it is the way through", async () => {
+    const { front, m, claudeDir } = await machine();
+    await front.plug(bundleWithBinary(1));
+    const first = await install(front, m, ["--apply", "--harness", "claude,codex", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: "" });
+    // an OpenCode loader that this state directory did not install files for
+    const loader = join(m.home, ".config", "opencode", "plugins", "harness-hooks.js");
+    mkdirSync(join(m.home, ".config", "opencode", "plugins"), { recursive: true });
+    writeFileSync(loader, "// harness-hooks-loader (installed by hand)\n");
+    const dirs = [join(m.home, ".local"), join(m.home, ".config"), join(m.home, ".codex"), claudeDir];
+    const before = state(dirs);
+    await front.plug(bundleWithBinary(2));
+    const stopped = await install(front, m, ["--apply", "--harness", "codex", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect(stopped.code).not.toBe(0);
+    expect(stopped.stderr).toContain("OpenCode is installed and wired");
+    expect(stopped.stderr).toContain("Nothing was changed");
+    expect(state(dirs)).toBe(before);
+    // selecting it is the exception
+    const through = await install(front, m, ["--apply", "--harness", "codex,opencode", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: through.code, stderr: through.stderr }).toEqual({ code: 0, stderr: "" });
+  }, 300_000);
+});
+
