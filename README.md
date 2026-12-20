@@ -193,8 +193,7 @@ one-operator lab. The hooks-server to OHS leg has no login: hooks-server forward
 person's identity (the headers the gateway wrote) with the plain caller name `x-eng-internal-caller: hooks-server`, and sends no token, no
 `authorization` header and no static secret; `HOOK_POLICY_TOKEN` is refused at start. Details: [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-and-authentik-authenticates-every-caller.md).
 
-**Developer install.** From a checkout, `packages/hooks-server/scripts/install.ts claude|codex|opencode` still wires the three harnesses
-to a loopback or socket server. It is the developer install, not the route to a machine without a checkout. The
+**Developer install.** From a checkout, build a bundle with `packages/hooks-server/scripts/build-install.ts --out <dir>` and run its `install.sh`, as on any machine (ADR 0008). `packages/hooks-server/scripts/install.ts` now only writes the local hooks-server user unit (`service`); `claude`, `codex` and `opencode` exit 1 and name `install.sh`. The
 [server README](packages/hooks-server/README.md) has its flags.
 
 ## Documentation
