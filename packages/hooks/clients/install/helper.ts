@@ -1,14 +1,13 @@
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createConnection, createServer } from "node:net";
+import { createHash } from "node:crypto";
+import { chmodSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { emitter } from "../agent/emitter.ts";
-import { portOwner, readTcpTables } from "../agent/listener.ts";
 
 // The JSON work of install.sh, as commands: `harness-hooks install-helper <command> ...` (the binary) or `<node|bun> helper.mjs <command> ...`
-// (the runtime path). Output goes to stdout only where the command says so; a token or the relay key is never printed.
+// (the runtime path). Output goes to stdout only where the command says so; a token is never printed.
 
 const NAME = "harness-hooks";
 const PLUGIN_KEY = "harness-hooks@harness-hooks";
@@ -16,11 +15,8 @@ const PLUGIN_DIR = "harness-hooks";
 const SEGMENT = /^[A-Za-z0-9._@+-]+$/;
 const TOKEN_CHARS = /^[A-Za-z0-9._~+/=-]+$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const RELAY_KEY = /^[0-9a-f]{64}$/;
 const HARNESS_NAME = /^[a-z0-9-]{1,32}$/;
 const EVENT_NAME = /^[A-Za-z]{1,40}$/;
-const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
-const HEADER_SUFFIX = /^[a-z0-9-]{1,40}$/;
 const SAFE_PATH = /^[A-Za-z0-9._@+/-]+$/;
 const GROUP_OTHER_BITS = 0o077;
 const FILE_MODE = 0o600;
@@ -35,13 +31,6 @@ const SOCKET_PROBE_MS = 2_000;
 const REPLY_LIMIT = 16_384;
 const EXIT_NOT_LOGGED_IN = 3;
 const HOOK_TIMEOUT_S = 10;
-const HTTP_HOOK_TIMEOUT_S = 5;
-const LOOPBACK = "127.0.0.1";
-const KEY_HEADER = "x-harness-hooks-key";
-const KEY_BYTES = 32;
-const PORT_MIN = 1024;
-const PORT_MAX = 65_535;
-const PORT_TRIES_DEFAULT = 64;
 const PLUGIN_VERSION_HASH_CHARS = 12;
 const STATE_PLACEHOLDER = "@STATE@";
 const UNIT_PREFIX = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -49,7 +38,7 @@ const LAUNCHD_LABEL = /^[A-Za-z0-9][A-Za-z0-9.-]{0,80}$/;
 const DEFAULT_UNIT_PREFIX = "harness-hooks";
 const DEFAULT_LAUNCHD_LABEL = "dev.harness-hooks.agent";
 const SOCKET_MODE_DECIMAL = 384;
-const Transport = { Http: "http", Aot: "aot", Shim: "shim" } as const;
+const Transport = { Aot: "aot", Shim: "shim" } as const;
 
 class HelperError extends Error {
   constructor(message: string, readonly code = 1) {
@@ -350,27 +339,6 @@ function choicesFor(file: string, harness: string): Map<string, string> {
   return map;
 }
 
-/** `ENG_PROJECT=project,ENG_AGENT_ROLE=role` -> [{ env: "ENG_PROJECT", header: "x-hook-project" }, ...] */
-function claimHeaders(spec: string): { env: string; header: string }[] {
-  const claims: { env: string; header: string }[] = [];
-  for (const pair of spec.split(",").filter((p) => p !== "")) {
-    const [env, suffix, ...extra] = pair.split("=");
-    if (!env || !suffix || extra.length > 0 || !ENV_NAME.test(env) || !HEADER_SUFFIX.test(suffix)) fail(`the claim headers spec is not accepted: ${pair}`);
-    claims.push({ env: env as string, header: `x-hook-${suffix}` });
-  }
-  return claims;
-}
-
-function validPort(text: string): number {
-  const n = /^[0-9]{1,5}$/.test(text) ? Number(text) : 0;
-  return n >= PORT_MIN && n <= PORT_MAX ? n : fail(`the port ${text} is not in ${PORT_MIN}-${PORT_MAX}`);
-}
-
-function readRelayKey(file: string): string {
-  const text = readFileSync(file, "utf8").trim();
-  return RELAY_KEY.test(text) ? text : fail(`${file} does not hold a relay key`);
-}
-
 function replaceHandlers(hooks: Json, make: (event: string, transport: string) => Json | undefined, transports: Map<string, string>): Json {
   const next: Json = {};
   for (const [event, groups] of Object.entries(hooks)) {
@@ -410,30 +378,23 @@ function sameTree(a: string, b: string): boolean {
   return true;
 }
 
-// claude-render <template dir> <out dir> <state dir> <bundle version> <choices file> <relay port|-> <relay key file|-> <claim headers spec>
+// claude-render <template dir> <out dir> <state dir> <bundle version> <choices file>
 // Builds the per-user Claude marketplace (dir 0700, files 0600): the template, with hooks/hooks.json per chosen transport and the plugin version
-// `<bundle version>-<first 12 hex of the sha256 of hooks.json>`. Prints that plugin version. The relay key goes into the file, never to stdout.
+// `<bundle version>-<first 12 hex of the sha256 of hooks.json>`. Prints that plugin version.
 function claudeRender(argv: string[]): void {
-  const [template, outDir, state, bundleVersion, choicesFile, port, keyFile, spec] = argv;
-  if (!template || !outDir || !state || !bundleVersion || !choicesFile || !port || !keyFile || spec === undefined) fail("claude-render needs 8 arguments");
+  const [template, outDir, state, bundleVersion, choicesFile] = argv;
+  if (!template || !outDir || !state || !bundleVersion || !choicesFile) fail("claude-render needs 5 arguments");
   const hooksFile = join(template as string, PLUGIN_DIR, "hooks", "hooks.json");
   const pluginFile = join(template as string, PLUGIN_DIR, ".claude-plugin", "plugin.json");
   const hooksDoc = readJson(hooksFile, "the template hooks.json");
   const pluginDoc = readJson(pluginFile, "the template plugin.json");
   if (!isObject(hooksDoc) || !isObject(hooksDoc.hooks) || !isObject(pluginDoc)) return fail("the template is not a plugin");
   const transports = choicesFor(choicesFile as string, "claude");
-  const claims = claimHeaders(spec as string);
-  const noHttp = keyFile === "-";
-  const make = (event: string, chosen: string): Json | undefined => {
-    // No relay key means no proof that the loopback port is ours (F1): an `http` choice becomes the binary, whatever the manifest says.
-    const transport = chosen === Transport.Http && noHttp ? Transport.Aot : chosen;
+  const make = (event: string, transport: string): Json | undefined => {
     if (!EVENT_NAME.test(event)) return fail(`the template has an event this script does not accept: ${event}`);
     // Exec form (`args`): Claude Code spawns the binary itself, without `sh -c` (the shell costs time on every hook).
     if (transport === Transport.Aot) return { type: "command", command: `${state}/current/bin/${NAME}`, args: ["hook", "claude", event], timeout: HOOK_TIMEOUT_S };
-    if (transport !== Transport.Http) return undefined;
-    const headers: Json = { [KEY_HEADER]: readRelayKey(keyFile as string) };
-    for (const c of claims) headers[c.header] = `$${c.env}`;
-    return { type: "http", url: `http://${LOOPBACK}:${validPort(port as string)}/hook/claude`, timeout: HTTP_HOOK_TIMEOUT_S, headers, allowedEnvVars: claims.map((c) => c.env) };
+    return undefined;
   };
   const hooksText = `${JSON.stringify({ ...hooksDoc, hooks: replaceHandlers(hooksDoc.hooks as Json, make, transports) }, null, 2)}\n`;
   const version = `${bundleVersion}-${sha256(hooksText).slice(0, PLUGIN_VERSION_HASH_CHARS)}`;
@@ -460,7 +421,7 @@ function claudeRender(argv: string[]): void {
   }
 }
 
-// A render that died between its renames leaves `<out>.new.<pid>` (it holds the relay key) or `<out>.old.<pid>`: removed when that pid is gone.
+// A render that died between its renames leaves `<out>.new.<pid>` or `<out>.old.<pid>`: removed when that pid is gone.
 function removeStaleRenders(outDir: string): void {
   const dir = dirname(outDir);
   if (!existsSync(dir)) return;
@@ -499,78 +460,21 @@ function codexRender(argv: string[]): void {
   writeFileSync(outFile as string, `${JSON.stringify({ ...doc, hooks: replaceHandlers(doc.hooks as Json, make, transports) }, null, 2)}\n`, { mode: FILE_MODE });
 }
 
-// relay-key <file>: makes the relay key (32 random bytes as 64 lowercase hex and a newline, mode 0600) when the file is missing; keeps a valid one.
-// The key is written to a temp file in the same directory and linked to its name, so a reader (or a crash) never meets a half-written key;
-// an empty file (left by an older run) is made again. Prints `created` or `kept`, never the key.
-function relayKey(file: string): void {
-  mkdirSync(dirname(file), { recursive: true, mode: DIR_MODE });
-  const existing = lstatSync(file, { throwIfNoEntry: false });
-  if (existing !== undefined && existing.isFile() && existing.size === 0 && (uid() === undefined || existing.uid === uid())) rmSync(file, { force: true });
-  const tmp = `${file}.tmp.${process.pid}`;
-  try {
-    rmSync(tmp, { force: true });
-    writeFileSync(tmp, `${randomBytes(KEY_BYTES).toString("hex")}\n`, { mode: FILE_MODE, flag: "wx" });
-    chmodSync(tmp, FILE_MODE);
-    try {
-      linkSync(tmp, file);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") return fail(`cannot create ${file}`);
-      const st = lstatSync(file);
-      if (!st.isFile() || (uid() !== undefined && st.uid !== uid()) || (st.mode & GROUP_OTHER_BITS) !== 0) return fail(`${file} must be a regular file of yours with mode 600`);
-      readRelayKey(file);
-      return out("kept");
-    }
-    out("created");
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-}
-
-const portFree = (port: number): Promise<boolean> =>
-  new Promise((resolve) => {
-    const s = createServer();
-    emitter(s).on("error", () => resolve(false));
-    s.listen(port, LOOPBACK, () => s.close(() => resolve(true)));
-  });
-
-// free-port <first> [<tries>]: the first port from <first> upward that can be bound on 127.0.0.1.
-async function freePort(first: string, tries: string | undefined): Promise<void> {
-  const start = validPort(first);
-  const count = tries === undefined ? PORT_TRIES_DEFAULT : Number(tries);
-  if (!Number.isInteger(count) || count < 1) fail("free-port tries must be a positive integer");
-  for (let port = start; port < start + count && port <= PORT_MAX; port++) {
-    if (await portFree(port)) return out(String(port));
-  }
-  fail(`no free port in ${start}-${Math.min(start + count - 1, PORT_MAX)}`);
-}
-
-// port-owner <port>: `none` when nobody listens on 127.0.0.1:<port>, `self` when only this user does, `other` when another uid does
-// (Linux: the TCP tables; elsewhere `none`).
-async function portOwnerCommand(port: string): Promise<void> {
-  const tables = process.platform === "linux" ? await readTcpTables() : [];
-  // No readable table is no answer (an `none` would be taken as "nobody listens"): the caller treats it as no proof.
-  if (process.platform === "linux" && tables.every((table) => table === "")) return fail("port-owner: cannot read the TCP tables");
-  out(portOwner(tables, validPort(port)));
-}
-
-// units-render <state> <binary> <port|-> <out dir> [<unit prefix>]: the systemd user units (contract C10), files 0600, in <out dir> (made 0700).
-// Without a relay port there is no relay socket unit.
+// units-render <state> <binary> <out dir> [<unit prefix>]: the systemd user units (contract C10), files 0600, in <out dir> (made 0700).
 function unitsRender(a: string[]): void {
-  const [state, binary, port, outDir, prefix = DEFAULT_UNIT_PREFIX] = a;
-  if (!state || !binary || !port || !outDir) return fail("units-render needs <state> <binary> <port|-> <out dir>");
+  const [state, binary, outDir, prefix = DEFAULT_UNIT_PREFIX] = a;
+  if (!state || !binary || !outDir) return fail("units-render needs <state> <binary> <out dir>");
   if (!UNIT_PREFIX.test(prefix)) return fail("units-render: bad unit prefix");
   for (const p of [state, binary]) if (!SAFE_PATH.test(p) || !p.startsWith("/")) return fail("units-render: the paths must be absolute and plain");
-  const relay = port === "-" ? undefined : validPort(port);
   const service = `${prefix}-agent.service`;
   const socketUnit = (description: string, listen: string, extra: string[]): string =>
     ["[Unit]", `Description=${description}`, "", "[Socket]", `ListenStream=${listen}`, ...extra, `Service=${service}`, "", "[Install]", "WantedBy=sockets.target", ""].join("\n");
   const files: Record<string, string> = {
     [`${prefix}-agent.socket`]: socketUnit("harness-hooks agent socket", `%t/${prefix}/${SOCKET_NAME}`, ["SocketMode=0600", "DirectoryMode=0700", "FileDescriptorName=agent"]),
-    [service]: ["[Unit]", "Description=harness-hooks agent (holds the login, relays hooks)", "", "[Service]", `ExecStart=${binary} agent`, ""].join("\n"),
+    [service]: ["[Unit]", "Description=harness-hooks agent (holds the login, answers hooks)", "", "[Service]", `ExecStart=${binary} agent`, ""].join("\n"),
     // Not the agent service itself: that one is started by every first connection and must always refresh. This one only decides, at user-manager start.
     [`${prefix}-warm.service`]: ["[Unit]", "Description=harness-hooks: wake the agent at start-up when it was used lately", "After=sockets.target", "", "[Service]", "Type=oneshot", `ExecStart=${binary} warm`, "", "[Install]", "WantedBy=default.target", ""].join("\n"),
   };
-  if (relay !== undefined) files[`${prefix}-relay.socket`] = socketUnit("harness-hooks relay socket (loopback)", `${LOOPBACK}:${relay}`, ["FileDescriptorName=relay"]);
   mkdirSync(outDir, { recursive: true, mode: DIR_MODE });
   for (const [name, body] of Object.entries(files)) {
     writeFileSync(join(outDir, name), body, { mode: FILE_MODE });
@@ -580,13 +484,12 @@ function unitsRender(a: string[]): void {
 
 const xml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// launchd-render <binary> <port|-> <socket path> <out file> [<label>]: the launchd agent plist (contract C10): no RunAtLoad, no KeepAlive.
+// launchd-render <binary> <socket path> <out file> [<label>]: the launchd agent plist (contract C10): no RunAtLoad, no KeepAlive.
 function launchdRender(a: string[]): void {
-  const [binary, port, socketPath, outFile, label = DEFAULT_LAUNCHD_LABEL] = a;
-  if (!binary || !port || !socketPath || !outFile) return fail("launchd-render needs <binary> <port|-> <socket path> <out file>");
+  const [binary, socketPath, outFile, label = DEFAULT_LAUNCHD_LABEL] = a;
+  if (!binary || !socketPath || !outFile) return fail("launchd-render needs <binary> <socket path> <out file>");
   if (!LAUNCHD_LABEL.test(label)) return fail("launchd-render: bad label");
   for (const p of [binary, socketPath]) if (!SAFE_PATH.test(p) || !p.startsWith("/")) return fail("launchd-render: the paths must be absolute and plain");
-  const relay = port === "-" ? undefined : validPort(port);
   const str = (indent: string, key: string, value: string): string[] => [`${indent}<key>${key}</key>`, `${indent}<string>${xml(value)}</string>`];
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -607,7 +510,6 @@ function launchdRender(a: string[]): void {
     "      <key>SockPathMode</key>",
     `      <integer>${SOCKET_MODE_DECIMAL}</integer>`,
     "    </dict>",
-    ...(relay === undefined ? [] : ["    <key>Relay</key>", "    <dict>", ...str("      ", "SockNodeName", LOOPBACK), ...str("      ", "SockServiceName", String(relay)), "    </dict>"]),
     "  </dict>",
     "</dict>",
     "</plist>",
@@ -662,12 +564,9 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "plugin-versions": return pluginVersions(a[0] ?? "");
       case "claude-render": claudeRender(a); break;
       case "codex-render": codexRender(a); break;
-      case "relay-key": relayKey(a[0] ?? ""); break;
       case "units-render": unitsRender(a); break;
       case "launchd-render": launchdRender(a); break;
       case "claude-unmerge": claudeUnmerge(a[0] ?? "", a[1] ?? "", a[2] === "-" ? undefined : a[2], a[3] === "check"); break;
-      case "port-owner": await portOwnerCommand(a[0] ?? ""); break;
-      case "free-port": await freePort(a[0] ?? "", a[1]); break;
       default: fail("unknown install-helper command");
     }
     return 0;

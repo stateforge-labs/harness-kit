@@ -1,3 +1,7 @@
 [install]
 exact = true
 minimumReleaseAge = 1209600
+
+[test]
+# every child a test starts dies with the test process, whatever way it ends (packages/hooks-server/test/reap-children.ts)
+preload = ["./packages/hooks-server/test/reap-children.ts"]

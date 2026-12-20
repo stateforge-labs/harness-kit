@@ -295,44 +295,15 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
       HOOK_AGENT_IDLE_S: "300",
       HOOK_AUTH_POLL_SCALE: "0.01",
       HOOK_TEST_SEAMS: "1",
-      // The user's own slot is 8 ports; machines of one run start at a random slot so they do not fill it (install.sh test seam).
-      HOOK_RELAY_PORT_BASE: String(20_000 + 8 * Math.floor(Math.random() * 1000)),
     },
   };
   return machine;
 }
 
 /** A user manager that answers: `systemctl --user show-environment` works, units are "active", everything else succeeds. install.sh then reports `manager=systemd`. */
-/**
- * Shell for a stub systemctl: `table on|off` writes the TCP table the install helper and the SessionStart check read (HOOK_PROC_NET_DIR) with the
- * relay port of the installed relay socket unit as a listener of this uid, as the real unit would after `enable --now`.
- */
-export const PROC_TABLE_SH = `table() {
-  [ -n "\${HOOK_PROC_NET_DIR:-}" ] || return 0
-  ud=\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
-  port=$(sed -n 's/.*127\\.0\\.0\\.1:\\([0-9][0-9]*\\).*/\\1/p' "$ud"/*-relay.socket 2>/dev/null | head -n 1)
-  [ -n "$port" ] || return 0
-  { echo '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
-    if [ "$1" = on ] && [ -n "$port" ]; then printf '   0: 0100007F:%04X 00000000:0000 0A 00000000:00000000 00:00000000 00000000 %s        0 1 1 0 100 0 0 10 0\\n' "$port" "$(id -u)"; fi
-    [ -f "$HOOK_PROC_NET_DIR/extra" ] && cat "$HOOK_PROC_NET_DIR/extra"
-  } > "$HOOK_PROC_NET_DIR/tcp"
-}
-`;
-
-/** Empty TCP tables for the machine's install and hooks (the stub systemctl fills in the relay port). */
-export function procNet(m: Machine): string {
-  const dir = temp("proc-net-m");
-  const head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
-  writeFileSync(join(dir, "tcp"), head);
-  writeFileSync(join(dir, "tcp6"), head);
-  m.env = { ...m.env, HOOK_PROC_NET_DIR: dir };
-  return dir;
-}
-
 export function workingUserManager(m: Machine): void {
-  procNet(m);
   // every call is recorded in systemctl.log (next to the stub) as its arguments
-  writeFileSync(join(m.bin, "systemctl"), `#!/bin/sh\n${PROC_TABLE_SH}echo "$*" >> "$(dirname "$0")/systemctl.log"\n[ "$1" = --user ] || exit 1\ncase $2 in show-environment) echo "HOME=$HOME" ;; is-active) echo active ;; enable) table on ;; stop | disable) case "$*" in *.socket*) table off ;; esac ;; esac\nexit 0\n`);
+  writeFileSync(join(m.bin, "systemctl"), `#!/bin/sh\necho "$*" >> "$(dirname "$0")/systemctl.log"\n[ "$1" = --user ] || exit 1\ncase $2 in show-environment) echo "HOME=$HOME" ;; is-active) echo active ;; esac\nexit 0\n`);
   writeFileSync(join(m.bin, "loginctl"), "#!/bin/sh\necho Linger=yes\n");
   for (const name of ["systemctl", "loginctl"]) chmodSync(join(m.bin, name), 0o755);
 }

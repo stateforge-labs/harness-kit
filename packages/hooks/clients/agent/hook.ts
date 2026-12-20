@@ -1,6 +1,6 @@
 import { clientVersion } from "../../src/env.ts";
 import { BEARER_PREFIX, CLIENT_PRODUCT, HEADER_AUTHORIZATION, HEADER_CLIENT, HEADER_CONTENT_TYPE, JSON_CONTENT_TYPE, SHIM_ENV_VALUE_PATTERN } from "../shim/headers-constants.ts";
-import { CLAIM_HEADER_PATTERN, HARNESS_PATTERN, HOOK_BODY_LIMIT_BYTES, HookReason, STATUS_FORBIDDEN, STATUS_UNAUTHORIZED, TIMEOUT_ERROR_NAME } from "./relay-constants.ts";
+import { CLAIM_HEADER_PATTERN, HARNESS_PATTERN, HOOK_BODY_LIMIT_BYTES, HookReason, STATUS_FORBIDDEN, STATUS_UNAUTHORIZED, TIMEOUT_ERROR_NAME } from "./hook-constants.ts";
 
 export interface HookRequest {
   harness: string;

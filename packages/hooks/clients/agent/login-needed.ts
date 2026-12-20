@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { installEnv, processEnv, type EnvSource } from "../../src/env.ts";
-import { LOGIN_NEEDED_DIR, LOGIN_NEEDED_FILE, LOGIN_NEEDED_PATTERN } from "./relay-constants.ts";
+import { LOGIN_NEEDED_DIR, LOGIN_NEEDED_FILE, LOGIN_NEEDED_PATTERN } from "./hook-constants.ts";
 
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;

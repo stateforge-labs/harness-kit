@@ -118,10 +118,10 @@ Each stage must give up before the one that called it, with a margin, or the cal
 | A layer's own work | 2000 ms | `LayerOptions.timeoutMs`, `PipelineOptions.timeoutMs`, `HOOK_MIDDLEWARE_TIMEOUT_MS` |
 | The service's pipeline (n `HOOK_MIDDLEWARE` layers + the built-in policy) | at most (n + 1) × `HOOK_MIDDLEWARE_TIMEOUT_MS`; with the defaults, n ≥ 2 already exceeds the shim's 5000 ms, so lower the layer timeout or raise the shim's | |
 | Shim (`HOOK_SHIM_TIMEOUT_MS`), plugin (`HOOK_PLUGIN_TIMEOUT_MS`) | 5000 ms | environment |
-| Install bundle's compiled client (`harness-hooks hook`, the binary path) | The hook's own deadline (`HOOK_SHIM_TIMEOUT_MS`, 5000 ms): it asks the agent, starts it when down, falls back to one direct call, and always exits 0 with `{}` at worst. The agent's loopback relay (Claude http hooks) answers 200 `{}` on any upstream failure | |
+| Install bundle's compiled client (`harness-hooks hook`, the binary path) | The hook's own deadline (`HOOK_SHIM_TIMEOUT_MS`, 5000 ms): it asks the agent, starts it when down, falls back to one direct call, and always exits 0 with `{}` at worst. | |
 | Install bundle's `run-shim.sh` (the shim path: platforms without a binary, or events the matrix leaves on the shim) | No bound of its own: it reads `HOOK_RUNTIME` and `exec`s the shim, so the shim's timeout applies. With no usable runtime it prints `{}` and exits 0 at once. At `SessionStart` it starts the checksummed refresh fully detached (at most once a day once a refresh reached the server, and at most every 15 minutes while it does not) and does not wait for it, so the refresh adds no time to the hook | `client.env` (`HOOK_RUNTIME`), `HOOK_REFRESH_INTERVAL_S`, `HOOK_REFRESH_RETRY_S` |
 | Codex handler `timeout` | its own default | `hooks.json`; set it well above the shim's (a late Codex hook fails **open**) |
-| Claude Code | its own hook `timeout` (the installer writes 10 s); a non-2xx or unreachable http hook is non-blocking by default. PreToolUse goes over HTTP, not the shim, so `HOOK_SHIM_FAIL` does not cover it: fail-closed there is Claude's own `onFailure: "block"` (per its docs) | settings |
+| Claude Code | its own hook `timeout` (the installer writes 10 s); the installed hooks are command hooks (ADR 0008), so `HOOK_SHIM_FAIL=closed` covers every event | settings |
 | OpenCode | waits as long as the hook takes (75 s seen) | none; the plugin's timeout decides |
 
 A pre-tool layer registered with `onFault: { deny }` that times out was refused on a live Codex run (`codex/v1-live-fault-deny`).
@@ -469,14 +469,7 @@ existing `mcp-gateway` (public, PKCE S256); its tokens are the ones the gateway 
   `POST <HOOK_URL>/hook/<harness>` with the fresh token over one kept-alive connection, and `{"ok":true,"status","body"}` or
   `{"ok":false,"reason"}` comes back. Only `x-hook-*` claim headers with a safe value are forwarded. The agent never sends the token to a URL
   that is not https or loopback (`insecure_url`). A hook resets the idle timer.
-- **Relay listener** (G13): with `HOOK_RELAY_PORT` set and a regular 0600 key file of this user, the agent also listens on `127.0.0.1:<port>`
-  for Claude Code's http hooks. `POST /hook/<harness>` only (other methods 405, other paths 404, no CORS headers); a request is refused with 403
-  and no body unless the header `x-harness-hooks-key` equals the key (constant-time compare), `Host` is exactly `127.0.0.1:<port>`, and there is no
-  `Origin` header. On Linux the peer's uid is read once per connection from `/proc/net/tcp` and `/proc/net/tcp6`, and a connection from another
-  user is closed; other systems rely on the key. The body limit is 8 MiB. Whatever goes wrong upstream, the answer is 200 with the fallback
-  (`{}`, or fail-closed when configured), because a non-2xx would show as a hook error in Claude Code; the login notice goes out as `systemMessage`,
-  once per session. At most 32 connections stay open (the rest are closed at once), one read of the TCP tables serves the connections of a few ms, and a body must be complete 30 s after its head. Every hook that arrives while the start-up refresh runs waits for it within its own budget: a hook that was queued while the agent booted (the one that activated it) until 110 ms after the agent process started, a hook that arrives once the agent serves 110 ms after its own arrival (both keep the hook's end-to-end time under the 150 ms cold target; `{}` only when the budget ends first). With `HOOK_SHIM_FAIL=closed` such a hook waits for the refresh up to the hook timeout, then is denied. With no port, a bad key file or a port in use, there is no listener and `harness-hooks status` says why. The token never
-  reaches the hook file or the harness: the file holds the relay key, which is useless without a process running as the user on that host.
+- **Start-up wait** (G13, ADR 0008): the agent opens no TCP port; it listens on its 0600 unix socket only. Every hook that arrives while the start-up refresh runs waits for it. A fail-open hook that arrives in the start window (1000 ms from the agent process start) waits at most until the window ends (never more than half the hook timeout) and then answers `{}` (reason `warming`, no notice); a hook that arrives later waits at most 110 ms. The reply to op `hook` carries `waited_ms` when the hook waited. With `HOOK_SHIM_FAIL=closed` such a hook waits for the refresh up to the hook timeout, then is denied. No access token is written to disk.
 - **Shim order**: `HOOK_HEADERS_HELPER` from the process environment if set (developer install only); else the agent; else a static
   `HOOK_TOKEN` only in the loopback developer setup. With no token the hook answers its fallback and shows one notice per harness session
   (`harness-hooks: not logged in; run 'harness-hooks login'`; `harness-hooks: login unavailable (<reason>)` when a login would not help), then never
@@ -551,20 +544,17 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   installer would write is printed and left alone. It never writes `~/.claude/settings.json` unless `--claude-config-dir <dir>` names a
   directory, and then only when that file is absent or a regular file without the keys.
   It also renders what depends on the transports and the key, outside the bundle: `$STATE/rendered/claude-marketplace/` (directory 0700, files
-  0600; plugin version `<bundle version>-<12 hex of the sha256 of hooks.json>`), `$CODEX_HOME/hooks.json` and the OpenCode files. It makes
-  `$CONF/relay.key` once (64 hex characters, 0600, never printed), picks `HOOK_RELAY_PORT` (kept if set, else the first free port from
-  `20000 + (uid % 1000) * 8` upward, at most 8 ports, always below the Linux ephemeral range) and records the query it sent in `$STATE/negotiated`. A Claude settings entry that is exactly what a pre-G13
+  0600; plugin version `<bundle version>-<12 hex of the sha256 of hooks.json>`), `$CODEX_HOME/hooks.json` and the OpenCode files. It records the query it sent in `$STATE/negotiated`. A Claude settings entry that is exactly what a pre-G13
   install wrote (`$STATE/current/claude-marketplace`) moves to the rendered marketplace; any other `harness-hooks` entry is left alone and the block is printed.
 - **Client config** (`$CONF/client.env`, `${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks/`, override `HOOK_CLIENT_ENV`): lines `KEY=value`,
   never sourced and never shell-expanded. The keys read are `HOOK_URL`, `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`, `HOOK_AUTH_SCOPE`,
-  `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS`, `HOOK_PLUGIN_TIMEOUT_MS`, `HOOK_RUNTIME` (shim path), and `HOOK_BIN` and `HOOK_RELAY_PORT` (binary path). A file that is a symlink, not owned by the
+  `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS`, `HOOK_PLUGIN_TIMEOUT_MS`, `HOOK_RUNTIME` (shim path), and `HOOK_BIN` (binary path). A file that is a symlink, not owned by the
   user, or writable by a group or others (or in such a directory) is ignored. The process environment wins over the file. There is no token
   key and no identity key; `HOOK_HEADERS_HELPER` is ignored in the file ([Agent and login](#agent-and-login)).
 - **Client version**: `clientVersion()` in `packages/hooks/src/env.ts` returns the build-time `__HARNESS_HOOKS_VERSION__` (`<version>+<serial>`),
   else `<package version>+dev`. The shim and the plugin send it as `x-hook-client: harness-hooks/<clientVersion()>`. The server logs
   `client_version` and `client_skew` (true when the major or minor differs from the server's package version), both allowlisted.
-- **Entry points.** On the binary path the harness runs `$STATE/current/bin/harness-hooks hook <harness> <Event>` (`HOOK_BIN` records it), or posts to the
-  loopback relay. On the shim path: `run-shim.sh <harness> <Event>` reads `HOOK_RUNTIME` (environment first, then `client.env`, parsed with `sed` and
+- **Entry points.** On the binary path the harness runs `$STATE/current/bin/harness-hooks hook <harness> <Event>` (`HOOK_BIN` records it) for every Claude Code and Codex event. On the shim path: `run-shim.sh <harness> <Event>` reads `HOOK_RUNTIME` (environment first, then `client.env`, parsed with `sed` and
   a read loop), then `exec`s `"$HOOK_RUNTIME" <dir>/hook-shim.mjs --harness <harness>`. With no usable runtime it prints `{}`, touches
   `$STATE/no-runtime` and exits 0; `--check` reports that marker. `install.sh` records the runtime's absolute path when it runs, because a
   harness's `PATH` may not have it.
@@ -597,29 +587,14 @@ work into one long-lived agent and one compiled client (study `docs/research/stu
 **The matrix** (`packages/hooks/src/capabilities/matrix.ts`, exported as `MATRIX` and `choose`) is the one place for harness facts. A row is one harness, a set of
 events and a transport, with its minimum and checked version, its doc source and access date, how the token gets in, what the harness does on failure and the
 measured or derived latency. `choose` takes the platform and the harness versions and, per event, returns the first row (in order of preference) whose version fits and whose
-transport is possible: `http` and `aot` need a binary for the platform, `http` also needs the client to report a systemd user manager (`manager=systemd` in the
-query, detected by `install.sh`), `shim` always works, `plugin` is OpenCode's. Claude Code does not authenticate an http hook's server, so the key header may
-go only to a port that the user's own socket unit holds; macOS and a Linux client without a user manager get `aot` (`claude-tools-aot`) for the tool events.
+transport is possible: `aot` needs a binary for the platform, `shim` always works, `plugin` is OpenCode's. The `manager=` query decides only the activation (socket units), not the transport.
 
 | Harness | Events | Transport | Failure |
 | --- | --- | --- | --- |
-| Claude Code (2.1.353 checked) | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http` to the agent's loopback listener, `timeout` 5 (only with a systemd user manager) | non-blocking, fails open |
-| Claude Code | the same four events without a user manager | `aot`, as `SessionStart` | exit 0 with `{}` |
-| Claude Code | `SessionStart` | `aot`: `harness-hooks hook claude SessionStart` (exec form, no shell) | exit 0 with `{}` |
+| Claude Code (2.1.353 checked) | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop`, `SessionStart` | `aot`: `harness-hooks hook claude SessionStart` (exec form, no shell) | exit 0 with `{}` |
 | Codex (0.177.4 checked) | every eng event | `aot` | exit 0 with `{}` |
 | OpenCode (1.18.30 checked) | plugin hooks | `plugin`, in process, unchanged | the plugin returns null |
 | every harness | every event | `shim`: the last resort for an unknown platform or a version older than the rows | `{}`, or fail-closed with `HOOK_SHIM_FAIL=closed` |
-
-**Who may hold the relay port.** `install.sh` renders an `http` hook only with proof, and before anything is rendered: the relay socket unit is active and the owner of the port in
-`/proc/net/tcp` and `tcp6` is exactly this user (`none`, another user, an empty answer are no proof; the tool events then get the binary, whatever the server answered). A client that
-fails closed (`HOOK_SHIM_FAIL=closed`) never gets an `http` hook: Claude Code does not block on a refused or rejected `http` hook. At every Claude `SessionStart` the binary reads the same
-tables (started with the hook, awaited after it). Another user's listener: one notice (restart the open Claude sessions, they hold the old key), the relay key is replaced, the state
-`$XDG_STATE_HOME/harness-hooks/relay-untrusted` (`other <epoch>`) is written and the refresh renders the binary for the tool events. No listener: the first sighting only records the time and
-starts the relay socket unit once; a sighting 10 minutes later (or the next refresh) that still finds none writes `none-persistent` and shows a notice. The state never removes the units; a good
-proof removes it, `--uninstall` removes it, and it expires after 24 h.
-**The gaps that remain:** (1) the socket unit is down (a logout without linger, or before the user manager starts) while a Claude session of the same user still posts to the port; (2) between
-a `none` sighting and the switch (at least 10 minutes, or the next refresh) the port has no listener while an `http` hook with the key is still registered, so another user can bind it and read
-the key and the payloads of those hooks. A same-uid process is not detected at all (it can read the key file anyway).
 
 **The route.** `GET /install/manifest?os=<linux|darwin>&arch=<x64|arm64>&manager=<systemd|none>&claude=<v>&codex=<v>&opencode=<v>` (JSON, `schema: 2`) and `GET /install/manifest.txt?...`
 (the same query; one record per line, which `install.sh` parses with `case` patterns, so it needs no JSON parser). A harness that is absent is left out. A version
@@ -633,7 +608,7 @@ sha256 and size after unpacking. It has the same authentication and cache rules 
 up a policy for the request (`packages/hooks/src/endpoint/timing.ts`). The server itself is unchanged: it adds about 0.2 ms to a request.
 
 **The compiled client** (`packages/hooks/clients/bin/main.ts`) has these commands: `hook <harness> [<Event>]` (stdin payload, stdout answer, always exit 0), `agent`, `login`,
-`logout`, `status` (as in G12; `status` adds the relay line), `install-helper <cmd>` (the JSON work `install.sh` needs, which replaces `helper.mjs`) and `version`. The `hook`
+`logout`, `status` (as in G12), `install-helper <cmd>` (the JSON work `install.sh` needs, which replaces `helper.mjs`) and `version`. The `hook`
 path uses Bun-native I/O only (`Bun.stdin.text()`, `Bun.write(Bun.stdout)`, `Bun.connect({ unix })`) and loads everything else with `import()` when another command
 runs; a `process.stdout`, `node:net` or `zod` import on that path costs 15-20 ms. If the agent is down, `hook` starts `<self> agent` detached under the start lock and
 retries until the deadline minus a direct budget (at most 1500 ms, at most half the timeout); with no agent by then it makes one direct call in process with the stored login.

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion } from "./installer-binary-kit.ts";
 import { INSTALL_SH, buildBundle, cleanupAll, makeMachine, serialOf, sh, startFront } from "./installer-kit.ts";
-import { install, machineFor, stateOf, read, clientEnv, keyFile, handler, modeOf } from "./installer-g13-kit.ts";
+import { install, machineFor, stateOf, read, clientEnv, handler, modeOf } from "./installer-g13-kit.ts";
 
 // G13: install.sh review fixes (F4, F6, m3, m4, m5, m10), and a server without /install/manifest.txt.
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
@@ -12,27 +12,6 @@ afterAll(cleanupAll);
 beforeAll(prepareBinary, 120_000);
 
 describe("e2e: install.sh review fixes (F4, F6, m3, m4, m5, m10)", () => {
-  test("F4: an empty relay key file (a crash between create and write) is made again, and the key is valid and 0600", async () => {
-    const front = await startFront();
-    const m = await machineFor(front);
-    writeFileSync(keyFile(m), "", { mode: 0o600 });
-    const r = await install(front, m);
-    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(read(keyFile(m))).toMatch(/^[0-9a-f]{64}\n$/);
-    expect(modeOf(keyFile(m))).toBe(0o600);
-    expect(readdirSync(m.confDir).filter((n) => n.includes(".tmp."))).toEqual([]);
-  });
-
-  test("F4: a key that is already there is kept, byte for byte", async () => {
-    const front = await startFront();
-    const m = await machineFor(front);
-    const key = `${"ab".repeat(32)}\n`;
-    writeFileSync(keyFile(m), key, { mode: 0o600 });
-    const r = await install(front, m);
-    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
-    expect(read(keyFile(m))).toBe(key);
-  });
-
   test("F6: a loopback URL with userinfo, a bad port or a query is not loopback, and an issuer may not carry @", async () => {
     const front = await startFront();
     const m = await machineFor(front);
@@ -136,7 +115,6 @@ describe("e2e: install.sh against a server without /install/manifest.txt, and a 
     expect(existsSync(join(stateOf(m), "current", "install", "helper.mjs"))).toBe(true);
     expect(handler(m, "PreToolUse")).toMatchObject({ type: "command", command: "sh" });
     expect(clientEnv(m)).toMatch(/^HOOK_RUNTIME=\//m);
-    expect(existsSync(keyFile(m))).toBe(false);
     expect(read(join(stateOf(m), "current", "install.sh"))).toBe(read(INSTALL_SH));
   });
 });

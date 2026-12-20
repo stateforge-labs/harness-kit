@@ -124,9 +124,88 @@ async function g12Setup(): Promise<G12> {
   return { front, m, claudeDir, empty, old, socket, agent, g12Pid };
 }
 
+
+const ENG_EVENTS = ["PostToolUse", "PreToolUse", "SessionStart", "SubagentStart", "SubagentStop"];
+/** A hook the user wired themself in Claude's settings.json: it is not ours and must survive every upgrade. */
+const USER_HOOKS = { Notification: [{ hooks: [{ type: "command", command: "/usr/bin/true user-own-notification" }] }], PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "/usr/bin/true user-own-pretool" }] }] };
+
+/** Adds the user's own hook to Claude's settings.json (the released install wrote the marketplace keys; they are kept). */
+function addUserHooks(claudeDir: string): void {
+  const file = join(claudeDir, "settings.json");
+  const doc = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  writeFileSync(file, `${JSON.stringify({ ...doc, hooks: USER_HOOKS }, null, 2)}\n`);
+}
+
+type Handler = Record<string, unknown>;
+interface Wired {
+  claude: { place: string; event: string; handler: Handler }[];
+  codex: { place: string; event: string; handler: Handler }[];
+  marketplaces: string[];
+  userEntries: string[];
+}
+
+const isOurs = (handler: Handler): boolean => /harness-hooks|run-shim|hook-shim/.test(JSON.stringify(handler));
+const eventsOf = (doc: unknown): [string, Handler[]][] =>
+  Object.entries(((doc as { hooks?: Record<string, { hooks?: Handler[] }[]> }).hooks ?? {})).map(([event, groups]) => [event, groups.flatMap((g) => g.hooks ?? [])]);
+
+/** Every place a Claude or Codex hook of ours can be wired after an upgrade: the plugins Claude's settings.json enables (each marketplace path it names), a `hooks` block there, and Codex's hooks.json. */
+function wiredHooks(m: Machine, claudeDir: string): Wired {
+  const out: Wired = { claude: [], codex: [], marketplaces: [], userEntries: [] };
+  const settings = JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8")) as { extraKnownMarketplaces?: Record<string, { source?: { path?: string } }>; enabledPlugins?: Record<string, unknown>; hooks?: unknown };
+  for (const [key, on] of Object.entries(settings.enabledPlugins ?? {})) {
+    if (on !== true) continue;
+    const [plugin, market] = key.split("@") as [string, string];
+    const path = settings.extraKnownMarketplaces?.[market]?.source?.path;
+    if (path === undefined) continue;
+    out.marketplaces.push(path);
+    const file = join(path, plugin, "hooks", "hooks.json");
+    if (existsSync(file)) for (const [event, handlers] of eventsOf(JSON.parse(readFileSync(file, "utf8")))) for (const handler of handlers) out.claude.push({ place: file, event, handler });
+  }
+  const block = join(claudeDir, "settings.json");
+  for (const [event, handlers] of eventsOf({ hooks: settings.hooks })) {
+    for (const handler of handlers) {
+      if (isOurs(handler)) out.claude.push({ place: block, event, handler });
+      else out.userEntries.push(`${event}: ${JSON.stringify(handler)}`);
+    }
+  }
+  const codex = join(m.home, ".codex", "hooks.json");
+  if (existsSync(codex)) {
+    for (const [event, handlers] of eventsOf(JSON.parse(readFileSync(codex, "utf8")))) {
+      for (const handler of handlers) {
+        if (isOurs(handler)) out.codex.push({ place: codex, event, handler });
+        else out.userEntries.push(`${event}: ${JSON.stringify(handler)}`);
+      }
+    }
+  }
+  return out;
+}
+
+/** ADR 0008: after an upgrade only prebuilt `command` entries are wired, one per event and harness, in one marketplace; the user's own entries stay. */
+function expectOnlyPrebuiltCommands(m: Machine, claudeDir: string, userKept: boolean): void {
+  const w = wiredHooks(m, claudeDir);
+  // one marketplace enabled, the rendered one: the bundle's own `current/claude-marketplace` template (shim commands) is not wired
+  expect(w.marketplaces).toEqual([join(m.stateDir, "rendered", "claude-marketplace")]);
+  const binary = `${m.stateDir}/current/bin/harness-hooks`;
+  for (const [harness, entries] of [["claude", w.claude], ["codex", w.codex]] as const) {
+    for (const { place, event, handler } of entries) {
+      expect({ harness, place, event, type: handler.type }).toEqual({ harness, place, event, type: "command" });
+      const text = [handler.command, ...((handler.args as string[] | undefined) ?? [])].join(" ");
+      expect({ harness, event, text: text.startsWith(binary) }).toEqual({ harness, event, text: true });
+      expect(text).not.toMatch(/run-shim|hook-shim/);
+      expect(handler.url).toBeUndefined();
+      expect(handler.headers).toBeUndefined();
+    }
+    const counts: Record<string, number> = {};
+    for (const { event } of entries) counts[event] = (counts[event] ?? 0) + 1;
+    expect({ harness, counts }).toEqual({ harness, counts: Object.fromEntries(ENG_EVENTS.map((e) => [e, 1])) });
+  }
+  if (userKept) expect(w.userEntries.sort()).toEqual(Object.entries(USER_HOOKS).flatMap(([event, groups]) => groups.flatMap((g) => g.hooks.map((h) => `${event}: ${JSON.stringify(h)}`))).sort());
+}
+
 describe("e2e: upgrade from the released installer, with its login agent running", () => {
   test("the G13 install over a G12 install keeps the login, replaces the agent, re-renders the hooks; --uninstall leaves nothing of either", async () => {
     const { front, m, claudeDir, empty, socket, agent, g12Pid } = await g12Setup();
+    addUserHooks(claudeDir);
     const g12Files = listAll(m);
     expect(g12Files.some((f) => f.includes("/harness-hooks/current/")) || existsSync(join(m.stateDir, "current"))).toBe(true);
     expect(existsSync(join(m.home, ".config", "systemd"))).toBe(false);
@@ -163,11 +242,13 @@ describe("e2e: upgrade from the released installer, with its login agent running
     const refreshed = await sh([join(m.stateDir, "current", "install.sh"), "--refresh", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl });
     expect({ code: refreshed.code, stderr: refreshed.stderr }).toEqual({ code: 0, stderr: "" });
     expect(refreshed.stdout).not.toContain("not logged in");
-    // re-rendered as G13 chooses: the binary or http, no G12 shim command left
+    // re-rendered as G13 chooses: the binary for every event, no G12 shim command left
     const hooks = readFileSync(join(m.stateDir, "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json"), "utf8");
     expect(hooks).not.toContain("run-shim.sh");
     expect(readFileSync(join(m.home, ".codex", "hooks.json"), "utf8")).not.toContain("run-shim.sh");
     expect(readFileSync(join(m.confDir, "client.env"), "utf8")).toContain("HOOK_BIN=");
+    // every place a hook can be wired: only the prebuilt command, once per event; the user's own entries stay
+    expectOnlyPrebuiltCommands(m, claudeDir, true);
 
     // --- --uninstall of G13 removes what both versions wrote
     const gone = await sh([join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], m.env);
@@ -175,7 +256,7 @@ describe("e2e: upgrade from the released installer, with its login agent running
     await Bun.sleep(300);
     const left = listAll(m).filter((f) => !empty.includes(f));
     expect(left).toEqual([]);
-    expect(JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8"))).toEqual({ theme: "dark" });
+    expect(JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8"))).toEqual({ theme: "dark", hooks: USER_HOOKS });
   }, 300_000);
 });
 
@@ -326,6 +407,7 @@ describe("e2e: the released client's own daily refresh meets a G13 server", () =
 
   test("day one: the released client refreshes against the G13 bundle, lands on a working install, and the next refresh converges to G13 and is then stable", async () => {
     const { front, m, claudeDir, socket, agent, g12Pid } = await g12Setup();
+    addUserHooks(claudeDir);
     const authentik = m.authentik;
     await front.plug(realBundle(2));
     const claudeFile = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
@@ -377,6 +459,8 @@ describe("e2e: the released client's own daily refresh meets a G13 server", () =
     expect(readFileSync(g13Claude, "utf8")).not.toContain("run-shim.sh");
     expect(readFileSync(codexFile, "utf8")).not.toContain("run-shim.sh");
     expect(readFileSync(codexFile, "utf8")).toBe(readFileSync(join(rendered, "codex-hooks.json"), "utf8"));
+    // every place a hook can be wired: only the prebuilt command, once per event and harness; the user's own entries stay
+    expectOnlyPrebuiltCommands(m, claudeDir, true);
     expect(realAnswer(await answerOf(m, sessionStartCommand(g13Claude, join(rendered, "claude-marketplace", "harness-hooks")), "day-one-4"))).toBe(true);
     expect(realAnswer(await answerOf(m, sessionStartCommand(codexFile), "day-one-codex-2"))).toBe(true);
     expect(authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);

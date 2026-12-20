@@ -1,8 +1,6 @@
 // Sockets the service manager hands to the agent (contract C8). Linux: systemd's LISTEN_* variables, each fd checked against /proc.
 // macOS: launch_activate_socket (launchd.ts, loaded only there).
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
-import { procAddress } from "./peer.ts";
-import { RELAY } from "./relay-constants.ts";
 
 const ENV_PID = "LISTEN_PID";
 const ENV_FDS = "LISTEN_FDS";
@@ -11,24 +9,19 @@ const ENV_NAMES = "LISTEN_FDNAMES";
 const FIRST_FD = 3;
 const MAX_FDS = 16;
 export const FD_NAME_AGENT = "agent";
-export const FD_NAME_RELAY = "relay";
 export const LAUNCHD_NAME_AGENT = "Agent";
-export const LAUNCHD_NAME_RELAY = "Relay";
 const SOCKET_LINK = /^socket:\[(\d+)\]$/;
 const PROC_UNIX = "/proc/net/unix";
 /** The `Flags` column of /proc/net/unix: SO_ACCEPTCON is set on a listening socket. */
 const UNIX_ACCEPTCON = 0x10000;
 /** The `Type` column: SOCK_STREAM. */
 const UNIX_STREAM = 1;
-/** The `st` column of /proc/net/tcp for a listening socket. */
-const TCP_LISTEN = "0A";
 const SOCKET_MODE = 0o600;
 const DIR_MODE = 0o700;
 const PERMISSION_BITS = 0o777;
 
 export interface InheritedFds {
   agent?: number;
-  relay?: number;
 }
 
 /** The fds named for this process; removes the LISTEN_* variables from the environment whether they are used or not. */
@@ -43,7 +36,6 @@ export function takeLinuxFds(env: NodeJS.ProcessEnv = process.env, pid: number =
   const out: InheritedFds = {};
   for (let i = 0; i < n; i++) {
     if (named[i] === FD_NAME_AGENT) out.agent ??= FIRST_FD + i;
-    else if (named[i] === FD_NAME_RELAY) out.relay ??= FIRST_FD + i;
   }
   return out;
 }
@@ -60,8 +52,7 @@ export async function inheritedFds(): Promise<InheritedFds> {
   if (process.platform !== "darwin" || !LAUNCHD_ACTIVATION_ENABLED) return {};
   const { activateSocket } = await import("./launchd.ts");
   const [agent] = await activateSocket(LAUNCHD_NAME_AGENT);
-  const [relay] = await activateSocket(LAUNCHD_NAME_RELAY);
-  return { ...(agent === undefined ? {} : { agent }), ...(relay === undefined ? {} : { relay }) };
+  return agent === undefined ? {} : { agent };
 }
 
 const readTable = (path: string): string[] => {
@@ -101,21 +92,4 @@ export function checkUnixFd(fd: number, path: string, dir: string): string | und
     return `${path} cannot be read`;
   }
   return undefined;
-}
-
-/** Why this fd is not a listening TCP socket on 127.0.0.1:`port`, or undefined when it is. (macOS: launchd's own plist names the address.) */
-export function checkRelayFd(fd: number, port: number): string | undefined {
-  if (process.platform !== "linux") return undefined;
-  const inode = socketInode(fd);
-  if (inode === undefined) return `fd ${fd} is not a socket`;
-  for (const table of [RELAY.ProcTcp, RELAY.ProcTcp6]) {
-    // sl local_address rem_address st tx_queue:rx_queue tr:tm->when retrnsmt uid timeout inode
-    const row = readTable(table).map((line) => line.trim().split(/\s+/)).find((f) => f[9] === inode);
-    if (row === undefined) continue;
-    const [hexAddress = "", hexPort = ""] = (row[1] ?? "").split(":");
-    if (row[3] !== TCP_LISTEN) return `fd ${fd} is not listening`;
-    if (procAddress(hexAddress) !== RELAY.Host || parseInt(hexPort, 16) !== port) return `fd ${fd} is not 127.0.0.1:${port}`;
-    return undefined;
-  }
-  return `fd ${fd} is not a TCP socket`;
 }

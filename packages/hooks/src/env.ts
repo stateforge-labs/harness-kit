@@ -45,16 +45,9 @@ export const EnvVar = {
   HeadersHelperTimeoutMs: "HOOK_HEADERS_HELPER_TIMEOUT_MS",
   HeadersCacheDir: "HOOK_HEADERS_CACHE_DIR",
   AgentEntry: "HOOK_AGENT_ENTRY",
-  RelayPort: "HOOK_RELAY_PORT",
-  /** `1` when a Claude hook posts the relay key to the loopback port (written by install.sh). */
-  RelayHttp: "HOOK_RELAY_HTTP",
-  /** The relay socket unit the SessionStart check starts once when the port has no listener (install.sh writes it with HOOK_RELAY_HTTP). */
-  RelayUnit: "HOOK_RELAY_UNIT",
-  RelayKeyFile: "HOOK_RELAY_KEY_FILE",
-  RelayPeerCheck: "HOOK_RELAY_PEER_CHECK",
-  RelayHeadDeadlineMs: "HOOK_RELAY_HEAD_DEADLINE_MS",
-  RelayBodyDeadlineMs: "HOOK_RELAY_BODY_DEADLINE_MS",
   TestSeams: "HOOK_TEST_SEAMS",
+  /** With `HOOK_TEST_SEAMS=1`: the binary prints how long the agent made the hook wait for the login, on stderr (contract C9). */
+  ReportLoginWait: "HOOK_REPORT_LOGIN_WAIT",
   KeyringTool: "HOOK_KEYRING_TOOL",
   ShimEnvHeaders: "HOOK_SHIM_ENV_HEADERS",
   HookAdmission: "HOOK_ADMISSION",
@@ -128,7 +121,7 @@ export const EnvDefault = {
 export const processEnv = (): EnvSource => process.env;
 
 /**
- * The test seams (`HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`, `HOOK_RELAY_KEY_FILE`, `HOOK_RELAY_PEER_CHECK`) work only when `HOOK_TEST_SEAMS=1`. They are read from the
+ * The test seams (`HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`, `HOOK_REPORT_LOGIN_WAIT`) work only when `HOOK_TEST_SEAMS=1`. They are read from the
  * process environment alone: `client.env` cannot set them.
  */
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -167,9 +160,6 @@ const CLIENT_ENV_KEYS: ReadonlySet<string> = new Set([
   EnvVar.AuthIssuer,
   EnvVar.AuthClientId,
   EnvVar.AuthScope,
-  EnvVar.RelayPort,
-  EnvVar.RelayHttp,
-  EnvVar.RelayUnit,
   EnvVar.ShimFail,
 ]);
 const CLIENT_ENV_DIR = "harness-hooks";

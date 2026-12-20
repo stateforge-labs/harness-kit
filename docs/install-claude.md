@@ -14,13 +14,10 @@ the default `~/.local/share/harness-hooks`) for your dotfiles, or for
 ```
 
 - The marketplace is rendered for you, not copied from the bundle: `install.sh` builds it from the bundle's template into
-  `$STATE/rendered/claude-marketplace/` (directory 0700, files 0600) on every install and refresh. It holds your relay key, so it
+  `$STATE/rendered/claude-marketplace/` (directory 0700, files 0600) on every install and refresh. It is per user (it names the binary's path), so it
   is not a bundle file. The plugin's version is `<bundle version>-<12 hex of the hooks file's sha256>`, so Claude reloads it when the hooks change.
-- The hooks differ per event, as the server's capability matrix says for your Claude Code version:
-  `SubagentStart`, `PreToolUse`, `PostToolUse` and `SubagentStop` are `http` hooks to the agent's loopback listener
-  (`http://127.0.0.1:<HOOK_RELAY_PORT>/hook/claude`, timeout 5 s, header `x-harness-hooks-key` with the relay key, and `x-hook-project` and
-  `x-hook-role` from `$ENG_PROJECT` and `$ENG_AGENT_ROLE`). `SessionStart` is a command hook in exec form (no shell): `command` `$STATE/current/bin/harness-hooks`, `args` `["hook","claude","SessionStart"]`
-  (10 s). A platform without a binary, or a Claude Code older than the matrix rows, gets the old shim for those events:
+- Every event is a command hook in exec form (no shell): `command` `$STATE/current/bin/harness-hooks`, `args` `["hook","claude","<Event>"]` (10 s). There is no `http`
+  hook. A platform without a binary, or a Claude Code older than the matrix rows, gets the old shim for those events:
   `sh ${CLAUDE_PLUGIN_ROOT}/shim/run-shim.sh claude <Event>` (exec form). No helper runs inside Claude, and Claude never fetches code from the server.
 - An entry from before G13 (`.../current/claude-marketplace`) is moved to the rendered marketplace on the next install or refresh. Any other
   `harness-hooks` entry is left as it is, and the block is printed.

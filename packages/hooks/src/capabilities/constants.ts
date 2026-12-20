@@ -2,7 +2,7 @@ import { ClaudeHook } from "../adapters/claude/names.ts";
 import { CodexHook } from "../adapters/codex/names.ts";
 import { OpenCodeHook } from "../adapters/opencode/names.ts";
 
-export const Transport = { Http: "http", Aot: "aot", Plugin: "plugin", Shim: "shim" } as const;
+export const Transport = { Aot: "aot", Plugin: "plugin", Shim: "shim" } as const;
 export type Transport = (typeof Transport)[keyof typeof Transport];
 
 export const HarnessName = { Claude: "claude", Codex: "codex", OpenCode: "opencode" } as const;
