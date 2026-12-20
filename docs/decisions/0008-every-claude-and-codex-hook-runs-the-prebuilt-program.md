@@ -59,7 +59,11 @@ For the cold start:
   (`$STATE/current/claude-marketplace`) serves the rendered prebuilt commands too, and it is never missing before `--uninstall`.
 - An install, refresh or rollback switches state in one order (supervisor, 2026-12-20):
   - Before the `current` swap, the installer writes all of the new version directory and the Claude old path, rendered files
-    included.
+    included. The new version directory holds the files of every wired harness. A harness counts as wired when its OpenCode loader,
+    Codex hooks.json or Claude settings entry points into our state. The harnesses this run selects get new files. The others keep
+    the files of the version that runs now, and the install prints one line for each, naming its serial and the
+    `--harness` run that updates it. The automatic refresh updates every wired harness. If the files of a wired harness that this
+    run does not select are missing, the install stops before the swap and changes nothing.
   - After the swap, it writes only files outside the version directory, each by an atomic per-file rename (a temp file in the same
     directory). These files are the Codex hooks, the OpenCode loader, the Claude settings merge, the removal of old http entries,
     client.env and the install record.
