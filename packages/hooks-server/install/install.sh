@@ -56,6 +56,7 @@ ROLLBACK=0
 REFRESH=0
 UNINSTALL=0
 ALLOW_DOWNGRADE=0
+FAIL_OPEN=0
 QUIET=0
 CLAUDE_DIR=
 TMP=
@@ -98,7 +99,7 @@ trap 'exit 143' TERM HUP
 usage() {
   cat <<'EOF'
 usage: install.sh --url <https base> --issuer <OIDC issuer url> [--client-id <id>] [--login-file <file>]
-                  [--harness claude,codex,opencode] [--claude-config-dir <dir>] [--apply] [--allow-downgrade] [--quiet]
+                  [--harness claude,codex,opencode] [--claude-config-dir <dir>] [--apply] [--allow-downgrade] [--fail-open] [--quiet]
        install.sh --check [--harness ...] [--claude-config-dir <dir>]
        install.sh --rollback [--apply]
        install.sh --refresh [--apply] [--quiet]     (reads HOOK_URL from client.env; the token comes from the login agent)
@@ -132,6 +133,7 @@ while [ "$#" -gt 0 ]; do
     --refresh) REFRESH=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --allow-downgrade) ALLOW_DOWNGRADE=1; shift ;;
+    --fail-open) FAIL_OPEN=1; shift ;;
     --quiet) QUIET=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -482,13 +484,28 @@ relay_state_clear() {
   rm -f "${rs_file:?}" "$(dirname "$rs_file")"/relay-seen-none
 }
 
-# Whether this client fails closed (HOOK_SHIM_FAIL=closed): an `http` hook cannot, because Claude Code does not block on a refused connection
-# or a 403, so the server is told and no event gets `http`. The rule is the clients': a value in the process environment wins over client.env.
-# A closed value seen in the environment is written to client.env (write_client_env), so a later run and a process without it agree.
+# Whether this client fails closed. An `http` hook cannot fail closed (Claude Code does not block on a refused connection or a 403), so a
+# closed client tells the server (`fail=closed`) and gets no `http` hook. Closed is the union: the process environment OR client.env says
+# exactly `closed`. Any other value, junk or empty included, means "not closed" for that source. A transient environment value never
+# downgrades a closed install: only `--fail-open` does, and it rewrites the client.env line. The clients read it by the same rule
+# (src/env.ts), so a hook process and the installer agree.
 fail_closed() {
-  [ -z "${HOOK_SHIM_FAIL:-}" ] || { [ "$HOOK_SHIM_FAIL" = closed ]; return; }
-  safe_env_file "$CLIENT_ENV" || return 1
-  [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV")" = closed ]
+  [ "$FAIL_OPEN" = 1 ] && return 1
+  [ "${HOOK_SHIM_FAIL:-}" = closed ] && return 0
+  [ -f "$CLIENT_ENV" ] && [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV")" = closed ]
+}
+
+# Said once per run: what decides, and the way out, when the sources disagree or the file cannot be trusted.
+fail_closed_note() {
+  if [ "$FAIL_OPEN" = 1 ]; then say "fail-open: --fail-open was given; HOOK_SHIM_FAIL=open is written to client.env"; return 0; fi
+  fcn_file=
+  if [ -f "$CLIENT_ENV" ]; then fcn_file=$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV"); fi
+  if [ "$fcn_file" = closed ] && [ "${HOOK_SHIM_FAIL-closed}" != closed ]; then
+    warn "client.env says HOOK_SHIM_FAIL=closed; the environment value '$HOOK_SHIM_FAIL' does not open it. This client stays closed. To open it, run this with --fail-open."
+  fi
+  if [ "$fcn_file" = closed ] && [ -f "$CLIENT_ENV" ] && ! safe_env_file "$CLIENT_ENV"; then
+    warn "client.env says HOOK_SHIM_FAIL=closed but is not safe (a link, or open to others): this install is closed, and the clients ignore an unsafe client.env until its permissions are fixed."
+  fi
 }
 
 # MANAGER=systemd only when this is Linux and a user manager answers (detected, never typed). The server chooses `http` hooks only for
@@ -503,6 +520,7 @@ detect_manager() {
 
 # QUERY=os=..&arch=..&claude=..&manager=..: the selected harnesses with their versions, 0 for one whose version cannot be read (the server then chooses the shim).
 build_query() {
+  fail_closed_note
   QUERY="os=$P_OS&arch=$P_ARCH"
   for bq_h in claude codex opencode; do
     wants "$bq_h" || continue
@@ -965,7 +983,7 @@ write_client_env() {
     if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
     if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
     we_closed=0
-    if fail_closed; then we_closed=1; printf 'HOOK_SHIM_FAIL=closed\n'; fi
+    if [ "$FAIL_OPEN" = 1 ]; then we_closed=1; printf 'HOOK_SHIM_FAIL=open\n'; elif fail_closed; then we_closed=1; printf 'HOOK_SHIM_FAIL=closed\n'; fi
     if [ -f "$CLIENT_ENV" ]; then
       while IFS= read -r we_line || [ -n "$we_line" ]; do
         case $we_line in

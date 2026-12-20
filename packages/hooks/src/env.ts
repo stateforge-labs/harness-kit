@@ -211,7 +211,7 @@ export function parseClientEnv(text: string): Record<string, string> {
   return out;
 }
 
-/** The process environment with the client config file under it: a set process variable wins; an unsafe or missing file adds nothing. */
+/** The process environment with the client config file under it: a set process variable wins (except that `HOOK_SHIM_FAIL=closed` in either source closes); an unsafe or missing file adds nothing. */
 export function withClientFile(source: EnvSource = processEnv()): EnvSource {
   const file = clientEnvPath(source);
   if (!clientFileIsSafe(file)) return source;
@@ -223,6 +223,8 @@ export function withClientFile(source: EnvSource = processEnv()): EnvSource {
   }
   const merged: Record<string, string | undefined> = { ...source };
   for (const [key, value] of Object.entries(values)) if (merged[key] === undefined) merged[key] = value;
+  // Fail-closed is the union of the two: a process value that is open, empty or junk never opens a client whose file says `closed`.
+  if (values[EnvVar.ShimFail] === FailMode.Closed) merged[EnvVar.ShimFail] = FailMode.Closed;
   return merged;
 }
 

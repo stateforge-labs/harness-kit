@@ -381,7 +381,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
     expect(JSON.parse(p.stdout.toString())).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
   }, 60_000);
 
-  test("E2: HOOK_SHIM_FAIL=closed only in the install's environment: the server is told, client.env keeps it, and a later run without it still asks for fail=closed; the environment wins over client.env", async () => {
+  test("E2: closed is the union of the environment and client.env; only --fail-open reopens, and it rewrites the line", async () => {
     const front = await startFront();
     const m = await machineFor(front);
     const r = await sh(installArgs(front, m, ["--apply"]), { ...m.env, HOOK_SHIM_FAIL: "closed" });
@@ -389,16 +389,64 @@ describe("e2e: the relay port must be held by this user's units before an http h
     expect(front.queries[0]).toContain("fail=closed");
     expect(clientEnv(m).match(/^HOOK_SHIM_FAIL=closed$/gm)).toHaveLength(1);
     expect(clientEnv(m)).not.toContain("HOOK_RELAY_HTTP");
-    // the next run has no HOOK_SHIM_FAIL at all: client.env decides
-    const again = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
-    expect(again.code).toBe(0);
+    const refresh = (env: Record<string, string>, extra: string[] = []) => sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply", ...extra], env);
+    const toolHooks = () => ["PreToolUse", "PostToolUse"].map((e) => handler(m, e).type);
+    // no variable at all: client.env decides
+    expect((await refresh(m.env)).code).toBe(0);
     expect(front.queries.at(-1)).toContain("fail=closed");
-    // an explicit value in the environment wins over client.env: open here, so no fail=closed and the line is left as it is
-    const open = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], { ...m.env, HOOK_SHIM_FAIL: "open" });
+    // an environment value that is open, junk or empty never opens a closed install: fail=closed is still sent, the hooks stay on the binary, a warning names the way out
+    for (const value of ["open", "0", ""]) {
+      const run = await refresh({ ...m.env, HOOK_SHIM_FAIL: value });
+      expect(run.code).toBe(0);
+      expect(front.queries.at(-1)).toContain("fail=closed");
+      expect(toolHooks()).toEqual(["command", "command"]);
+      expect(run.stderr).toContain("--fail-open");
+      expect(clientEnv(m).match(/^HOOK_SHIM_FAIL=closed$/gm)).toHaveLength(1);
+    }
+    // only the flag goes back to open: no fail=closed, the line is rewritten and the run says so, the tool hooks use http again
+    const open = await refresh({ ...m.env, HOOK_SHIM_FAIL: "open" }, ["--fail-open"]);
     expect(open.code).toBe(0);
+    expect(open.stdout).toContain("fail-open");
     expect(front.queries.at(-1)).not.toContain("fail=closed");
-    expect(clientEnv(m).match(/^HOOK_SHIM_FAIL=closed$/gm)).toHaveLength(1);
+    expect(clientEnv(m).match(/^HOOK_SHIM_FAIL=open$/gm)).toHaveLength(1);
+    expect(clientEnv(m)).not.toContain("HOOK_SHIM_FAIL=closed");
+    expect(toolHooks()).toEqual(["http", "http"]);
+    // and from then on a run without the flag stays open
+    expect((await refresh(m.env)).code).toBe(0);
+    expect(front.queries.at(-1)).not.toContain("fail=closed");
+  }, 180_000);
+
+  test("E3: a client.env that is not safe (group-writable) and says closed still closes the install, with a warning, and the rewritten file is safe", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    const file = join(m.confDir, "client.env");
+    writeFileSync(file, "HOOK_SHIM_FAIL=closed\n", { mode: 0o660 });
+    chmodSync(file, 0o660);
+    const r = await install(front, m);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain("not safe");
+    expect(front.queries[0]).toContain("fail=closed");
+    expect(handler(m, "PreToolUse").type).toBe("command");
+    expect(modeOf(file)).toBe(0o600);
+    expect(clientEnv(m)).toContain("HOOK_SHIM_FAIL=closed");
   }, 90_000);
+
+  for (const harness of ["claude", "codex"]) {
+    test(`E4 (${harness}): at hook run time an environment value of open does not open a client whose client.env says closed: with the agent dead the hook denies`, async () => {
+      const front = await startFront();
+      const m = await machineFor(front);
+      expect((await install(front, m)).code).toBe(0);
+      writeFileSync(join(m.confDir, "client.env"), `${clientEnv(m)}HOOK_SHIM_FAIL=closed\n`, { mode: 0o600 });
+      const bin = join(stateOf(m), "current", "bin", "harness-hooks");
+      for (const value of ["open", "", "yes"]) {
+        const env = { ...m.env, HOOK_URL: "http://127.0.0.1:9", HOOK_SHIM_FAIL: value };
+        const p = Bun.spawnSync([bin, "hook", harness, "PreToolUse"], { env, stdin: Buffer.from(JSON.stringify({ hook_event_name: "PreToolUse", session_id: "e4", tool_name: "Bash", tool_input: { command: "ls" } })), stdout: "pipe", stderr: "pipe" });
+        expect(p.exitCode).toBe(0);
+        expect(p.stdout.toString()).not.toBe("{}");
+        expect(JSON.stringify(JSON.parse(p.stdout.toString()))).toContain("deny");
+      }
+    }, 90_000);
+  }
 
   test("A: another uid takes the port after the units went down: the next SessionStart shows one notice (restart the sessions), replaces the key, records `other`, and the refresh switches to the binary with the units kept", async () => {
     const front = await startFront();
