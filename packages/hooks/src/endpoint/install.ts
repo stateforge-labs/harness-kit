@@ -182,6 +182,13 @@ function parseManifest(text: string): { version: string; meta: InstallMeta; entr
   return { version: `${version}+${serial}`, meta, entries };
 }
 
+/** The manifest without the files under `bin/<platform>/` (unchanged bytes when there are none). */
+function legacyManifest(bytes: Uint8Array): Uint8Array {
+  const doc = JSON.parse(new TextDecoder().decode(bytes)) as { files?: { platform?: unknown }[] };
+  if (!Array.isArray(doc.files) || !doc.files.some((f) => f.platform !== undefined)) return bytes;
+  return new TextEncoder().encode(`${JSON.stringify({ ...doc, files: doc.files.filter((f) => f.platform === undefined) }, null, 2)}\n`);
+}
+
 /**
  * Reads `dir`, checks every file against `manifest.json` and keeps the bytes in memory, so what is served is what was
  * checked. Client binaries (`bin/<platform>/...`) are the exception: they are hashed once with a streamed read and served from disk. Any problem (no directory, a bad manifest, a file that differs) gives `ok: false` with a reason; the caller
@@ -192,7 +199,10 @@ export async function loadInstallBundle(dir: string): Promise<InstallLoad> {
     const manifest = await readRegular(dir, MANIFEST);
     const { version, meta, entries } = parseManifest(new TextDecoder().decode(manifest));
     const files = new Map<string, InstallFile>();
-    files.set(MANIFEST, { bytes: manifest, size: manifest.byteLength, sha256: sha256Of(manifest), contentType: contentTypeOf(MANIFEST), cacheControl: CACHE_CONTROL });
+    // `manifest.json` is what the first release (and the bootstrap) fetch, with no query: it lists every file and downloads them all. They
+    // have no use for the compiled binaries, so that view leaves them out; a negotiating client asks for `manifest.txt` and gets its own.
+    const legacy = legacyManifest(manifest);
+    files.set(MANIFEST, { bytes: legacy, size: legacy.byteLength, sha256: sha256Of(legacy), contentType: contentTypeOf(MANIFEST), cacheControl: CACHE_CONTROL });
     for (const entry of entries) files.set(entry.path, await loadEntry(dir, entry));
     return { ok: true, bundle: { version, meta, files } };
   } catch (err) {

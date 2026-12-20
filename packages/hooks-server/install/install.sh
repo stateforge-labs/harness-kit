@@ -1348,7 +1348,20 @@ install_pass() {
   if wants codex; then wire_codex; fi
   if wants opencode; then wire_opencode; fi
   if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
+  if wants claude && [ "$REFRESH" = 1 ]; then refresh_claude_wiring; fi
   lock_release
+}
+
+# A refresh does not wire Claude, except for an install of the first release: its settings point at $STATE/current/claude-marketplace (shim
+# hooks). They move to the rendered marketplace with Codex, so the two harnesses are never on different versions.
+refresh_claude_wiring() {
+  rc_dir=$CLAUDE_DIR
+  [ -n "$rc_dir" ] || { [ -f "$STATE/claude-config-dir" ] && rc_dir=$(cat "$STATE/claude-config-dir"); } || true
+  [ -n "$rc_dir" ] && [ -f "$rc_dir/settings.json" ] && [ ! -L "$rc_dir/settings.json" ] || return 0
+  grep -qF "$STATE/current/claude-marketplace" "$rc_dir/settings.json" 2>/dev/null || return 0
+  CLAUDE_DIR=$rc_dir
+  wire_claude
+  CLAUDE_CHANGED=1
 }
 
 do_install() {
