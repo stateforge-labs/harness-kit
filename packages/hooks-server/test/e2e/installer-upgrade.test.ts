@@ -830,7 +830,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
     const oldPath = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
     const rendered = join(m.stateDir, "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
     const allowed: Kind[] = shimOk ? ["prebuilt", "shim"] : ["prebuilt"];
-    expect({ at, place: "old path", kind: allowed.includes(classify(m, oldPath)) ? "ok" : classify(m, oldPath) }).toEqual({ at, place: "old path", kind: "ok" });
+    expect({ at, place: "old path", kind: allowed.includes(classify(m, oldPath)) ? "ok" : `${classify(m, oldPath)}: ${existsSync(oldPath) ? readFileSync(oldPath, "utf8").slice(0, 300) : "missing"}` }).toEqual({ at, place: "old path", kind: "ok" });
     if (existsSync(rendered)) expect({ at, place: "rendered", kind: classify(m, rendered) }).toEqual({ at, place: "rendered", kind: "prebuilt" });
     const start = startClaude(claudeDir);
     expect({ at, loaded: start.loadedFrom !== undefined }).toEqual({ at, loaded: true });
@@ -844,6 +844,14 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
     prepare(): Promise<{ m: Machine; claudeDir: string; run: (env: Record<string, string>) => Promise<{ code: number }>; shimOk: () => boolean; cleanup?: () => void }>;
   }
 
+  // each serial's bundle is built once for the whole describe (a real bundle with the binary is ~40 MB)
+  const bundles = new Map<number, string>();
+  const bundleOf = (serial: number): string => {
+    let dir = bundles.get(serial);
+    if (dir === undefined) bundles.set(serial, (dir = bundleWithBinary(serial)));
+    return dir;
+  };
+
   async function g13Machine(upTo: number) {
     const front = await startFront();
     const m = makeMachine(["claude", "codex"]);
@@ -854,7 +862,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
     mkdirSync(claudeDir, { recursive: true });
     writeFileSync(join(claudeDir, "settings.json"), '{ "theme": "dark" }\n');
     for (let serial = 1; serial <= upTo; serial++) {
-      await front.plug(bundleWithBinary(serial));
+      await front.plug(bundleOf(serial));
       const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
       expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
     }
@@ -869,7 +877,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
         const { front, m, claudeDir, agent } = await g12Setup();
         startClaude(claudeDir);
         workingUserManager(m);
-        await front.plug(bundleWithBinary(2));
+        await front.plug(bundleOf(2));
         const g12Dir = readlinkSync(join(m.stateDir, "current"));
         return {
           m,
@@ -884,7 +892,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
     "G13 serial change": {
       async prepare() {
         const { front, m, claudeDir } = await g13Machine(1);
-        await front.plug(bundleWithBinary(2));
+        await front.plug(bundleOf(2));
         return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false };
       },
     },
@@ -899,8 +907,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
         const { front, m, claudeDir } = await g13Machine(2);
         const prev = join(m.stateDir, "versions", "1");
         // make version 1 look like one that was installed before the template was kept: its claude-marketplace is the pristine template again
-        const template = readFileSync(join(prev, "claude-template", "harness-hooks", "hooks", "hooks.json"));
-        writeFileSync(join(prev, "claude-marketplace", "harness-hooks", "hooks", "hooks.json"), template);
+        for (const file of [join("hooks", "hooks.json"), join(".claude-plugin", "plugin.json")]) writeFileSync(join(prev, "claude-marketplace", "harness-hooks", file), readFileSync(join(prev, "claude-template", "harness-hooks", file)));
         rmSync(join(prev, "claude-template"), { recursive: true });
         return { m, claudeDir, run: (env) => sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl, ...env }), shimOk: () => false };
       },
@@ -908,7 +915,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
     "--harness codex after a Claude install": {
       async prepare() {
         const { front, m, claudeDir } = await g13Machine(1);
-        await front.plug(bundleWithBinary(2));
+        await front.plug(bundleOf(2));
         return { m, claudeDir, run: (env) => sh(installArgs(front, m, ["--apply", "--harness", "codex"], INSTALL_SH), { ...m.env, ...env }), shimOk: () => false };
       },
     },
@@ -931,7 +938,8 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
         } finally {
           t.cleanup?.();
           // each boundary needs a fresh machine of ~200 MB: this one's home is removed now, so the run stays small (only inside this run's own temp directory)
-          if (t.m.home.startsWith(`${tmpdir()}/`)) rmSync(t.m.home, { recursive: true, force: true });
+          // a killed install leaves its staging (a ~100 MB binary) in the machine's TMPDIR: that goes too
+          for (const dir of [t.m.home, t.m.env.TMPDIR ?? ""]) if (dir.startsWith(`${tmpdir()}/`)) rmSync(dir, { recursive: true, force: true });
         }
       }
       expect(completed).toBe(true);

@@ -946,7 +946,15 @@ claude_template() {
 # swap the installer writes nothing more there, so a run that dies at any point leaves the old complete state or the new complete state (the rendered
 # marketplace is rendered once more after the swap: it is only changed file by file, by renames, and each state of it holds prebuilt commands).
 prepare_old_path() { # <version dir> <manifest.txt>
-  [ -d "$1/claude-marketplace/harness-hooks" ] || return 0
+  if [ ! -d "$1/claude-marketplace/harness-hooks" ]; then
+    # A bundle that was staged without Claude (--harness codex) has no claude-marketplace/. Claude may still have registered the old path before, so the
+    # directory is made from the rendered marketplace of an earlier run (a whole directory, moved in before the swap).
+    [ -d "$(rendered_dir)/claude-marketplace/harness-hooks" ] && [ -d "$STATE/current/claude-marketplace/harness-hooks" ] || return 0
+    po_cp=$1/claude-marketplace.new.$$
+    rm -rf "${po_cp:?}"
+    if cp -R "$(rendered_dir)/claude-marketplace" "$po_cp"; then mv "$po_cp" "$1/claude-marketplace" || rm -rf "${po_cp:?}"; else rm -rf "${po_cp:?}"; fi
+    return 0
+  fi
   po_hbin=$HBIN; po_hjs=$HJS
   if use_helper_of "$1"; then
     if [ ! -d "$1/claude-template" ]; then
@@ -960,7 +968,13 @@ prepare_old_path() { # <version dir> <manifest.txt>
     kill_point template-kept
     po_out=$TMP/prepared-marketplace
     rm -rf "${po_out:?}"
-    if js claude-render "$1/claude-template" "$po_out" "$STATE" "$M_VERSION" "$2" >/dev/null; then
+    if ! grep -q '^choice claude ' "$2" 2>/dev/null; then
+      # A run that does not select Claude has no Claude choices in its manifest: what this machine serves is the render that an earlier run made (it names
+      # `current/bin`, so it follows the new binary). With none yet, the directory keeps the bundle's template.
+      po_out=$(rendered_dir)/claude-marketplace
+      [ -d "$po_out/harness-hooks" ] || { HBIN=$po_hbin; HJS=$po_hjs; return 0; }
+      js claude-serve-old "$po_out" "$1/claude-marketplace" >/dev/null || warn "claude: cannot put the rendered hooks into $1/claude-marketplace"
+    elif js claude-render "$1/claude-template" "$po_out" "$STATE" "$M_VERSION" "$2" >/dev/null; then
       js claude-serve-old "$po_out" "$1/claude-marketplace" >/dev/null || warn "claude: cannot put the rendered hooks into $1/claude-marketplace"
     else
       warn "claude: cannot render the Claude marketplace ahead of the swap"
@@ -1456,8 +1470,12 @@ sync_tree() { # <from> <to>
   while IFS= read -r sy_p; do
     case $sy_p in claude-template/*) continue ;; esac
     if ! grep -qxF -- "$sy_p" "$TMP/sync.new"; then
-      rm -f "${2:?}/$sy_p"
-      case $sy_p in claude-marketplace/*) rm -f "${2:?}/claude-template/${sy_p#claude-marketplace/}" ;; esac
+      # The old registered path (claude-marketplace/) is never emptied by a sync: a file the new manifest no longer lists (Claude not selected) goes from the
+      # template copy only.
+      case $sy_p in
+        claude-marketplace/*) rm -f "${2:?}/claude-template/${sy_p#claude-marketplace/}" ;;
+        *) rm -f "${2:?}/$sy_p" ;;
+      esac
     fi
   done <"$TMP/sync.old"
   find "$2" -depth -type d -empty -exec rmdir {} + 2>/dev/null || true
