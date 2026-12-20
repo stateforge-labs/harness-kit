@@ -54,6 +54,19 @@ For the cold start:
 - The cold target (<= 150 ms, owner acceptance of 2026-12-18) is now measured without the login wait (supervisor, 2026-12-20, within the
   owner's approval of the 1 s wait): everything outside the wait stays <= 150 ms, and the wait itself is at most 1000 ms before the
   hook answers `{}`. Installs that fail closed keep today's rule. The tests report both numbers, with and without the wait.
+- Claude Code 2.1.353 loads a local marketplace plugin in place from the location it recorded, for one more session start after the
+  marketplace path in settings changes (measured in a sandbox, 2026-12-20). So the first release's registered path
+  (`$STATE/current/claude-marketplace`) serves the rendered prebuilt commands too, and it is never missing before `--uninstall`.
+- An install, refresh or rollback switches state in one order (supervisor, 2026-12-20):
+  - Before the `current` swap, the installer writes all of the new version directory and the Claude old path, rendered files
+    included.
+  - After the swap, it writes only files outside the version directory, each by an atomic per-file rename (a temp file in the same
+    directory). These files are the Codex hooks, the OpenCode loader, the Claude settings merge, the removal of old http entries,
+    client.env and the install record.
+  - Every mix of old and new files works. A run killed at any point leaves a state in which every harness runs only the prebuilt
+    command or the kept shim, and the next install ends in the complete new state.
+
+  The kill test proves this at each step. When a step cannot meet the rule, the step changes; the rule is not widened.
 
 ## Confirmation
 
