@@ -32,7 +32,6 @@ const LOCK_STALE_MS = 10_000;
 const AGENT_STOP_WAIT_MS = 30_000;
 const POLL_MS = 50;
 const SOCKET_PROBE_MS = 2_000;
-const STOP_REPLY_MS = 3_000;
 const REPLY_LIMIT = 16_384;
 const EXIT_NOT_LOGGED_IN = 3;
 const HOOK_TIMEOUT_S = 10;
@@ -269,7 +268,7 @@ async function agentStop(dir: string): Promise<void> {
   const reply = await new Promise<string>((resolve) => {
     let text = "";
     const c = createConnection(sock);
-    const timer = setTimeout(() => (c.destroy(), resolve(text)), STOP_REPLY_MS);
+    const timer = setTimeout(() => (c.destroy(), resolve(text)), AGENT_STOP_WAIT_MS);
     c.on("connect", () => c.write('{"op":"stop"}\n'));
     c.on("data", (chunk) => (text += chunk.toString("utf8")));
     c.on("close", () => (clearTimeout(timer), resolve(text)));
@@ -285,6 +284,7 @@ async function agentStop(dir: string): Promise<void> {
   const end = Date.now() + AGENT_STOP_WAIT_MS;
   if (typeof pid === "number" && Number.isInteger(pid) && pid > 1) {
     while (Date.now() < end && pidAlive(pid)) await sleep(POLL_MS);
+    if (pidAlive(pid)) process.stderr.write("the agent did not exit in time\n");
     return;
   }
   while (Date.now() < end && (await socketUp(sock))) await sleep(POLL_MS);
@@ -423,7 +423,10 @@ function claudeRender(argv: string[]): void {
   if (!isObject(hooksDoc) || !isObject(hooksDoc.hooks) || !isObject(pluginDoc)) return fail("the template is not a plugin");
   const transports = choicesFor(choicesFile as string, "claude");
   const claims = claimHeaders(spec as string);
-  const make = (event: string, transport: string): Json | undefined => {
+  const noHttp = keyFile === "-";
+  const make = (event: string, chosen: string): Json | undefined => {
+    // No relay key means no proof that the loopback port is ours (F1): an `http` choice becomes the binary, whatever the manifest says.
+    const transport = chosen === Transport.Http && noHttp ? Transport.Aot : chosen;
     if (!EVENT_NAME.test(event)) return fail(`the template has an event this script does not accept: ${event}`);
     // Exec form (`args`): Claude Code spawns the binary itself, without `sh -c` (the shell costs time on every hook).
     if (transport === Transport.Aot) return { type: "command", command: `${state}/current/bin/${NAME}`, args: ["hook", "claude", event], timeout: HOOK_TIMEOUT_S };
@@ -545,6 +548,8 @@ async function freePort(first: string, tries: string | undefined): Promise<void>
 // (Linux: the TCP tables; elsewhere `none`).
 async function portOwnerCommand(port: string): Promise<void> {
   const tables = process.platform === "linux" ? await readTcpTables() : [];
+  // No readable table is no answer (an `none` would be taken as "nobody listens"): the caller treats it as no proof.
+  if (process.platform === "linux" && tables.every((table) => table === "")) return fail("port-owner: cannot read the TCP tables");
   out(portOwner(tables, validPort(port)));
 }
 
@@ -562,6 +567,8 @@ function unitsRender(a: string[]): void {
   const files: Record<string, string> = {
     [`${prefix}-agent.socket`]: socketUnit("harness-hooks agent socket", `%t/${prefix}/${SOCKET_NAME}`, ["SocketMode=0600", "DirectoryMode=0700", "FileDescriptorName=agent"]),
     [service]: ["[Unit]", "Description=harness-hooks agent (holds the login, relays hooks)", "", "[Service]", `ExecStart=${binary} agent`, ""].join("\n"),
+    // Not the agent service itself: that one is started by every first connection and must always refresh. This one only decides, at user-manager start.
+    [`${prefix}-warm.service`]: ["[Unit]", "Description=harness-hooks: wake the agent at start-up when it was used lately", "After=sockets.target", "", "[Service]", "Type=oneshot", `ExecStart=${binary} warm`, "", "[Install]", "WantedBy=default.target", ""].join("\n"),
   };
   if (relay !== undefined) files[`${prefix}-relay.socket`] = socketUnit("harness-hooks relay socket (loopback)", `${LOOPBACK}:${relay}`, ["FileDescriptorName=relay"]);
   mkdirSync(outDir, { recursive: true, mode: DIR_MODE });

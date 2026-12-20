@@ -56,6 +56,8 @@ export interface FakeAuthentik {
   deviceOutcome: "approve" | "deny";
   /** The token endpoint waits this long before it answers a refresh_token grant (a refresh that is in flight). */
   refreshDelayMs: number;
+  /** The next this-many refresh_token grants answer 503 (a provider that is briefly down); then it answers as usual. */
+  refreshFailures: number;
   /** The token endpoint answers every POST with a 307 to this URL (a provider that redirects the token request). */
   tokenRedirectTo: string | undefined;
   /** The discovery document has no `issuer` field. */
@@ -232,6 +234,10 @@ export function startFakeAuthentik(options: FakeAuthentikOptions = {}): FakeAuth
       if (req.method === "POST" && url.pathname === TOKEN_PATH) {
         if (fake.tokenRedirectTo !== undefined) return new Response(null, { status: 307, headers: { location: fake.tokenRedirectTo } });
         if (params.grant_type === "refresh_token" && fake.refreshDelayMs > 0) await Bun.sleep(fake.refreshDelayMs);
+        if (params.grant_type === "refresh_token" && fake.refreshFailures > 0) {
+          fake.refreshFailures -= 1;
+          return new Response("unavailable", { status: 503 });
+        }
         return tokenEndpoint(params);
       }
       if (req.method === "GET" && url.pathname === AUTHORIZE_PATH) {
@@ -262,6 +268,7 @@ export function startFakeAuthentik(options: FakeAuthentikOptions = {}): FakeAuth
     slowDownAtPoll: options.slowDownAtPoll,
     deviceOutcome: options.deviceOutcome ?? "approve",
     refreshDelayMs: 0,
+    refreshFailures: 0,
     tokenRedirectTo: undefined,
     omitIssuer: false,
     requests,

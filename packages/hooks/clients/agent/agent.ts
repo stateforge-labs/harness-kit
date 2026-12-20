@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createConnection } from "node:net";
 import { parseHookRequest, postHook, type HookConfig, type HookRequest } from "./hook.ts";
 import { startRelay, type Relay, type RelayConfig, type RelayStatus } from "./relay.ts";
-import { FIRST_HOOK_WAIT_MS, HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LoginNeeded } from "./relay-constants.ts";
+import { FIRST_HOOK_BUDGET_MS, HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LATER_HOOK_BUDGET_MS, LoginNeeded } from "./relay-constants.ts";
 import { inheritedFds, checkUnixFd } from "./inherited.ts";
 import { listen, type Conn, type ConnHandler, type Listener } from "./listen.ts";
 import { clearLoginNeeded, loginNeededFile, recordLoginNeeded } from "./login-needed.ts";
@@ -12,6 +12,7 @@ import { accessClaims } from "./jwt.ts";
 import { discover, nowSeconds, refresh, tokenSetFrom, OidcError, type Discovery, type TokenSet } from "./oidc.ts";
 import { releaseLock, takeLock } from "./lock.ts";
 import { LISTEN_LOCK_NAME, prepareSocketDir, socketPath } from "./paths.ts";
+import { touchLastHook } from "./last-hook.ts";
 import { isSecureUrl, type AuthSettings } from "./settings.ts";
 import type { TokenStore } from "./store.ts";
 
@@ -20,6 +21,23 @@ export const REFRESH_MARGIN_S = 120;
 /** A token this close to its end is no longer handed out. */
 const USABLE_MARGIN_S = 5;
 const RETRY_AFTER_FAILURE_MS = 5000;
+/**
+ * Refresh ahead: while the agent runs, the access token is renewed in the background this long before it ends (minus up to AHEAD_JITTER_S),
+ * so a hook never waits on the token endpoint (about 340 ms p50, 570 ms p95) while the old token is valid. A failed try is repeated after
+ * AHEAD_BACKOFF_MS, doubling up to AHEAD_BACKOFF_MAX_MS, until the token ends; then the on-demand path of `ensure` applies.
+ */
+const AHEAD_MARGIN_S = 300;
+const AHEAD_JITTER_S = 30;
+const AHEAD_BACKOFF_MS = 5000;
+const AHEAD_BACKOFF_MAX_MS = 60_000;
+const MS_PER_S = 1000;
+/** The ahead timings can be shortened by a test (HOOK_TEST_SEAMS=1): margin and jitter in seconds, first backoff in ms. */
+function aheadTimings(): { marginS: number; jitterS: number; backoffMs: number } {
+  const env = process.env;
+  if (env.HOOK_TEST_SEAMS !== "1") return { marginS: AHEAD_MARGIN_S, jitterS: AHEAD_JITTER_S, backoffMs: AHEAD_BACKOFF_MS };
+  const num = (name: string, fallback: number): number => (/^\d{1,6}$/.test(env[name] ?? "") ? Number(env[name]) : fallback);
+  return { marginS: num("HOOK_AGENT_AHEAD_MARGIN_S", AHEAD_MARGIN_S), jitterS: num("HOOK_AGENT_AHEAD_JITTER_S", AHEAD_JITTER_S), backoffMs: num("HOOK_AGENT_AHEAD_BACKOFF_MS", AHEAD_BACKOFF_MS) };
+}
 const RELOAD_INTERVAL_MS = 2000;
 const REQUEST_LIMIT_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 5000;
@@ -77,10 +95,15 @@ class Agent {
   private storedToken: string | undefined;
   private saveFailureReported = false;
   private idle: ReturnType<typeof setTimeout> | undefined;
-  /** The start-up refresh while it runs (C9): a fail-open hook waits for it until FIRST_HOOK_WAIT_MS after it began. */
+  /** The refresh-ahead timer (unref'd: it never keeps the process alive) and how many tries in a row failed. */
+  private ahead: ReturnType<typeof setTimeout> | undefined;
+  private aheadFailures = 0;
+  private aheadClosed = false;
+  private readonly aheadTiming = aheadTimings();
+  /** The start-up refresh while it runs (C9): every hook that arrives meanwhile waits for it, within its own budget. */
   private warming: Promise<void> | undefined;
-  /** When the start-up refresh began: the fail-open wait of a first hook ends FIRST_HOOK_WAIT_MS after this. */
-  private warmingSince = 0;
+  /** When this process started (epoch ms): the budget of a hook that arrives in the first FIRST_HOOK_BUDGET_MS counts from here. */
+  private readonly processStart = performance.timeOrigin;
   /** Write the login-needed state when no login is stored (only an agent that was started to serve hooks; the login command's agent gets its tokens next). */
   private recordMissing = false;
   /** Why a login is needed, once the agent knows. */
@@ -100,7 +123,6 @@ class Agent {
   /** Starts loading the stored refresh token (once) and, when `refresh`, renewing from it at once. Every request waits for the load. */
   start(refresh: boolean): void {
     this.recordMissing = refresh;
-    this.warmingSince = Date.now();
     this.loading ??= this.loadStored();
     if (refresh) this.warming = this.ensure().then(() => undefined, () => undefined).finally(() => (this.warming = undefined));
   }
@@ -117,7 +139,13 @@ class Agent {
     void clearLoginNeeded(this.neededFile);
   }
 
-  /** "warming" when the start-up refresh is still running FIRST_HOOK_WAIT_MS after this hook arrived. */
+  /** The fail-open wait of a hook that arrives at `arrived` while the start-up refresh runs, in ms from now (never negative). */
+  private warmBudget(arrived: number): number {
+    const firstEnd = this.processStart + FIRST_HOOK_BUDGET_MS;
+    return Math.max(0, arrived <= firstEnd ? firstEnd - arrived : LATER_HOOK_BUDGET_MS);
+  }
+
+  /** "warming" when the start-up refresh is still running after `waitMs`. */
   private async firstHookWait(waitMs: number): Promise<"ready" | "warming"> {
     if (this.warming === undefined) return "ready";
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -194,6 +222,33 @@ class Agent {
 
   disarmIdle(): void {
     clearTimeout(this.idle);
+    this.aheadClosed = true;
+    clearTimeout(this.ahead);
+  }
+
+  /** Plans the next background refresh for the current access token (a jitter spreads many clients). */
+  private scheduleAhead(): void {
+    clearTimeout(this.ahead);
+    if (this.aheadClosed || this.access === undefined || this.refreshToken === undefined || this.dead) return;
+    const jitter = Math.random() * this.aheadTiming.jitterS;
+    const leftMs = Math.max(0, (this.access.exp - nowSeconds() - this.aheadTiming.marginS - jitter) * MS_PER_S);
+    this.armAhead(Math.max(leftMs, MS_PER_S));
+  }
+
+  private armAhead(ms: number): void {
+    this.ahead = setTimeout(() => void this.refreshAhead(), ms);
+    this.ahead.unref();
+  }
+
+  private async refreshAhead(): Promise<void> {
+    if (this.aheadClosed || this.dead || this.refreshToken === undefined) return;
+    this.inflight ??= this.renew().finally(() => (this.inflight = undefined));
+    await this.inflight;
+    // A renewed token has scheduled the next one. A failed try is repeated with backoff while the old token is still valid.
+    if (this.aheadClosed || this.dead || this.usable() === undefined) return;
+    if (this.access !== undefined && this.access.exp - nowSeconds() > this.aheadTiming.marginS) return;
+    this.armAhead(Math.min(AHEAD_BACKOFF_MAX_MS, this.aheadTiming.backoffMs * 2 ** this.aheadFailures));
+    this.aheadFailures += 1;
   }
 
   private usable(): Access | undefined {
@@ -220,6 +275,8 @@ class Agent {
       }
       this.access = { jwt: next.accessToken, exp: next.exp, user: next.user };
       this.failedAt = 0;
+      this.aheadFailures = 0;
+      this.scheduleAhead();
     } catch (error) {
       if (generation !== this.generation) return;
       this.failedAt = Date.now();
@@ -230,15 +287,16 @@ class Agent {
     }
   }
 
-  /** Makes the access token fresh when it has under 120 s left. Several callers share one refresh. */
+  /** Makes the access token fresh when it has under 120 s left: waits only when no valid token is left, else renews in the background. Several callers share one refresh. */
   async ensure(): Promise<Access | Reason> {
     await this.loading;
     if (this.refreshToken === undefined && this.access === undefined && Date.now() - this.reloadedAt > RELOAD_INTERVAL_MS) await this.loadStored();
     const fresh = (): boolean => this.access !== undefined && this.access.exp - nowSeconds() > REFRESH_MARGIN_S;
     if (!fresh() && this.refreshToken !== undefined && !this.dead && Date.now() - this.failedAt > RETRY_AFTER_FAILURE_MS) {
       this.inflight ??= this.renew().finally(() => (this.inflight = undefined));
-      await this.inflight;
-    } else if (this.inflight !== undefined) {
+      // A token that is still valid is served at once; the renewal goes on in the background (no hook waits on the token endpoint).
+      if (this.usable() === undefined) await this.inflight;
+    } else if (this.inflight !== undefined && this.usable() === undefined) {
       await this.inflight;
     }
     const usable = this.usable();
@@ -293,13 +351,14 @@ class Agent {
   /** Posts a hook to the hook server with a fresh token (one kept-alive connection). Never throws. */
   async forward(request: HookRequest): Promise<Record<string, unknown>> {
     this.armIdle();
+    touchLastHook();
     this.active += 1;
     try {
       if (!isSecureUrl(this.hookConfig.url)) return { ok: false, reason: HookReason.InsecureUrl };
-      // Fail open: `{}` after FIRST_HOOK_WAIT_MS. Fail closed: wait for the token up to the hook timeout (a deny must not be the answer to a start-up).
+      // Fail open: `{}` when this hook's own warming budget ends. Fail closed: wait for the token up to the hook timeout (a deny must not be the answer to a start-up).
       const arrived = Date.now();
       const deadline = arrived + this.hookConfig.timeoutMs;
-      if ((await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : Math.max(0, this.warmingSince + FIRST_HOOK_WAIT_MS - arrived))) === "warming") return { ok: false, reason: HookReason.Warming };
+      if ((await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : this.warmBudget(arrived))) === "warming") return { ok: false, reason: HookReason.Warming };
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), Math.max(0, deadline - Date.now()))));
       const got = await Promise.race([this.ensure(), late]);
@@ -343,6 +402,8 @@ class Agent {
     this.access = { jwt: tokens.accessToken, exp: tokens.exp, user: claims.user };
     this.dead = false;
     this.failedAt = 0;
+    this.aheadFailures = 0;
+    this.scheduleAhead();
     return { ok: true };
   }
 }
@@ -475,6 +536,8 @@ export async function runAgent(options: AgentOptions): Promise<number> {
     })();
   };
   const agent = new Agent(options.settings, options.store, options.idleS * 1000, shutdown, options.hook);
+  // Under socket activation the hook that started this process is already waiting: the refresh begins before anything else is set up.
+  if (activated) agent.start(options.refreshAtStart !== false);
 
   // Under the lock no other agent replaces the socket: a stale socket is removed only after a failed probe, and only here.
   try {
@@ -494,7 +557,7 @@ export async function runAgent(options: AgentOptions): Promise<number> {
       throw error;
     }
     // From here a request can arrive: it waits for the stored login to load, and the start-up refresh begins at once.
-    agent.start(options.refreshAtStart !== false);
+    if (!activated) agent.start(options.refreshAtStart !== false);
     if (!activated) {
       await chmod(path, SOCKET_MODE);
       inode = (await lstat(path)).ino;

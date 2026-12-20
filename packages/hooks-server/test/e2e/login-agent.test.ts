@@ -143,7 +143,15 @@ describe("the agent", () => {
     expect(fake.grants("refresh_token")).toHaveLength(0);
 
     fake.accessTtlS = 3600;
-    const answer = await box.ask({ op: "token" });
+    // The token is still valid: it is served at once and the renewal runs in the background (refresh ahead, R1).
+    const early = await box.ask({ op: "token" });
+    expect(early.ok).toBe(true);
+    expect(String(early.authorization)).toContain(firstAccess);
+    await eventually(async () => (fake.grants("refresh_token").length === 1 ? true : undefined));
+    const answer = await eventually(async () => {
+      const a = await box.ask({ op: "token" });
+      return String(a.authorization).includes(firstAccess) ? undefined : a;
+    });
     expect(answer.ok).toBe(true);
     expect(String(answer.authorization)).not.toContain(firstAccess);
     expect(fake.grants("refresh_token")).toHaveLength(1);
@@ -359,8 +367,11 @@ describe("token handling", () => {
     await deviceLogin();
     fake.accessTtlS = 3600;
     await box.ask({ op: "token" });
-    await box.ask({ op: "forget" });
-    await box.ask({ op: "token" });
+    await eventually(async () => (fake.grants("refresh_token").length >= 1 ? true : undefined));
+    for (let i = 0; i < 2; i++) {
+      await box.ask({ op: "forget" });
+      await box.ask({ op: "token" });
+    }
     await box.cli(["status"]);
 
     expect(fake.issued.refresh.length).toBeGreaterThanOrEqual(3);
@@ -622,8 +633,9 @@ describe("the refresh token the agent holds", () => {
     await writeFile(box.refreshFile, `${JSON.stringify({ issuer: fake.issuer, client_id: "mcp-gateway", refresh_token: rotatedElsewhere })}\n`, { mode: 0o600 });
     fake.accessTtlS = 3600;
     expect((await box.ask({ op: "token" })).ok).toBe(true);
+    await eventually(async () => (fake.grants("refresh_token").length >= 1 ? true : undefined));
     expect(fake.grants("refresh_token")[0]!.params.refresh_token).toBe(rotatedElsewhere);
-    expect(await refreshOf()).toBe(fake.issued.refresh[fake.issued.refresh.length - 1]!);
+    await eventually(async () => ((await refreshOf()) === fake.issued.refresh[fake.issued.refresh.length - 1]! ? true : undefined));
   });
 
   test.skipIf(process.getuid?.() === 0)("a failed store.save is reported once on stderr of the agent, and the agent keeps working with the rotated token", async () => {

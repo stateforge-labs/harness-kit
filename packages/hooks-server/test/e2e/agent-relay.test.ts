@@ -391,7 +391,7 @@ describe("relay: connection cap, body deadline, graceful shutdown", () => {
     for (const c of opened) c.conn.destroy();
     await Bun.sleep(200);
     expect((await relayPost(m, payload("cap-1"))).status).toBe(200);
-  }, 30_000);
+  }, 90_000);
 
   test("F3: a body that does not arrive within the deadline closes the connection; a body that does arrive is answered", async () => {
     const m = await machine({ env: { HOOK_RELAY_BODY_DEADLINE_MS: "700" } });

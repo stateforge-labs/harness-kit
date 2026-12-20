@@ -162,6 +162,41 @@ describe("e2e: the AOT binary, hook through the agent socket", () => {
     expect(seen[1]!.authorization).toBe("Bearer static-token");
   });
 
+  test("the relay check at SessionStart: its cost when this user holds the port (self) and when nobody does (none, first sighting and later)", async () => {
+    const { box, env } = await machine();
+    fakeAgent(box, { reply: { ok: true, status: 200, body: "{}" } });
+    const body = JSON.stringify(sessionStart("aot-relay-cost"));
+    const proc = mkdtempSync(join(tmpdir(), "hh-proc-"));
+    const head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+    const port = 24_567;
+    const row = `   0: 0100007F:${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 ${process.getuid?.() ?? 0}        0 1 1 0 100 0 0 10 0\n`;
+    const tables = (listening: boolean): void => {
+      writeFileSync(join(proc, "tcp"), head + (listening ? row : ""));
+      writeFileSync(join(proc, "tcp6"), head);
+    };
+    const stubs = mkdtempSync(join(tmpdir(), "hh-stub-"));
+    writeFileSync(join(stubs, "systemctl"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(stubs, "systemctl"), 0o755);
+    const withRelay = { ...env, PATH: `${stubs}:${env.PATH}`, HOOK_TEST_SEAMS: "1", HOOK_PROC_NET_DIR: proc, HOOK_RELAY_HTTP: "1", HOOK_RELAY_PORT: String(port), HOOK_RELAY_UNIT: "harness-hooks-relay.socket" };
+    const seenNone = join(env.XDG_STATE_HOME!, "harness-hooks", "relay-seen-none");
+    const N = 100;
+    const start = (e: Record<string, string>): Promise<Ran> => run(["hook", "claude", "SessionStart"], e, body);
+    const cases: Record<string, number[]> = { off: [], self: [], "none, first sighting": [], "none, later sighting": [] };
+    await start(env);
+    for (let i = 0; i < N; i++) {
+      tables(true);
+      cases.off!.push((await start(env)).ms);
+      cases.self!.push((await start(withRelay)).ms);
+      tables(false);
+      rmSync(seenNone, { force: true });
+      cases["none, first sighting"]!.push((await start(withRelay)).ms);
+      cases["none, later sighting"]!.push((await start(withRelay)).ms);
+    }
+    const q = (xs: number[], f: number): string => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * f))]!.toFixed(1);
+    for (const [name, xs] of Object.entries(cases)) console.log(`SessionStart relay check (${name}), n=${N}: p50 ${q(xs, 0.5)} ms, p95 ${q(xs, 0.95)} ms`);
+    expect(existsSync(seenNone)).toBe(true);
+  }, 120_000);
+
   test("warm latency guard: p50 of 20 runs through the agent socket is under 40 ms", async () => {
     const { box, env } = await machine();
     fakeAgent(box, { reply: { ok: true, status: 200, body: "{}" } });

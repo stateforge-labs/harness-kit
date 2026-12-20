@@ -7,7 +7,7 @@ export interface HookRequest {
   body: string;
   /** Claim headers only (`x-hook-*` with a safe value). */
   headers: Readonly<Record<string, string>>;
-  /** The caller fails closed (HOOK_SHIM_FAIL=closed): while the start-up refresh runs the hook waits for the token, not for FIRST_HOOK_WAIT_MS. */
+  /** The caller fails closed (HOOK_SHIM_FAIL=closed): while the start-up refresh runs the hook waits for the token up to the hook timeout, not for a warming budget. */
   failClosed?: boolean;
 }
 

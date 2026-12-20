@@ -48,6 +48,8 @@ export const EnvVar = {
   RelayPort: "HOOK_RELAY_PORT",
   /** `1` when a Claude hook posts the relay key to the loopback port (written by install.sh). */
   RelayHttp: "HOOK_RELAY_HTTP",
+  /** The relay socket unit the SessionStart check starts once when the port has no listener (install.sh writes it with HOOK_RELAY_HTTP). */
+  RelayUnit: "HOOK_RELAY_UNIT",
   RelayKeyFile: "HOOK_RELAY_KEY_FILE",
   RelayPeerCheck: "HOOK_RELAY_PEER_CHECK",
   RelayHeadDeadlineMs: "HOOK_RELAY_HEAD_DEADLINE_MS",
@@ -167,6 +169,8 @@ const CLIENT_ENV_KEYS: ReadonlySet<string> = new Set([
   EnvVar.AuthScope,
   EnvVar.RelayPort,
   EnvVar.RelayHttp,
+  EnvVar.RelayUnit,
+  EnvVar.ShimFail,
 ]);
 const CLIENT_ENV_DIR = "harness-hooks";
 const CLIENT_ENV_NAME = "client.env";

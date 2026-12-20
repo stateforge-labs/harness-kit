@@ -27,7 +27,7 @@ const root = join(tmpdir(), `hh-act-${crypto.randomUUID().slice(0, 8)}`);
 const binary = join(root, "harness-hooks");
 let server: RunningServer;
 let front: ReturnType<typeof Bun.serve>;
-const seen: { path: string; authorization: string | null }[] = [];
+const seen: { path: string; authorization: string | null; session?: string }[] = [];
 
 beforeAll(async () => {
   if (Bun.which(ACTIVATE) === null) {
@@ -41,8 +41,15 @@ beforeAll(async () => {
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
-      seen.push({ path: url.pathname, authorization: req.headers.get("authorization") });
-      return await fetch(`${server.base}${url.pathname}`, { method: req.method, headers: { "content-type": "application/json" }, body: await req.text() });
+      const text = await req.text();
+      let session: string | undefined;
+      try {
+        session = (JSON.parse(text) as { session_id?: string }).session_id;
+      } catch {
+        session = undefined;
+      }
+      seen.push({ path: url.pathname, authorization: req.headers.get("authorization"), session });
+      return await fetch(`${server.base}${url.pathname}`, { method: req.method, headers: { "content-type": "application/json" }, body: text });
     },
   });
 }, 120_000);
@@ -533,7 +540,7 @@ describe("the agent's login when the OS starts it (C9)", () => {
     return { reason: text.split(" ")[0]!, mode: (await stat(path)).mode & 0o777 };
   };
 
-  test("a slow token endpoint: the first hook gets {} within FIRST_HOOK_WAIT_MS of the refresh start (no notice) while the refresh goes on; the next one is forwarded with the token", async () => {
+  test("a slow token endpoint: the first hook gets {} within its warming budget (no notice) while the refresh goes on; the next one is forwarded with the token", async () => {
     const r = await rig();
     r.fake.refreshDelayMs = 700;
     const agent = await r.box.startCli(["agent"]);
@@ -802,3 +809,306 @@ async function timedStop(r: Rig): Promise<number> {
   }
   return performance.now() - t0;
 }
+
+// Warming (C9 as built): every hook that arrives while the start-up refresh runs waits for it within its own budget. SessionStart is the binary
+// (a command hook: process start included in its time), the tool events are Claude http hooks to the relay. All times are end to end, from
+// before the connect or the spawn.
+describe("warming: hooks during the start-up refresh, by token endpoint delay", () => {
+  const DELAYS = [0, 60, 150, 306, 341, 570, 634];
+  const END_TO_END_MS = 150;
+  const rows: string[] = [];
+  afterAll(() => console.log(`WARMING TABLE (delay ms | scenario | hook: end-to-end ms, answer)\n${rows.join("\n")}`));
+
+  interface Outcome {
+    name: string;
+    ms: number;
+    endAt: number;
+    real: boolean;
+  }
+  const sessionStartBody = (session: string): string => JSON.stringify(variant(fixture("claude", "SessionStart"), {}, session));
+  async function aotSessionStart(r: Rig, session: string, t0: number): Promise<Outcome> {
+    const start = performance.now();
+    const proc = Bun.spawn([binary, "hook", "claude", "SessionStart"], { env: r.box.env, stdin: new Blob([sessionStartBody(session)]), stdout: "pipe", stderr: "pipe" });
+    await new Response(proc.stdout).text();
+    await proc.exited;
+    const end = performance.now();
+    return { name: "SessionStart(aot)", ms: end - start, endAt: end - t0, real: seen.some((x) => x.session === session) };
+  }
+  async function httpTool(r: Rig, session: string, t0: number, name: string): Promise<Outcome> {
+    const start = performance.now();
+    const res = await relayPost(r, session);
+    await res.text();
+    const end = performance.now();
+    return { name, ms: end - start, endAt: end - t0, real: seen.some((x) => x.session === session) };
+  }
+  /** When no hook of the scenario got the real answer: one probe hook every 40 ms until one does (each waits at most its own budget). */
+  async function firstRealAt(r: Rig, outcomes: Outcome[], t0: number, tag: string): Promise<number> {
+    const done = outcomes.filter((o) => o.real).map((o) => o.endAt);
+    if (done.length > 0) return Math.min(...done);
+    for (let i = 0; i < 60; i++) {
+      // a probe that meets a reset keep-alive connection (the host is busy) is sent again: only its answer matters here
+      const probe = await httpTool(r, `${tag}-probe-${i}`, t0, "probe").catch(() => httpTool(r, `${tag}-probe-${i}r`, t0, "probe"));
+      if (probe.real) return probe.endAt;
+      await Bun.sleep(40);
+    }
+    return Number.POSITIVE_INFINITY;
+  }
+  const line = (delay: number, scenario: string, outcomes: Outcome[], firstReal: number): string =>
+    `${delay} | ${scenario} | ${outcomes.map((o) => `${o.name}: ${o.ms.toFixed(0)} ms ${o.real ? "real" : "{}"}`).join("; ")} | ${outcomes.filter((o) => !o.real).length} of ${outcomes.length} answered {} | first real answer ${firstReal.toFixed(0)} ms after activation`;
+
+  for (const delay of DELAYS) {
+    test(`token endpoint ${delay} ms, (a) SessionStart alone: end to end <= ${END_TO_END_MS} ms`, async () => {
+      const r = await rig();
+      r.fake.refreshDelayMs = delay;
+      await activator(r, [binary, "agent"]);
+      const t0 = performance.now();
+      const out = [await aotSessionStart(r, `wa-${delay}`, t0)];
+      rows.push(line(delay, "a", out, await firstRealAt(r, out, t0, `wa-${delay}`)));
+      for (const o of out) expect(o.ms).toBeLessThan(END_TO_END_MS);
+      if (delay === 0) expect(out[0]!.real).toBe(true);
+      if (delay >= 570) expect(out[0]!.real).toBe(false);
+    });
+
+    test(`token endpoint ${delay} ms, (b) SessionStart plus 3 parallel PreToolUse 0-50 ms after it: every hook end to end <= ${END_TO_END_MS} ms`, async () => {
+      const r = await rig();
+      r.fake.refreshDelayMs = delay;
+      await activator(r, [binary, "agent"]);
+      const t0 = performance.now();
+      const all: Promise<Outcome>[] = [aotSessionStart(r, `wb-${delay}`, t0)];
+      for (const [i, offset] of [0, 25, 50].entries()) {
+        all.push(Bun.sleep(offset).then(() => httpTool(r, `wb-${delay}-${i}`, t0, `PreToolUse#${i}(+${offset})`)));
+      }
+      const out = await Promise.all(all);
+      rows.push(line(delay, "b", out, await firstRealAt(r, out, t0, `wb-${delay}`)));
+      for (const o of out) expect(o.ms).toBeLessThan(END_TO_END_MS);
+      if (delay === 0) for (const o of out) expect(o.real).toBe(true);
+      // a hook that was answered {} does not poison the next one: once the refresh is done every hook gets the token
+      await eventually(async () => (r.fake.grants("refresh_token").length >= 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
+      const after = await relayPost(r, `wb-${delay}-after`);
+      await after.text();
+      expect(seen.some((x) => x.session === `wb-${delay}-after`)).toBe(true);
+    });
+  }
+
+  test("a 60 ms token endpoint: the activating hook gets the real answer (a fixed 30 ms wait from the refresh start answered {} although the token was on its way)", async () => {
+    const r = await rig();
+    r.fake.refreshDelayMs = 60;
+    await activator(r, [binary, "agent"]);
+    const t0 = performance.now();
+    const o = await aotSessionStart(r, "w60", t0);
+    expect(o.real).toBe(true);
+    expect(o.ms).toBeLessThan(END_TO_END_MS);
+  });
+});
+
+// N8: an agent whose `stop` reply comes late (busy with a refresh) is still waited for, and logout does not clear the store while that agent runs.
+describe("stopping an agent whose stop reply is late (N8)", () => {
+  /** Stands in for the agent: answers `stop` after `replyMs` with the pid of a process that lives for `liveS` seconds. */
+  async function slowAgent(r: Rig, replyMs: number, liveS: number): Promise<void> {
+    mkdirSync(r.box.socketDir, { recursive: true, mode: 0o700 });
+    chmodSync(r.box.socketDir, 0o700);
+    const child = Bun.spawn(["sleep", String(liveS)], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+    procs.push(child);
+    const listener = Bun.listen({
+      unix: r.box.socket,
+      socket: {
+        data(socket) {
+          setTimeout(() => {
+            socket.write(`${JSON.stringify({ ok: true, pid: child.pid })}\n`);
+            socket.end();
+          }, replyMs);
+        },
+        open() {},
+      },
+    });
+    procs.push({ kill: () => listener.stop(true) });
+  }
+  const tokenFile = (r: Rig): string => join(r.box.configDir, "refresh-token");
+
+  test("a reply after 6.5 s (the old bound was 5 s) and an agent that lives 2 s more: logout waits, and the store is cleared only after that process is gone", async () => {
+    const r = await rig();
+    expect((await readFile(tokenFile(r), "utf8")).length).toBeGreaterThan(0);
+    await slowAgent(r, 6500, 9);
+    const t0 = performance.now();
+    const logout = r.box.cli(["logout"]);
+    await Bun.sleep(3000);
+    expect((await readFile(tokenFile(r), "utf8")).length).toBeGreaterThan(0);
+    const out = await logout;
+    const ms = performance.now() - t0;
+    expect(out.code).toBe(0);
+    expect(ms).toBeGreaterThan(8500);
+    expect(await readFile(tokenFile(r), "utf8").catch(() => "")).toBe("");
+  }, 60_000);
+
+  test("an agent that never exits: logout gives up after the bound, says so, and keeps the login", async () => {
+    const r = await rig();
+    await slowAgent(r, 100, 120);
+    const out = await r.box.cli(["logout"]);
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain("the agent is still running");
+    expect((await readFile(tokenFile(r), "utf8")).length).toBeGreaterThan(0);
+  }, 90_000);
+});
+
+// R1: the agent renews the access token in the background before it ends, so no hook waits on the token endpoint while the old token is valid.
+describe("refresh ahead (R1)", () => {
+  const SEAMS = { HOOK_TEST_SEAMS: "1", HOOK_AGENT_AHEAD_JITTER_S: "0" };
+  const WARM_BUDGET_MS = 110;
+  async function firstToken(r: Rig): Promise<string> {
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    // No request to the agent here: with a token under 120 s every request would start a renewal of its own.
+    await eventually(async () => (r.fake.grants("refresh_token").length >= 1 ? true : undefined));
+    await Bun.sleep(300);
+    return r.fake.issued.access.at(-1)!;
+  }
+  const timedHook = async (r: Rig, session: string): Promise<number> => {
+    const t0 = performance.now();
+    const res = await relayPost(r, session);
+    await res.text();
+    return performance.now() - t0;
+  };
+
+  test("a hook that finds less than 120 s left is answered at once with the valid token while the renewal (340 ms endpoint) runs in the background", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "0" } });
+    r.fake.accessTtlS = 100;
+    const token = await firstToken(r);
+    r.fake.refreshDelayMs = 340;
+    const ms = await timedHook(r, "ahead-1");
+    expect(ms).toBeLessThan(WARM_BUDGET_MS);
+    expect(seen.at(-1)!.authorization).toBe(`Bearer ${token}`);
+    // the renewal ran meanwhile
+    await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined));
+    // the answer of the renewal is stored: the next hook is forwarded at once, again with no wait
+    const before = seen.length;
+    expect(await timedHook(r, "ahead-2")).toBeLessThan(WARM_BUDGET_MS);
+    expect(seen.length).toBe(before + 1);
+  }, 60_000);
+
+  test("the timer renews before the token ends with no hook at all", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "4" } });
+    r.fake.accessTtlS = 8;
+    await firstToken(r);
+    r.fake.refreshDelayMs = 340;
+    const t0 = performance.now();
+    await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined), 12_000);
+    const at = performance.now() - t0;
+    expect(at).toBeGreaterThan(2500);
+    expect(at).toBeLessThan(8000);
+  }, 60_000);
+
+  test("a failed background refresh is retried with backoff, and a hook meanwhile still gets the valid token", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "8", HOOK_AGENT_AHEAD_BACKOFF_MS: "400" } });
+    r.fake.accessTtlS = 14;
+    const token = await firstToken(r);
+    r.fake.refreshFailures = 2;
+    // the timer fires after about 6 s: two 503 answers, then the third try succeeds (after 400 and 800 ms)
+    await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined), 12_000);
+    const ms = await timedHook(r, "retry-1");
+    expect(ms).toBeLessThan(WARM_BUDGET_MS);
+    expect(seen.at(-1)!.authorization).toBe(`Bearer ${token}`);
+    await eventually(async () => (r.fake.grants("refresh_token").length === 4 ? true : undefined), 10_000);
+  }, 60_000);
+
+  test("after the token ended during a long gap the on-demand path applies as before: the hook waits for the renewal (measured)", async () => {
+    // the token is handed out until 5 s before its end: 8 s of life, the timer at 2 s, failures until 3 s
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "6", HOOK_AGENT_AHEAD_BACKOFF_MS: "300" } });
+    r.fake.accessTtlS = 8;
+    await firstToken(r);
+    r.fake.refreshFailures = 1000;
+    await Bun.sleep(10_000);
+    r.fake.refreshFailures = 0;
+    r.fake.refreshDelayMs = 340;
+    const ms = await timedHook(r, "gap-1");
+    console.log(`R1 hook after the token ended: ${ms.toFixed(0)} ms`);
+    expect(ms).toBeGreaterThan(300);
+    expect(seen.at(-1)!.session).toBe("gap-1");
+    expect(seen.at(-1)!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
+  }, 60_000);
+});
+
+// R2: a unit that starts with the user manager runs `harness-hooks warm`: it wakes the agent through its socket only when a hook came in during the last 7 days.
+describe("start-up of the user manager (R2): harness-hooks warm", () => {
+  const lastHook = (r: Rig): string => join(r.box.root, "state", "harness-hooks", "last-hook");
+  const setLastHook = (r: Rig, ageS: number): void => {
+    mkdirSync(join(r.box.root, "state", "harness-hooks"), { recursive: true, mode: 0o700 });
+    writeFileSync(lastHook(r), `${Math.floor(Date.now() / 1000) - ageS}\n`, { mode: 0o600 });
+  };
+  const warm = async (r: Rig): Promise<{ code: number; ms: number }> => {
+    const t0 = performance.now();
+    const proc = Bun.spawn([binary, "warm"], { env: r.box.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    await new Response(proc.stdout).text();
+    return { code: await proc.exited, ms: performance.now() - t0 };
+  };
+
+  test("a hook yesterday: warm wakes the activated agent, which refreshes the login at once", async () => {
+    const r = await rig();
+    await activator(r, [binary, "agent"]);
+    setLastHook(r, 86_400);
+    expect((await warm(r)).code).toBe(0);
+    await eventually(async () => (r.fake.grants("refresh_token").length === 1 ? true : undefined));
+  });
+
+  test("no hook for 8 days, or none ever: warm starts nothing and the login is left alone", async () => {
+    const r = await rig();
+    await activator(r, [binary, "agent"]);
+    expect((await warm(r)).code).toBe(0);
+    setLastHook(r, 8 * 86_400);
+    expect((await warm(r)).code).toBe(0);
+    await Bun.sleep(1500);
+    expect(r.fake.grants("refresh_token")).toHaveLength(0);
+    // a hook then still starts the agent and refreshes, as before
+    expect((await relayPost(r, "late-1")).status).toBe(200);
+    expect(r.fake.grants("refresh_token")).toHaveLength(1);
+  });
+
+  test("no login yet: the agent records login-needed once and is stopped again; the sockets stay", async () => {
+    const r = await rig({ login: false });
+    await activator(r, [binary, "agent"]);
+    setLastHook(r, 60);
+    expect((await warm(r)).code).toBe(0);
+    await eventually(async () => ((await readFile(loginNeededPath(r), "utf8").catch(() => "")).startsWith("not_logged_in ") ? true : undefined));
+    await Bun.sleep(500);
+    expect(r.fake.grants("refresh_token")).toHaveLength(0);
+  });
+
+  test("a real hook records the time, mode 0600, at most once a minute", async () => {
+    const r = await rig();
+    await activator(r, [binary, "agent"]);
+    expect((await relayPost(r, "lh-1")).status).toBe(200);
+    await eventually(async () => ((await stat(lastHook(r)).catch(() => undefined)) === undefined ? undefined : true));
+    expect((await stat(lastHook(r))).mode & 0o777).toBe(0o600);
+    const first = await readFile(lastHook(r), "utf8");
+    expect(first).toMatch(/^\d{10}\n$/);
+    await Bun.sleep(1200);
+    expect((await relayPost(r, "lh-2")).status).toBe(200);
+    await Bun.sleep(300);
+    expect(await readFile(lastHook(r), "utf8")).toBe(first);
+  });
+});
+
+// Memory of an idle agent (the compiled binary running `agent`): input to the owner's choice of starting it at user-manager start.
+describe("memory of an idle agent", () => {
+  const smaps = (pid: number): { rssKb: number; pssKb: number } => {
+    const text = readFileSync(`/proc/${pid}/smaps_rollup`, "utf8");
+    const field = (name: string): number => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(text)?.[1] ?? Number.NaN);
+    return { rssKb: field("Rss"), pssKb: field("Pss") };
+  };
+  test("RSS and PSS at start, after one refresh and after 50 hooks", async () => {
+    const r = await rig();
+    const proc = Bun.spawn([binary, "agent"], { env: r.box.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    procs.push(proc);
+    await eventually(async () => ((await r.box.agentUp()) ? true : undefined));
+    await Bun.sleep(300);
+    const start = smaps(proc.pid);
+    await eventually(async () => (r.fake.grants("refresh_token").length === 1 && (await r.box.ask({ op: "token" })).ok === true ? true : undefined));
+    await Bun.sleep(300);
+    const refreshed = smaps(proc.pid);
+    for (let i = 0; i < 50; i++) expect((await relayPost(r, `mem-${i}`)).status).toBe(200);
+    await Bun.sleep(300);
+    const hooks = smaps(proc.pid);
+    const mb = (kb: number): string => (kb / 1024).toFixed(1);
+    console.log(`AGENT MEMORY (MB) rss/pss: start ${mb(start.rssKb)}/${mb(start.pssKb)}; after one refresh ${mb(refreshed.rssKb)}/${mb(refreshed.pssKb)}; after 50 hooks ${mb(hooks.rssKb)}/${mb(hooks.pssKb)}`);
+    expect(hooks.pssKb).toBeLessThan(200 * 1024);
+  }, 60_000);
+});

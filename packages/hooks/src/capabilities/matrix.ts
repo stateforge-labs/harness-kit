@@ -51,6 +51,8 @@ export interface ChooseInput {
   platform: string | null;
   /** `http` hooks need the user manager to hold the relay port (contract C5); without it Claude's tool events use the binary. */
   activation: Activation;
+  /** The client fails closed (HOOK_SHIM_FAIL=closed): Claude treats a refused or 403 `http` hook as non-blocking, so no event uses `http`. */
+  failClosed?: boolean;
   versions: Partial<Record<HarnessName, string>>;
 }
 
@@ -204,20 +206,20 @@ export function choose(input: ChooseInput): Record<string, Chosen> {
     const events: Record<string, Choice> = {};
     for (const event of EVENTS[harness]) {
       const found = MATRIX.find(
-        (r) => r.harness === harness && r.events.includes(event) && compareVersions(version, r.minVersion) >= 0 && (input.platform !== null || !NEEDS_BINARY.has(r.transport)) && (r.transport !== Transport.Http || input.activation === Activation.Systemd),
+        (r) => r.harness === harness && r.events.includes(event) && compareVersions(version, r.minVersion) >= 0 && (input.platform !== null || !NEEDS_BINARY.has(r.transport)) && (r.transport !== Transport.Http || (input.activation === Activation.Systemd && input.failClosed !== true)),
       );
       const preferred = MATRIX.find((r) => r.harness === harness && r.events.includes(event));
-      if (found !== undefined && preferred !== undefined) events[event] = { transport: found.transport, row: found.id, reason: reasonOf(found, preferred, version, input.platform, input.activation) };
+      if (found !== undefined && preferred !== undefined) events[event] = { transport: found.transport, row: found.id, reason: reasonOf(found, preferred, version, input.platform, input.activation, input.failClosed === true) };
     }
     out[harness] = { version, events };
   }
   return out;
 }
 
-function reasonOf(found: CapabilityRow, preferred: CapabilityRow, version: string, platform: string | null, activation: Activation): string {
+function reasonOf(found: CapabilityRow, preferred: CapabilityRow, version: string, platform: string | null, activation: Activation, failClosed: boolean): string {
   const base = `${found.id}, checked on ${found.checkedVersion}, ${found.source.url} (${found.source.accessed})`;
   if (found === preferred) return `${version} >= ${found.minVersion}; ${base}`;
-  const why = compareVersions(version, preferred.minVersion) < 0 ? `${version} is older than ${preferred.id} (${preferred.minVersion})` : platform === null ? `no client binary for platform ${platform ?? "none"}` : `${preferred.id} needs the user manager to hold the relay port (activation ${activation})`;
+  const why = compareVersions(version, preferred.minVersion) < 0 ? `${version} is older than ${preferred.id} (${preferred.minVersion})` : platform === null ? `no client binary for platform ${platform ?? "none"}` : failClosed ? `${preferred.id} cannot fail closed (a refused or rejected http hook does not block); the client asked for fail=closed` : `${preferred.id} needs the user manager to hold the relay port (activation ${activation})`;
   return `${why}; ${base}`;
 }
 

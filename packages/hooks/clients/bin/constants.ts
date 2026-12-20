@@ -4,12 +4,13 @@ export const Command = {
   Login: "login",
   Logout: "logout",
   Status: "status",
+  Warm: "warm",
   InstallHelper: "install-helper",
   Version: "version",
 } as const;
 
 /** The commands that run the G12 CLI. */
-export const CLI_COMMANDS: ReadonlySet<string> = new Set([Command.Agent, Command.Login, Command.Logout, Command.Status]);
+export const CLI_COMMANDS: ReadonlySet<string> = new Set([Command.Agent, Command.Login, Command.Logout, Command.Status, Command.Warm]);
 
 export const PRODUCT = "harness-hooks";
 export const OP_HOOK = "hook";
