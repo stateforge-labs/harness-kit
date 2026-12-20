@@ -127,8 +127,12 @@ function parseAnswer(text: string): string {
   return trimmed;
 }
 
+/** How long the agent made this hook wait for the login (its `waited_ms`); the test seam below prints it. */
+let waitedMs: number | undefined;
+
 /** The answer text from an agent reply, or the reason it is not one. A reply of `undefined` means "go direct". */
 function fromReply(reply: Reply): string | undefined {
+  if (reply.status === ReplyStatus.Reply && typeof reply.value.waited_ms === "number") waitedMs = reply.value.waited_ms;
   if (reply.status === ReplyStatus.Late) throw new HookFailure("timeout");
   if (reply.status !== ReplyStatus.Reply) return undefined;
   const { ok, status, body, reason, definitive } = reply.value;
@@ -141,7 +145,7 @@ function fromReply(reply: Reply): string | undefined {
   throw new HookFailure(`agent: ${why}`, NOTICE_REASONS.has(why) ? noLoginNotice({ reason: why, ...(definitive === true ? { definitive: true } : {}) }) : undefined);
 }
 
-/** The agent relays the hook: socket op `hook`, the agent being started when it is down. `undefined`: ask the server directly. */
+/** The agent forwards the hook: socket op `hook`, the agent being started when it is down. `undefined`: ask the server directly. */
 async function viaAgent(harness: string, body: string, env: ShimEnv, agent: AgentSettings, deadline: number): Promise<string | undefined> {
   if (!agent.secureUrl) throw new HookFailure("the hook URL is not https", noLoginNotice({ reason: AGENT.ReasonInsecureUrl }));
   if (!ensureDir(agent.dir)) return undefined;
@@ -153,8 +157,8 @@ async function viaAgent(harness: string, body: string, env: ShimEnv, agent: Agen
 }
 
 async function forward(harness: string, body: string, env: ShimEnv, agent: AgentSettings, deadline: number): Promise<string> {
-  const relayed = agent.enabled ? await viaAgent(harness, body, env, agent, deadline) : undefined;
-  if (relayed !== undefined) return relayed;
+  const answered = agent.enabled ? await viaAgent(harness, body, env, agent, deadline) : undefined;
+  if (answered !== undefined) return answered;
   const { directHook } = await import("./direct.ts");
   return directHook(harness, body, env, agent, deadline);
 }
@@ -188,30 +192,21 @@ async function announce(harness: string, body: string, out: string, agent: Agent
   }
 }
 
-/** The relay notice (see relay-watch.ts) added to an answer as `systemMessage`; the answer when there is none or it is late. */
-async function withRelayNotice(out: string, watch: Promise<string | undefined> | undefined, deadline: number): Promise<string> {
-  if (watch === undefined) return out;
-  const notice = await Promise.race([watch, sleep(Math.max(0, deadline - Date.now())).then((): undefined => undefined)]);
-  if (notice === undefined) return out;
-  try {
-    const answer: unknown = JSON.parse(out);
-    if (!isObject(answer)) return out;
-    const before = typeof answer.systemMessage === "string" && answer.systemMessage !== "" ? `${answer.systemMessage}\n` : "";
-    return JSON.stringify({ ...answer, systemMessage: `${before}${notice}` });
-  } catch {
-    return out;
-  }
-}
-
 /**
  * Runs one hook: stdin payload -> the answer text. Never throws, never takes longer than the deadline (the stdin read is inside it:
  * a harness that leaves stdin open gets the fallback answer, not a hang).
  */
 export async function runHook(harness: string, event?: string): Promise<string> {
+  const out = await runHookInner(harness, event);
+  // Test seam (HOOK_TEST_SEAMS=1): one stderr line says how long the agent made this hook wait for the login (contract C9).
+  if (process.env.HOOK_TEST_SEAMS === "1") await Bun.write(Bun.stderr, `harness-hooks hook: login wait ${waitedMs ?? 0} ms\n`);
+  return out;
+}
+
+async function runHookInner(harness: string, event?: string): Promise<string> {
   let body = "";
   let env: ShimEnv | undefined;
   let agent: AgentSettings | undefined;
-  let watch: Promise<string | undefined> | undefined;
   let deadline = Date.now();
   try {
     const shim = shimEnv();
@@ -225,13 +220,10 @@ export async function runHook(harness: string, event?: string): Promise<string> 
     expired.catch(() => undefined);
     const answer = (async (): Promise<string> => {
       body = await Bun.stdin.text();
-      if (harness === FAIL_CLOSED_HARNESSES.claude && event === SESSION_START) {
-        watch = import("./relay-watch.ts").then((m) => m.watchRelay(body, settings)).catch((): undefined => undefined);
-      }
       return forward(harness, body, shim, settings, deadline);
     })();
     answer.catch(() => undefined);
-    return await withRelayNotice(await Promise.race([answer, expired]), watch, deadline);
+    return await Promise.race([answer, expired]);
   } catch (err) {
     dropHeldLocks();
     env ??= (() => { try { return shimEnv(); } catch { return undefined; } })();
@@ -239,7 +231,6 @@ export async function runHook(harness: string, event?: string): Promise<string> 
     const refuse = body === "" && event ? JSON.stringify({ hook_event_name: event }) : body;
     let out = await fallback(harness, refuse, env).catch(() => EMPTY_ANSWER);
     if (err instanceof HookFailure && err.notice && agent) out = await announce(harness, body, out, agent, err.notice).catch(() => out);
-    out = await withRelayNotice(out, watch, deadline).catch(() => out);
     if (env?.debug) await Bun.write(Bun.stderr, `harness-hooks hook: failing ${env.failClosed ? "closed" : "open"} (${err instanceof HookFailure ? err.message : "unexpected error"})\n`);
     return out;
   }

@@ -2,12 +2,10 @@ import { chmod, lstat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createConnection } from "node:net";
 import { parseHookRequest, postHook, type HookConfig, type HookRequest } from "./hook.ts";
-import { startRelay, type Relay, type RelayConfig, type RelayStatus } from "./relay.ts";
-import { FIRST_HOOK_BUDGET_MS, HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LATER_HOOK_BUDGET_MS, LoginNeeded } from "./relay-constants.ts";
+import { HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LATER_HOOK_BUDGET_MS, LoginNeeded, START_WINDOW_MS } from "./relay-constants.ts";
 import { inheritedFds, checkUnixFd } from "./inherited.ts";
 import { listen, type Conn, type ConnHandler, type Listener } from "./listen.ts";
 import { clearLoginNeeded, loginNeededFile, recordLoginNeeded } from "./login-needed.ts";
-import { noticeOnce } from "../shim/agent-client.ts";
 import { accessClaims } from "./jwt.ts";
 import { discover, nowSeconds, refresh, tokenSetFrom, OidcError, type Discovery, type TokenSet } from "./oidc.ts";
 import { releaseLock, takeLock } from "./lock.ts";
@@ -29,12 +27,10 @@ const RETRY_AFTER_FAILURE_MS = 5000;
 const AHEAD_MARGIN_S = 300;
 const AHEAD_JITTER_S = 30;
 const AHEAD_FLOOR_S = 5;
-/** A hook read this soon after the listeners came up is counted as one that was queued (the queue is drained at once). */
-const QUEUED_SLACK_MS = 25;
 const AHEAD_BACKOFF_MS = 5000;
 const AHEAD_BACKOFF_MAX_MS = 60_000;
 const MS_PER_S = 1000;
-/** A test pauses the start-up (only with HOOK_TEST_SEAMS=1): `HOOK_AGENT_PRE_LISTEN_DELAY_MS` before the listeners, `HOOK_AGENT_PRE_READY_DELAY_MS` before the agent counts as ready. */
+/** A test pauses the start-up (only with HOOK_TEST_SEAMS=1): `HOOK_AGENT_PRE_LISTEN_DELAY_MS` before the listeners. */
 const testDelay = (name: string): Promise<void> => {
   const ms = process.env.HOOK_TEST_SEAMS === "1" ? Number(process.env[name]) : 0;
   return Number.isFinite(ms) && ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
@@ -113,7 +109,7 @@ class Agent {
   private readonly aheadTiming = aheadTimings();
   /** The start-up refresh while it runs (C9): every hook that arrives meanwhile waits for it, within its own budget. */
   private warming: Promise<void> | undefined;
-  /** When this process started (epoch ms): the budget of a hook that arrives in the first FIRST_HOOK_BUDGET_MS counts from here. */
+  /** When this process started (epoch ms): the start window of START_WINDOW_MS counts from here. */
   private readonly processStart = performance.timeOrigin;
   /** Write the login-needed state when no login is stored (only an agent that was started to serve hooks; the login command's agent gets its tokens next). */
   private recordMissing = false;
@@ -150,23 +146,15 @@ class Agent {
     void clearLoginNeeded(this.neededFile);
   }
 
-  /** Set when every listener is up. A hook read before that, or within QUEUED_SLACK_MS after, was waiting in a socket queue while the agent booted. */
-  private readyAt: number | undefined;
-
-  markReady(): void {
-    this.readyAt = Date.now();
-  }
-
   /**
-   * The fail-open wait of a hook that arrives at `arrived` while the start-up refresh runs, in ms from now (never negative). Only a hook
-   * that was queued while the agent booted counts from the process start (it began before the agent existed); a hook that arrives
-   * once the agent is serving counts from its own arrival.
+   * The fail-open wait of a hook that arrives at `arrived` while the start-up refresh runs, in ms from now (never negative, ADR 0008).
+   * In the start window (START_WINDOW_MS from the process start) every hook waits at most until the window ends; a hook that arrives
+   * later keeps LATER_HOOK_BUDGET_MS. Never more than half of the hook timeout, so the post and the answer still fit.
    */
   private warmBudget(arrived: number): number {
-    const firstEnd = this.processStart + FIRST_HOOK_BUDGET_MS;
-    const queued = this.readyAt === undefined || arrived <= this.readyAt + QUEUED_SLACK_MS;
-    // A queued hook began before the agent existed: past the start window it has no wait left. Only a hook that arrived at a serving agent counts from its own arrival.
-    return Math.max(0, queued ? firstEnd - arrived : LATER_HOOK_BUDGET_MS);
+    const windowEnd = this.processStart + START_WINDOW_MS;
+    const budget = arrived < windowEnd ? windowEnd - arrived : LATER_HOOK_BUDGET_MS;
+    return Math.max(0, Math.min(budget, Math.floor(this.hookConfig.timeoutMs / 2)));
   }
 
   /** "warming" when the start-up refresh is still running after `waitMs`. */
@@ -230,7 +218,7 @@ class Agent {
     process.stderr.write(`harness-hooks agent: the rotated refresh token could not be stored (${why}); the agent keeps it in memory, and after a restart 'harness-hooks login' is needed\n`);
   }
 
-  /** Requests being answered (op socket and relay): shutdown lets them finish. */
+  /** Requests being answered: shutdown lets them finish. */
   private active = 0;
 
   /** Resolves when no request is being answered, or after `maxMs`. */
@@ -365,8 +353,6 @@ class Agent {
         if (typeof got === "string") return { ok: false, reason: got, ...(got === "refresh_failed" && this.dead ? { definitive: true } : {}) };
         return request.op === "token" ? { ok: true, authorization: `Bearer ${got.jwt}`, exp: got.exp } : { ok: true, user: got.user ?? "", exp: got.exp };
       }
-      case "relay":
-        return { ok: true, relay: this.relay };
       case HOOK_OP: {
         const parsed = parseHookRequest(request);
         return parsed === undefined ? { ok: false, reason: HookReason.BadRequest } : this.forward(parsed);
@@ -385,9 +371,6 @@ class Agent {
     }
   }
 
-  /** What the loopback listener is doing; `harness-hooks status` shows it. */
-  relay: RelayStatus = { state: "not_configured" };
-
   /** Posts a hook to the hook server with a fresh token (one kept-alive connection). Never throws. */
   async forward(request: HookRequest): Promise<Record<string, unknown>> {
     this.armIdle();
@@ -398,20 +381,24 @@ class Agent {
       // Fail open: `{}` when this hook's own warming budget ends. Fail closed: wait for the token up to the hook timeout (a deny must not be the answer to a start-up).
       const arrived = Date.now();
       const deadline = arrived + this.hookConfig.timeoutMs;
-      if ((await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : this.warmBudget(arrived))) === "warming") return { ok: false, reason: HookReason.Warming };
+      const waiting = this.warming !== undefined;
+      const state = await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : this.warmBudget(arrived));
+      // How long this hook waited for the login (contract C9): absent when it did not wait.
+      const waited = waiting ? { waited_ms: Date.now() - arrived } : {};
+      if (state === "warming") return { ok: false, reason: HookReason.Warming, ...waited };
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), Math.max(0, deadline - Date.now()))));
       const got = await Promise.race([this.ensure(), late]);
       clearTimeout(timer);
-      if (got === "late") return { ok: false, reason: HookReason.Timeout };
+      if (got === "late") return { ok: false, reason: HookReason.Timeout, ...waited };
       // Definitive: only a new login helps (the provider refused the stored one, or none can be read or was stored).
       const definitive = (got === HookReason.RefreshFailed && this.dead) || (got === HookReason.NotLoggedIn && this.neededReason !== undefined);
-      if (typeof got === "string") return { ok: false, reason: got, ...(definitive ? { definitive: true } : {}) };
+      if (typeof got === "string") return { ok: false, reason: got, ...(definitive ? { definitive: true } : {}), ...waited };
       const sent = await postHook(this.hookConfig, request, got.jwt, deadline);
       // The server refused this token: drop it (as op `forget`), unless a newer one has replaced it meanwhile.
       if (sent.ok && sent.refused && this.access?.jwt === got.jwt) this.access = undefined;
-      if (sent.ok) return { ok: true, status: sent.status, body: sent.body };
-      return sent;
+      if (sent.ok) return { ok: true, status: sent.status, body: sent.body, ...waited };
+      return { ...sent, ...waited };
     } finally {
       this.active -= 1;
       this.armIdle();
@@ -517,9 +504,6 @@ export interface AgentOptions {
   /** Renew from the stored refresh token at start (default true). Login starts the agent without it, because it hands over its own tokens next. */
   refreshAtStart?: boolean;
   hook: HookConfig;
-  relay: RelayConfig;
-  /** The fail-closed rules the relay applies to its fallback answer. */
-  fail: { failClosed: boolean; denyReason: string };
 }
 
 type Claim = "mine" | "other";
@@ -553,7 +537,6 @@ export async function runAgent(options: AgentOptions): Promise<number> {
   const finished = new Promise<number>((resolve) => (exitCode = resolve));
   let shuttingDown = false;
   let inode = 0;
-  let relay: Relay | undefined;
   let listener: Listener | undefined;
   const shutdown = (): void => {
     if (shuttingDown) return;
@@ -563,11 +546,9 @@ export async function runAgent(options: AgentOptions): Promise<number> {
       // A refresh that is in flight ends first: its rotated refresh token is stored, and nothing writes the store after the agent is gone.
       await agent.settle();
       // Stop accepting, let the requests in flight finish (a keep-alive hook that is being answered must not be reset), then close.
-      relay?.drain();
       listener?.drain();
       await agent.quiet(DRAIN_MS);
       await sleep(DRAIN_FLUSH_MS);
-      await relay?.close();
       listener?.stop();
       if (!activated) {
         const st = await lstat(path).catch(() => undefined);
@@ -604,18 +585,6 @@ export async function runAgent(options: AgentOptions): Promise<number> {
       await chmod(path, SOCKET_MODE);
       inode = (await lstat(path)).ino;
     }
-    relay = await startRelay(
-      options.relay,
-      {
-        forward: (request) => agent.forward(request),
-        noticeOnce: (harness, session) => noticeOnce({ dir: options.dir }, harness, session),
-        fail: options.fail,
-      },
-      inherited.relay,
-    );
-    agent.relay = relay.status;
-    await testDelay("HOOK_AGENT_PRE_READY_DELAY_MS");
-    agent.markReady();
   } finally {
     if (!activated) await releaseLock(lock);
   }

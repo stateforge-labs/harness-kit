@@ -49,10 +49,6 @@ export interface Chosen {
 
 export interface ChooseInput {
   platform: string | null;
-  /** `http` hooks need the user manager to hold the relay port (contract C5); without it Claude's tool events use the binary. */
-  activation: Activation;
-  /** The client fails closed (HOOK_SHIM_FAIL=closed): Claude treats a refused or 403 `http` hook as non-blocking, so no event uses `http`. */
-  failClosed?: boolean;
   versions: Partial<Record<HarnessName, string>>;
 }
 
@@ -69,18 +65,6 @@ const derived = (p50Ms: number, p95Ms: number) => ({ p50Ms, p95Ms, kind: "derive
 
 /** Rows in order of preference: for an event, the first row whose version and transport fit wins. */
 export const MATRIX: readonly CapabilityRow[] = [
-  row({
-    id: "claude-tools-http",
-    harness: HarnessName.Claude,
-    events: claudeToolEvents,
-    transport: Transport.Http,
-    minVersion: CheckedVersion.Claude,
-    checkedVersion: CheckedVersion.Claude,
-    source: "Claude",
-    token: "the agent adds it: Claude Code posts to the agent's loopback listener, which holds the token",
-    failure: "non-blocking: the hook fails open under its own timeout",
-    latency: derived(5, 12),
-  }),
   row({
     id: "claude-tools-aot",
     harness: HarnessName.Claude,
@@ -101,7 +85,7 @@ export const MATRIX: readonly CapabilityRow[] = [
     minVersion: CheckedVersion.Claude,
     checkedVersion: CheckedVersion.Claude,
     source: "Claude",
-    token: "the agent adds it: the compiled client sends the payload over the agent's socket (http hooks are not supported for SessionStart)",
+    token: "the agent adds it: the compiled client sends the payload over the agent's socket",
     failure: "exit 0 with {} (fail-open)",
     latency: derived(16, 22),
   }),
@@ -168,7 +152,7 @@ export const MATRIX: readonly CapabilityRow[] = [
 ];
 
 const EVENTS: Record<HarnessName, readonly string[]> = { claude: CLAUDE_EVENTS, codex: CODEX_EVENTS, opencode: OPENCODE_EVENTS };
-const NEEDS_BINARY: ReadonlySet<Transport> = new Set([Transport.Http, Transport.Aot]);
+const NEEDS_BINARY: ReadonlySet<Transport> = new Set([Transport.Aot]);
 
 /** The platform of an `os`/`arch` pair as the client names them, or `null` when no binary is built for it. */
 export function platformOf(os: string | undefined, arch: string | undefined): string | null {
@@ -206,20 +190,20 @@ export function choose(input: ChooseInput): Record<string, Chosen> {
     const events: Record<string, Choice> = {};
     for (const event of EVENTS[harness]) {
       const found = MATRIX.find(
-        (r) => r.harness === harness && r.events.includes(event) && compareVersions(version, r.minVersion) >= 0 && (input.platform !== null || !NEEDS_BINARY.has(r.transport)) && (r.transport !== Transport.Http || (input.activation === Activation.Systemd && input.failClosed !== true)),
+        (r) => r.harness === harness && r.events.includes(event) && compareVersions(version, r.minVersion) >= 0 && (input.platform !== null || !NEEDS_BINARY.has(r.transport)),
       );
       const preferred = MATRIX.find((r) => r.harness === harness && r.events.includes(event));
-      if (found !== undefined && preferred !== undefined) events[event] = { transport: found.transport, row: found.id, reason: reasonOf(found, preferred, version, input.platform, input.activation, input.failClosed === true) };
+      if (found !== undefined && preferred !== undefined) events[event] = { transport: found.transport, row: found.id, reason: reasonOf(found, preferred, version, input.platform) };
     }
     out[harness] = { version, events };
   }
   return out;
 }
 
-function reasonOf(found: CapabilityRow, preferred: CapabilityRow, version: string, platform: string | null, activation: Activation, failClosed: boolean): string {
+function reasonOf(found: CapabilityRow, preferred: CapabilityRow, version: string, platform: string | null): string {
   const base = `${found.id}, checked on ${found.checkedVersion}, ${found.source.url} (${found.source.accessed})`;
   if (found === preferred) return `${version} >= ${found.minVersion}; ${base}`;
-  const why = compareVersions(version, preferred.minVersion) < 0 ? `${version} is older than ${preferred.id} (${preferred.minVersion})` : platform === null ? `no client binary for platform ${platform ?? "none"}` : failClosed ? `${preferred.id} cannot fail closed (a refused or rejected http hook does not block); the client asked for fail=closed` : `${preferred.id} needs the user manager to hold the relay port (activation ${activation})`;
+  const why = compareVersions(version, preferred.minVersion) < 0 ? `${version} is older than ${preferred.id} (${preferred.minVersion})` : platform === null ? `no client binary for platform ${platform ?? "none"}` : `${preferred.id} does not apply`;
   return `${why}; ${base}`;
 }
 
