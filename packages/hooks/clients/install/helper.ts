@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, cpSync, fchmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { EnvDefault } from "../../src/env.ts";
 import { emitter } from "../agent/emitter.ts";
 
@@ -351,7 +351,8 @@ function claudeMerge(file: string, marketplace: string, earlier?: string): void 
   }
   const next = { ...cur, extraKnownMarketplaces: { ...(mk as Json | undefined), ...want.extraKnownMarketplaces }, enabledPlugins: { ...(ep as Json | undefined), ...want.enabledPlugins } };
   if (existsSync(file)) backupBeforeChange(file);
-  writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, mode);
+  // an agent reads this file as hook configuration: group and other write are not kept when the installer rewrites it
+  writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, mode & ~0o022);
   out("wrote");
 }
 
@@ -457,11 +458,32 @@ function claudeRender(argv: string[]): void {
   writeFileSync(join(fresh, PLUGIN_DIR, ".claude-plugin", "plugin.json"), pluginText, { mode: FILE_MODE });
   try {
     if (existsSync(outDir as string) && sameTree(fresh, outDir as string)) return out(version);
-    // An existing render whose other files are the same is changed in place, the two files each by a rename (the directory is never absent):
-    // a start of Claude Code between the two sees prebuilt commands in both states.
-    if (existsSync(outDir as string) && !lstatSync(outDir as string).isSymbolicLink() && sameTreeExcept(fresh, outDir as string, [join(PLUGIN_DIR, "hooks", "hooks.json"), join(PLUGIN_DIR, ".claude-plugin", "plugin.json")])) {
-      writeReplacing(join(outDir as string, PLUGIN_DIR, "hooks", "hooks.json"), hooksText, FILE_MODE);
-      writeReplacing(join(outDir as string, PLUGIN_DIR, ".claude-plugin", "plugin.json"), pluginText, FILE_MODE);
+    // An existing render is changed in place, every file by its own rename (hooks.json, then plugin.json last): the directory is never absent, and a run that
+    // dies half way leaves a tree in which each file is whole (old or new) and the hooks are prebuilt commands in both.
+    if (existsSync(outDir as string) && !lstatSync(outDir as string).isSymbolicLink()) {
+      const last = [join(PLUGIN_DIR, "hooks", "hooks.json"), join(PLUGIN_DIR, ".claude-plugin", "plugin.json")];
+      const files = (root: string): string[] => {
+        const found: string[] = [];
+        const walk = (dir: string): void => {
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const path = join(dir, entry.name);
+            if (entry.isDirectory()) walk(path);
+            else found.push(relative(root, path));
+          }
+        };
+        walk(root);
+        return found;
+      };
+      for (const rel of files(fresh)) {
+        if (last.includes(rel)) continue;
+        const target = join(outDir as string, rel);
+        mkdirSync(dirname(target), { recursive: true, mode: DIR_MODE });
+        if (existsSync(target) && !lstatSync(target).isSymbolicLink() && readFileSync(target).equals(readFileSync(join(fresh, rel)))) continue;
+        writeReplacing(target, readFileSync(join(fresh, rel)), FILE_MODE);
+      }
+      for (const rel of files(outDir as string)) if (!existsSync(join(fresh, rel))) rmSync(join(outDir as string, rel), { force: true });
+      writeReplacing(join(outDir as string, last[0] as string), hooksText, FILE_MODE);
+      writeReplacing(join(outDir as string, last[1] as string), pluginText, FILE_MODE);
       return out(version);
     }
     mkdirSync(dirname(outDir as string), { recursive: true, mode: DIR_MODE });
@@ -599,7 +621,7 @@ function claudeUnmerge(file: string, marketplace: string, earlier: string | unde
   if (dry) return out("removed");
   const mode = lstatSync(file).mode & 0o777;
   backupBeforeChange(file);
-  writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, mode);
+  writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, mode & ~0o022);
   out("removed");
 }
 
@@ -623,7 +645,13 @@ function claudeDropHttp(file: string, mode: string, renderedHooks: string, backe
   }
   if (!isObject(cur) || (cur.hooks !== undefined && !isObject(cur.hooks))) return out("differs");
   if (cur.hooks === undefined) return out("unchanged");
-  if (!isObject(cur.enabledPlugins) || cur.enabledPlugins[PLUGIN_KEY] !== true) return out("unchanged");
+  // The old entries go only when the prebuilt hooks are what loads: this file enables our plugin AND registers our rendered marketplace for it.
+  const marketplace = dirname(dirname(dirname(renderedHooks)));
+  const mk = cur.extraKnownMarketplaces;
+  const enabled = isObject(cur.enabledPlugins) && cur.enabledPlugins[PLUGIN_KEY] === true;
+  const registered = isObject(mk) && JSON.stringify(mk[NAME]) === JSON.stringify(desired(marketplace).extraKnownMarketplaces[NAME]);
+  const why = !enabled ? "left: this file does not enable harness-hooks@harness-hooks, so the prebuilt hooks do not replace it" : !registered ? "left: this file registers another marketplace for harness-hooks than the rendered one, so the prebuilt hooks are not what loads" : "";
+  const left: string[] = [];
   // what our rendered hooks cover: event -> matcher (undefined: every tool)
   const ours = new Map<string, string | undefined>();
   const rendered = existsSync(renderedHooks) ? (JSON.parse(readFileSync(renderedHooks, "utf8")) as { hooks?: Record<string, Array<{ matcher?: string }>> }) : undefined;
@@ -649,6 +677,10 @@ function claudeDropHttp(file: string, mode: string, renderedHooks: string, backe
       }
       const kept = group.hooks.filter((h: unknown) => {
         if (!isOldForm(h)) return true;
+        if (why !== "") {
+          left.push(`left ${printable(event)} ${printable(h.url as string)} => ${why}`);
+          return true;
+        }
         let what: string;
         if (!ours.has(event)) what = `removed, not covered by the eng hook set: ${printable(event)}`;
         else if (ours.get(event) === undefined || ours.get(event) === group.matcher) what = "replaced by the prebuilt command";
@@ -662,6 +694,7 @@ function claudeDropHttp(file: string, mode: string, renderedHooks: string, backe
     // an event that had no groups at all is the user's and stays; one that lost all its groups here goes
     if (keptGroups.length > 0 || groups.length === 0) nextHooks[event] = keptGroups;
   }
+  for (const line of left) out(line);
   if (removed.length === 0) return out("unchanged");
   if (mode === "apply") {
     const fileMode = statSync(file).mode & 0o777;
@@ -672,7 +705,7 @@ function claudeDropHttp(file: string, mode: string, renderedHooks: string, backe
       if (key !== "hooks") next[key] = value;
       else if (Object.keys(nextHooks).length > 0) next.hooks = nextHooks;
     }
-    writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, fileMode);
+    writeReplacing(file, `${JSON.stringify(next, null, 2)}\n`, fileMode & ~0o022);
   }
   for (const line of removed) out(line);
   out("removed");
@@ -691,7 +724,12 @@ function claudeServeOld(rendered: string, old: string): void {
     const from = join(rendered, rel);
     const to = join(old, rel);
     const text = readFileSync(from);
-    if (existsSync(to) && readFileSync(to).equals(text)) continue;
+    if (existsSync(to) && readFileSync(to).equals(text)) {
+      // equal content: the file is not rewritten, but it does not stay writable by group or others
+      const st = lstatSync(to);
+      if (st.isFile() && (st.mode & 0o022) !== 0) chmodSync(to, st.mode & 0o777 & ~0o022);
+      continue;
+    }
     // A target that is a link or not a regular file is refused (its lstat mode would be 0777): the render is not served there, and the caller says so.
     if (existsSync(to) && !lstatSync(to).isFile()) return out("refused: not a regular file: " + rel);
     const mode = existsSync(to) ? lstatSync(to).mode & 0o777 : FILE_MODE;

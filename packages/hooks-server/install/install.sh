@@ -945,43 +945,64 @@ claude_template() {
 # and the old registered path (claude-marketplace/ of that directory, reached as $STATE/current/claude-marketplace) serves the rendered hooks. After the
 # swap the installer writes nothing more there, so a run that dies at any point leaves the old complete state or the new complete state (the rendered
 # marketplace is rendered once more after the swap: it is only changed file by file, by renames, and each state of it holds prebuilt commands).
-prepare_old_path() { # <version dir> <manifest.txt>
+prepare_old_path() { # <version dir> <manifest.txt> -> 0 ready (or nothing to do); 1 not ready, nothing was written; 2 not ready, some of it was written
   if [ ! -d "$1/claude-marketplace/harness-hooks" ]; then
     # A bundle that was staged without Claude (--harness codex) has no claude-marketplace/. Claude may still have registered the old path before, so the
     # directory is made from the rendered marketplace of an earlier run (a whole directory, moved in before the swap).
     [ -d "$(rendered_dir)/claude-marketplace/harness-hooks" ] && [ -d "$STATE/current/claude-marketplace/harness-hooks" ] || return 0
     po_cp=$1/claude-marketplace.new.$$
     rm -rf "${po_cp:?}"
-    if cp -R "$(rendered_dir)/claude-marketplace" "$po_cp"; then mv "$po_cp" "$1/claude-marketplace" || rm -rf "${po_cp:?}"; else rm -rf "${po_cp:?}"; fi
-    return 0
+    if cp -R "$(rendered_dir)/claude-marketplace" "$po_cp" && mv "$po_cp" "$1/claude-marketplace"; then return 0; fi
+    rm -rf "${po_cp:?}"
+    return 1
   fi
   po_hbin=$HBIN; po_hjs=$HJS
-  if use_helper_of "$1"; then
-    if [ ! -d "$1/claude-template" ]; then
+  po_rc=0
+  # Everything that can fail is tried first, into $TMP; the directory is written only after that.
+  if ! use_helper_of "$1"; then
+    po_rc=1
+  else
+    po_src=$1/claude-template
+    [ -d "$po_src" ] || po_src=$1/claude-marketplace
+    po_out=$TMP/prepared-marketplace
+    po_none=0
+    rm -rf "${po_out:?}"
+    if grep -q '^choice claude ' "$2" 2>/dev/null; then
+      if [ "${HOOK_TEST_SEAMS:-}" = 1 ] && [ "${HOOK_TEST_FAIL_PREPARE:-}" = 1 ]; then po_rc=1
+      elif ! js claude-render "$po_src" "$po_out" "$STATE" "$M_VERSION" "$2" >/dev/null; then po_rc=1; fi
+    else
+      # A run that does not select Claude has no Claude choices in its manifest: what this machine serves is the render that an earlier run made (it names
+      # `current/bin`, so it follows the new binary).
+      po_out=$(rendered_dir)/claude-marketplace
+      [ -d "$po_out/harness-hooks" ] || po_none=1
+    fi
+    if [ "$po_rc" = 0 ] && [ ! -d "$1/claude-template" ]; then
       po_new=$1/claude-template.new.$$
       rm -rf "${po_new:?}"
       if ! { cp -R "$1/claude-marketplace" "$po_new" && mv "$po_new" "$1/claude-template"; }; then
-        rm -rf "${po_new:?}"; HBIN=$po_hbin; HJS=$po_hjs
-        return 0
+        rm -rf "${po_new:?}"
+        po_rc=1
       fi
     fi
     kill_point template-kept
-    po_out=$TMP/prepared-marketplace
-    rm -rf "${po_out:?}"
-    if ! grep -q '^choice claude ' "$2" 2>/dev/null; then
-      # A run that does not select Claude has no Claude choices in its manifest: what this machine serves is the render that an earlier run made (it names
-      # `current/bin`, so it follows the new binary). With none yet, the directory keeps the bundle's template.
-      po_out=$(rendered_dir)/claude-marketplace
-      [ -d "$po_out/harness-hooks" ] || { HBIN=$po_hbin; HJS=$po_hjs; return 0; }
-      js claude-serve-old "$po_out" "$1/claude-marketplace" >/dev/null || warn "claude: cannot put the rendered hooks into $1/claude-marketplace"
-    elif js claude-render "$1/claude-template" "$po_out" "$STATE" "$M_VERSION" "$2" >/dev/null; then
-      js claude-serve-old "$po_out" "$1/claude-marketplace" >/dev/null || warn "claude: cannot put the rendered hooks into $1/claude-marketplace"
-    else
-      warn "claude: cannot render the Claude marketplace ahead of the swap"
-    fi
+    if [ "$po_rc" = 0 ] && [ "$po_none" = 0 ] && ! js claude-serve-old "$po_out" "$1/claude-marketplace" >/dev/null; then po_rc=2; fi
   fi
   HBIN=$po_hbin; HJS=$po_hjs
+  return "$po_rc"
 }
+
+# prepare_old_path failed: stop before the swap. <rc> <version dir> <what dir: 1 made by this run | 0 existing and updated in place | 2 rollback target>
+prepare_failed() {
+  pf_rc=$1
+  if [ "$pf_rc" = 1 ] && [ "$3" != 0 ]; then
+    [ "$3" != 1 ] || rm -rf "${2:?}"
+    die "cannot get the Claude hooks of the version ready (no usable install helper, or the render failed). Nothing was changed: the installed version stays as it was."
+  elif [ "$pf_rc" = 1 ]; then
+    die "cannot get the Claude hooks of the version ready (no usable install helper, or the render failed). Nothing that an agent loads was changed; the version directory $2 was updated in place before this step."
+  fi
+  die "cannot put the rendered Claude hooks at the old registered path of $2. The hooks there may be only partly updated (each file whole); run this script again."
+}
+
 
 render_claude() { # -> CLAUDE_CHANGED
   mkdir -p "$(rendered_dir)" && chmod 700 "$(rendered_dir)"
@@ -1080,7 +1101,9 @@ wire_claude() {
     unchanged) say "claude: unchanged $wcl_file" ;;
     *) say "claude: $wcl_file already has other harness-hooks keys and is left alone."; print_claude_block ;;
   esac
+  kill_point settings-merged
   drop_old_http "$CLAUDE_DIR" apply "$WCL_BACKED"
+  kill_point old-http-dropped
 }
 
 # Entries of the checkout installer's old claude target (ADR 0008: exactly {type: http, url: <url>/hook or <url>/hook/<harness>, timeout: 10 or 60}) are
@@ -1095,12 +1118,17 @@ drop_old_http() { # <dir> <apply|check> [backed]
   while IFS= read -r dh_line; do
     case $dh_line in
       backup\ *) say "claude: kept a backup of $dh_file before changing it: ${dh_line#backup }" ;;
+      left\ *) say "claude: left the old http hook (${dh_line#left }) in $dh_file" ;;
       removed\ *) if [ "$2" = apply ]; then say "claude: removed the old http hook (${dh_line#removed }) from $dh_file"; else say "claude: would remove the old http hook (${dh_line#removed }) from $dh_file"; fi ;;
     esac
   done <<EOF_DH
 $dh_out
 EOF_DH
   [ "$dh_res" != differs ] || say "claude: $dh_file is not valid JSON; its hooks were not checked for old http entries."
+  # A rewrite of the file removes group and other write; a file that was not rewritten is only reported.
+  if [ -n "$(find "$dh_file" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]; then
+    warn "claude: $dh_file can be written by group or others; an agent reads it as hook configuration. Run: chmod go-w $dh_file"
+  fi
 }
 
 # Fills URL, ISSUER and CLIENT_ID from client.env when this run was not given them (refresh and rollback).
@@ -1174,7 +1202,7 @@ write_client_env() {
     safe_env_file "$CLIENT_ENV" || warn "client.env is in a directory or file that others can write, so the clients will ignore it: fix the permissions of $(dirname "$CLIENT_ENV")"
     return 0
   fi
-  if [ -L "$CLIENT_ENV" ]; then rm -f "${CLIENT_ENV:?}"; fi
+  # a link at the target is replaced by the rename itself: the file is never absent
   [ -d "$(dirname "$CLIENT_ENV")" ] || { mkdir -p "$(dirname "$CLIENT_ENV")" && chmod 700 "$(dirname "$CLIENT_ENV")"; }
   put_file "$we_new" "$CLIENT_ENV" 600
   say "client.env: wrote $CLIENT_ENV"
@@ -1202,7 +1230,9 @@ claude_update() {
 # Everything that follows from the installed bundle: the rendered hook files and client.env.
 render_all() {
   if wants claude; then render_claude; fi
+  kill_point claude-rendered
   write_client_env
+  kill_point client-env-written
 }
 
 # Whether this bundle's hooks need the runtime: a platform without a binary, or an event that stays on the shim.
@@ -1523,6 +1553,7 @@ install_pass() {
     rm -rf "${STATE:?}"/versions/.stage-*
     target=$STATE/versions/$M_SERIAL
     SWAPPED=0
+    NEW_TARGET=0
     if [ -d "$target" ] && tree_matches "$target" "$TMP/tree.txt" "$TMP/manifest.txt"; then
       say "version $M_SERIAL: unchanged"
     else
@@ -1537,12 +1568,13 @@ install_pass() {
         STAGE_DIR=$STATE/versions/.stage-$$
         cp -R "$TMP/stage" "$STAGE_DIR"
         mv "$STAGE_DIR" "$target"
+        NEW_TARGET=1
         STAGE_DIR=
       fi
       say "version $M_SERIAL: wrote $target"
     fi
     kill_point version-written
-    prepare_old_path "$target" "$target/manifest.txt"
+    prepare_old_path "$target" "$target/manifest.txt" || prepare_failed $? "$target" "$NEW_TARGET"
     kill_point old-path-prepared
     if [ "$CUR" != "$M_SERIAL" ]; then
       if [ -n "$CUR" ]; then link_swap previous "versions/$CUR"; fi
@@ -1574,15 +1606,16 @@ install_pass() {
   manage_units
   kill_point units-managed
   render_all
-  kill_point rendered
   record_file harnesses "$SEL"
   record_file negotiated "${QUERY%&shim=keep}"
   if [ -n "$CLAUDE_DIR" ] && [ "$REFRESH" != 1 ]; then record_file claude-config-dir "$CLAUDE_DIR"; fi
   rm -f "${STATE:?}"/no-runtime
+  kill_point recorded
 
   if wants codex; then wire_codex; fi
   kill_point codex-wired
   if wants opencode; then wire_opencode; fi
+  kill_point opencode-wired
   if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
   if wants claude && [ "$REFRESH" = 1 ]; then refresh_claude_wiring; fi
   lock_release
@@ -1720,7 +1753,7 @@ do_rollback() {
   fi
   lock_acquire "$LOCK_WAIT_STEPS" || die "another install holds $STATE/lock"
   # The directory that becomes current is finished first (its old registered path serves the rendered hooks), as in an install.
-  prepare_old_path "$STATE/$prev" "$rb_man"
+  prepare_old_path "$STATE/$prev" "$rb_man" || prepare_failed $? "$STATE/$prev" 2
   kill_point old-path-prepared
   link_swap previous "versions/$CUR"
   link_swap current "$prev"
@@ -1738,7 +1771,6 @@ do_rollback() {
   manage_units
   kill_point units-managed
   render_all
-  kill_point rendered
   if wants codex; then wire_codex; fi
   if wants claude; then say "claude: run 'claude plugin update $PLUGIN_KEY' to pick up the rolled back plugin."; fi
 }
