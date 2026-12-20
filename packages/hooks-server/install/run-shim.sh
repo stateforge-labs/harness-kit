@@ -1,8 +1,8 @@
 #!/bin/sh
 # harness-hooks: command-hook entry for Claude Code and Codex.
 #   sh run-shim.sh <harness> <Event>   (stdin: hook payload, stdout: the answer)
-# Runs hook-shim.mjs, which sits next to this script, with the runtime recorded in HOOK_RUNTIME. Fails open:
-# with no usable runtime it prints {} and leaves a marker. On SessionStart it may start a detached refresh.
+# Runs hook-shim.mjs, which sits next to this script, with the runtime recorded in HOOK_RUNTIME. With no usable runtime it leaves a
+# marker and prints {}, or the harness's refusal when the client fails closed. On SessionStart it may start a detached refresh.
 # client.env is parsed here, never sourced.
 
 harness=${1:-}
@@ -70,9 +70,45 @@ case $harness in
   '' | *[!a-z0-9-]*) runtime= ;;
 esac
 
+# Blanks and a CR trimmed from both ends, as the clients trim them.
+trim() {
+  t=$1
+  t=${t#"${t%%[![:space:]]*}"}
+  t=${t%"${t##*[![:space:]]}"}
+  printf '%s' "$t"
+}
+
+# Closed when the environment or client.env says exactly `closed`. A file that is not safe can still close (never open or redirect).
+is_closed() {
+  [ "${HOOK_SHIM_FAIL:-}" = closed ] && return 0
+  [ -f "$client_env" ] && [ ! -L "$client_env" ] && [ -n "$(find "$client_env" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 1
+  fv=
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=$(trim "$line")
+    case $line in
+      '#'* | '') ;;
+      *=*) [ "$(trim "${line%%=*}")" = HOOK_SHIM_FAIL ] && fv=$(trim "${line#*=}") ;;
+    esac
+  done <"$client_env"
+  [ "$fv" = closed ]
+}
+
+# The refusal in the harness's own format (as the binary and the shim give it). Only the events that can block get one.
+deny_answer() {
+  reason=${HOOK_SHIM_DENY_REASON:-"harness-hooks: the hook server did not answer, so this call is refused (fail-closed)."}
+  reason=$(printf '%s' "$reason" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\n\r')
+  case $harness:$event in
+    claude:PreToolUse | codex:PreToolUse)
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason" ;;
+    claude:PermissionRequest | codex:PermissionRequest)
+      printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"%s"}}}\n' "$reason" ;;
+    *) echo '{}' ;;
+  esac
+}
+
 if [ -z "$runtime" ] || [ -z "$dir" ] || [ ! -f "$dir/hook-shim.mjs" ]; then
   if mkdir -p "$state" 2>/dev/null; then : >"$state/no-runtime" 2>/dev/null; fi
-  echo '{}'
+  if is_closed; then deny_answer; else echo '{}'; fi
   exit 0
 fi
 

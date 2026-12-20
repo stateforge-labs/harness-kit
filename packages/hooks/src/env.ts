@@ -186,6 +186,16 @@ export function clientEnvPath(source: EnvSource = processEnv()): string {
   return source[EnvVar.ClientEnvFile] || join(installEnv(source).configHome, CLIENT_ENV_DIR, CLIENT_ENV_NAME);
 }
 
+function ownRegularFile(file: string): boolean {
+  try {
+    const st = lstatSync(file);
+    const uid = process.getuid?.();
+    return st.isFile() && (uid === undefined || st.uid === uid);
+  } catch {
+    return false;
+  }
+}
+
 function clientFileIsSafe(file: string): boolean {
   try {
     const st = lstatSync(file);
@@ -214,13 +224,16 @@ export function parseClientEnv(text: string): Record<string, string> {
 /** The process environment with the client config file under it: a set process variable wins (except that `HOOK_SHIM_FAIL=closed` in either source closes); an unsafe or missing file adds nothing. */
 export function withClientFile(source: EnvSource = processEnv()): EnvSource {
   const file = clientEnvPath(source);
-  if (!clientFileIsSafe(file)) return source;
+  const safe = clientFileIsSafe(file);
+  // A file that is not safe adds nothing, except that a regular file of ours may still close the client: it can only close, never redirect.
+  if (!safe && !ownRegularFile(file)) return source;
   let values: Record<string, string>;
   try {
     values = parseClientEnv(readFileSync(file, "utf8"));
   } catch {
     return source;
   }
+  if (!safe) return values[EnvVar.ShimFail] === FailMode.Closed ? { ...source, [EnvVar.ShimFail]: FailMode.Closed } : source;
   const merged: Record<string, string | undefined> = { ...source };
   for (const [key, value] of Object.entries(values)) if (merged[key] === undefined) merged[key] = value;
   // Fail-closed is the union of the two: a process value that is open, empty or junk never opens a client whose file says `closed`.
@@ -333,7 +346,7 @@ export function pluginEnv(source: EnvSource = withClientFile()): PluginEnv {
     url: baseUrl(source[EnvVar.HookUrl]),
     token: staticToken(source),
     timeoutMs: positive(source[EnvVar.PluginTimeoutMs], EnvDefault.ClientTimeoutMs),
-    failClosed: source[EnvVar.PluginFail] === FailMode.Closed,
+    failClosed: source[EnvVar.PluginFail] === FailMode.Closed || source[EnvVar.ShimFail] === FailMode.Closed,
     denyReason: source[EnvVar.PluginDenyReason] || EnvDefault.DenyReason,
     maxContinues: positive(source[EnvVar.PluginMaxContinues], EnvDefault.PluginMaxContinues),
     ...helperSettings(source),

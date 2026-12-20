@@ -34,6 +34,8 @@ export function socketDir(source: EnvSource = processEnv()): string {
 }
 
 export function agentSettings(source: EnvSource = withClientFile()): AgentSettings {
+  // Test seam (only with HOOK_TEST_SEAMS=1): the hook must still deny when this fails.
+  if (testSeams(source) && source.HOOK_TEST_AGENT_SETTINGS_THROW === "1") throw new Error("agent settings (test)");
   const dir = socketDir(source);
   return {
     enabled: Boolean(source[EnvVar.AuthIssuer]) && !source[EnvVar.HeadersHelper],
