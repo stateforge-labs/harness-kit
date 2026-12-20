@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { eventually } from "./harness.ts";
 import { hookServer } from "./kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const hook = hookServer("claude");
 

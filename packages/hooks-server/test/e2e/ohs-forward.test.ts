@@ -4,6 +4,9 @@ import { startGatewayProxy, type GatewayProxy } from "./gateway-proxy.ts";
 import { eventually, refusesToStart, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { FakePolicyService, LOGIN_HEADERS, policyDoc, uidOf } from "./policy-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 /**
  * The OHS leg: the gateway logs the person in and writes the identity headers; hooks-server forwards that identity to

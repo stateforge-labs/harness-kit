@@ -6,6 +6,9 @@ import { EnvVar, MATRIX, matrixSha256 } from "@stateforge-labs/harness-hooks";
 import { startGatewayProxy, type GatewayProxy } from "./gateway-proxy.ts";
 import { startServer, type RunningServer } from "./harness.ts";
 import { makeNegotiateBundle, MIB, PLATFORM_LIST, sha, TEXT_FILES, type TestBundle } from "./negotiate-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const manifestOf = async (res: Response): Promise<Record<string, any>> => (await res.json()) as Record<string, any>;
 

@@ -195,8 +195,8 @@ inside the 150 ms cold budget.
 - The device logs in once (`harness-hooks login`, G12 device flow). Whenever the agent starts with a stored login it begins the
   refresh at once (keyring, else the 0600 file, as G12).
 - A hook that arrives while that refresh runs waits for that same refresh (ADR 0008). The start window is `START_WINDOW_MS` = 1000 ms from the agent's process
-  start (`performance.timeOrigin`). A fail-open hook that arrives in the window and finds the refresh running waits at most until the window ends (never more than half of
-  the hook timeout, so the post and the answer still fit); one that arrives after the window, while the refresh still runs, waits at most `LATER_HOOK_BUDGET_MS` = 110 ms.
+  start, measured on the monotonic clock (`performance.now()`, so a wall-clock step cannot move it). A fail-open hook that arrives in the window and finds the refresh running waits until the window ends, but at least `LATER_HOOK_BUDGET_MS` (a hook just before the end is no worse off than one just after), and never more than half of
+  the hook timeout, so the post and the answer still fit: the wait is `min(window end, timeout / 2)` (with `HOOK_SHIM_TIMEOUT_MS=1200`, 600 ms); one that arrives after the window, while the refresh still runs, waits at most `LATER_HOOK_BUDGET_MS` = 110 ms.
   When the wait ends first the hook gets the fallback answer (`{}`, reason `warming`, no notice) and the refresh goes on; later hooks use the token. A fail-closed hook
   (`failClosed`) waits for the token up to the hook timeout and is denied only if it is still missing. The chain allows the wait: the binary's deadline is
   `HOOK_SHIM_TIMEOUT_MS` (5000 ms) from its start and its direct call keeps `DIRECT_BUDGET_MS` (1500 ms) only when no agent answers; Claude's rendered `timeout` is 10 s and

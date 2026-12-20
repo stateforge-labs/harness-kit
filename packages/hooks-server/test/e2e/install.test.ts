@@ -3,6 +3,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EnvVar, processEnv } from "@stateforge-labs/harness-hooks";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const repo = join(import.meta.dir, "..", "..");
 let dir: string;

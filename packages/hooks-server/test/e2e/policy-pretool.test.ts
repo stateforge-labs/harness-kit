@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { answerOf, asUser, FakePolicyService, policyDoc, policyEnv, SHA_A, uidOf } from "./policy-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const dir = mkdtempSync(join(tmpdir(), "policy-pretool-"));
 const decisionsFile = join(dir, "decisions.jsonl");

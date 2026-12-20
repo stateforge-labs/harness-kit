@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { ENG_HOOKS, HOOK_TIMEOUT_S, systemdUnit } from "../../scripts/lib/client-config.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // scripts/lib/client-config.ts keeps what build-install.ts and the service unit use. It renders no Claude or Codex hook any more (ADR 0008).
 describe("scripts/lib/client-config.ts after ADR 0008", () => {

@@ -2,6 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REAL_BUILD, buildBundle, cleanupAll, eventuallyTrue, install, makeMachine, serialOf, sh, snapshot, startFront, stopAgent, type Front, type Machine } from "./installer-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 afterAll(cleanupAll);
 

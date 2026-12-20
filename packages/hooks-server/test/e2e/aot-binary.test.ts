@@ -12,6 +12,9 @@ import { buildBundle } from "./install-kit.ts";
 import { fixture, variant } from "./kit.ts";
 import { BINARY_ENTRY, compileBinary } from "../../scripts/lib/compile-binary.ts";
 import { rcodesignPath, verifyAdHoc } from "../../scripts/lib/sign-darwin.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // The compiled `harness-hooks` binary (contract C3 of docs/plans/g13-fast-hook-client/contract.md), built once with the contract's flags
 // for this machine's platform and run as the harness runs it: stdin payload in, answer on stdout, exit 0. The server is the real one.
@@ -178,8 +181,10 @@ const COLD_REFRESH_MS = 300;
 
 /** One harness of the latency targets: the payload of its first event and the binary's command line. */
 const HARNESSES = [
-  { name: "claude", payload: (n: string) => sessionStart(n) },
-  { name: "codex", payload: (n: string) => variant(fixture("codex", "SessionStart"), {}, `${n}-${crypto.randomUUID()}`) },
+  { name: "claude SessionStart", harness: "claude", payload: (n: string) => sessionStart(n) },
+  // PreToolUse is the hook that runs most often, and it does not do the once-a-day refresh check that SessionStart does
+  { name: "claude PreToolUse", harness: "claude", payload: (n: string) => variant(fixture("claude", "PreToolUse"), {}, `${n}-${crypto.randomUUID()}`) },
+  { name: "codex SessionStart", harness: "codex", payload: (n: string) => variant(fixture("codex", "SessionStart"), {}, `${n}-${crypto.randomUUID()}`) },
 ] as const;
 
 describe("e2e: the latency targets of ADR 0008, through the real hooks-server and the compiled binary", () => {
@@ -188,11 +193,11 @@ describe("e2e: the latency targets of ADR 0008, through the real hooks-server an
       const { fake, box, env } = await machine();
       await loginByBinary(fake, box, env);
       const body = JSON.stringify(harness.payload("latency-warm"));
-      for (let i = 0; i < 3; i++) await hook(env, body, harness.name);
+      for (let i = 0; i < 3; i++) await hook(env, body, harness.harness);
       const times: number[] = [];
       const before = seen.length;
       for (let i = 0; i < WARM_RUNS; i++) {
-        const r = await hook(env, body, harness.name);
+        const r = await hook(env, body, harness.harness);
         expect(r.code).toBe(0);
         times.push(r.ms);
       }
@@ -201,7 +206,7 @@ describe("e2e: the latency targets of ADR 0008, through the real hooks-server an
       const p95 = pct(times, 0.95);
       const max = Math.max(...times);
       console.log(`LATENCY ${harness.name} warm, n=${WARM_RUNS}: p50 ${p50.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, max ${max.toFixed(1)} ms (targets ${WARM_P50_MS} / ${WARM_P95_MS}); payload ${body.length} bytes`);
-      if (process.env.LATENCY_DUMP) writeFileSync(`${process.env.LATENCY_DUMP}.${harness.name}.json`, JSON.stringify({ times, bytes: body.length }));
+      if (process.env.LATENCY_DUMP) writeFileSync(`${process.env.LATENCY_DUMP}.${harness.name.replaceAll(" ", "-")}.json`, JSON.stringify({ times, bytes: body.length }));
       expect(p50).toBeLessThanOrEqual(WARM_P50_MS);
       expect(p95).toBeLessThanOrEqual(WARM_P95_MS);
     }, 120_000);
@@ -212,14 +217,16 @@ describe("e2e: the latency targets of ADR 0008, through the real hooks-server an
       await stopAgent(box);
       // a token endpoint as slow as the real one at its median: the first hook waits for the refresh, then the server answers
       fake.refreshDelayMs = COLD_REFRESH_MS;
-      const r = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-cold")), harness.name);
+      const r = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-cold")), harness.harness);
       expect(r.code).toBe(0);
       const waited = waitOf(r);
       expect(waited).toBeGreaterThan(0);
+      // `waited` is the agent's own `waited_ms`: it covers everything the agent does before it can use the login, the store or keyring load included (the ADR's definition of the login wait)
       const outside = r.ms - waited;
       console.log(`LATENCY ${harness.name} cold: ${r.ms.toFixed(0)} ms with the login wait, ${outside.toFixed(0)} ms without it (the wait was ${waited} ms; target <= ${COLD_OUTSIDE_WAIT_MS} outside)`);
-            expect(seen).toHaveLength(1);
-      expect(r.stdout.trim()).not.toBe("{}");
+      expect(seen).toHaveLength(1);
+      // SessionStart answers with context; an allowed PreToolUse is `{}` too, so for it the call that reached the server is the proof
+      if (harness.name.endsWith("SessionStart")) expect(r.stdout.trim()).not.toBe("{}");
       expect(outside).toBeLessThanOrEqual(COLD_OUTSIDE_WAIT_MS);
     }, 60_000);
 
@@ -228,7 +235,7 @@ describe("e2e: the latency targets of ADR 0008, through the real hooks-server an
       await loginByBinary(fake, box, env);
       await stopAgent(box);
       fake.refreshDelayMs = 1500;
-      const r = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-slow")), harness.name);
+      const r = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-slow")), harness.harness);
       expect(r.code).toBe(0);
       const waited = waitOf(r);
       console.log(`LATENCY ${harness.name} cold, slow token endpoint (1500 ms): the hook waited ${waited} ms (limit ${START_WINDOW_MS}), ${r.ms.toFixed(0)} ms in all, answer ${r.stdout.trim()}`);
@@ -240,7 +247,7 @@ describe("e2e: the latency targets of ADR 0008, through the real hooks-server an
       // the refresh ends in the background: the next hook finds the token and the server answers it
       fake.refreshDelayMs = 0;
       for (let i = 0; i < 60 && seen.length === 0; i++) {
-        const next = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-slow-next")), harness.name);
+        const next = await hook({ ...env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1" }, JSON.stringify(harness.payload("latency-slow-next")), harness.harness);
         if (next.stdout.trim() !== "{}") break;
         await Bun.sleep(100);
       }

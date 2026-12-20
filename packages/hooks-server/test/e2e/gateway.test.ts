@@ -4,6 +4,9 @@ import { EnvVar } from "@stateforge-labs/harness-hooks";
 import { eventually, refusesToStart, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { FakePolicyService, SHA_A, LOGIN_HEADERS, closedUrl, policyDoc, startCapturingServer, uidOf } from "./policy-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const UID = uidOf("gateway-1");
 const LOADED_REFUSAL_TIMEOUT_MS = 120_000;

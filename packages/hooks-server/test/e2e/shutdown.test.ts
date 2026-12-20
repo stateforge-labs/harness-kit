@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "./harness.ts";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const STALL_GRACE_MS = 2000;
 const SHUTDOWN_CEILING_MS = 10_000;

@@ -17,6 +17,9 @@ import {
   startFront,
   stopAgent,
 } from "./installer-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 afterAll(cleanupAll);
 

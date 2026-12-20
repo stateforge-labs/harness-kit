@@ -9,6 +9,9 @@ import { startGatewayProxy, type GatewayProxy } from "./gateway-proxy.ts";
 import { eventually, refusesToStart, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { startCapturingServer } from "./policy-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const PROXY_MODE = { [EnvVar.HookAdmission]: "trusted-proxy" };
 const sha = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");

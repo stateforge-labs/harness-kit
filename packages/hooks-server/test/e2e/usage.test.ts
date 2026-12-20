@@ -6,6 +6,9 @@ import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant, type Payload } from "./kit.ts";
 import { LOGIN_HEADERS, uidOf } from "./policy-kit.ts";
 import AGENT_USAGE_FIELDS from "../fixtures/agent-usage-fields.json";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const MODULE = join(import.meta.dir, "middleware-modules", "usage.ts");
 const ENDPOINT_PATH = "/internal/v1/agent-usage";

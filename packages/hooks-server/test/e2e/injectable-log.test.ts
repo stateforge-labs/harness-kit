@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { EnvVar, processEnv } from "@stateforge-labs/harness-hooks";
 import { hookEnvNames } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const LISTENING = /listening on (\S+):(\d+)/;
 

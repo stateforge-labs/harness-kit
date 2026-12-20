@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { asUser, FakePolicyService, policyDoc, policyEnv, postHook, uidOf } from "./policy-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const TOTAL = /^total;dur=\d+\.\d{2}$/;
 const WITH_POLICY = /^total;dur=\d+\.\d{2}, policy;desc="(hit|miss)";dur=\d+\.\d{2}$/;

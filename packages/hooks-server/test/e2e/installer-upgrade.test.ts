@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { CLAUDE_VERSION, CODEX_VERSION, PLATFORM, bundleWithBinary, prepareBinary, setVersion } from "./installer-binary-kit.ts";
 import { INSTALL_SH, cleanupAll, install, makeMachine, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // Upgrade from the installer that is released today (G12: no relay, no units, no --uninstall) to this one, with the G12 login agent running.
 
@@ -141,6 +144,8 @@ interface Wired {
   claude: { place: string; event: string; handler: Handler }[];
   codex: { place: string; event: string; handler: Handler }[];
   marketplaces: string[];
+  /** Keys of enabledPlugins that are on and name our plugin, whatever the marketplace. */
+  enabledOfOurs: string[];
   userEntries: string[];
 }
 
@@ -152,11 +157,13 @@ const eventsOf = (doc: unknown): [string, Handler[]][] =>
 
 /** Every place a Claude or Codex hook of ours can be wired after an upgrade: the plugins Claude's settings.json enables (each marketplace path it names), a `hooks` block there, and Codex's hooks.json. */
 function wiredHooks(m: Machine, claudeDir: string): Wired {
-  const out: Wired = { claude: [], codex: [], marketplaces: [], userEntries: [] };
+  const out: Wired = { claude: [], codex: [], marketplaces: [], userEntries: [], enabledOfOurs: [] };
   const settings = JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8")) as { extraKnownMarketplaces?: Record<string, { source?: { path?: string } }>; enabledPlugins?: Record<string, unknown>; hooks?: unknown };
   for (const [key, on] of Object.entries(settings.enabledPlugins ?? {})) {
     if (on !== true) continue;
     const [plugin, market] = key.split("@") as [string, string];
+    // by name, whatever marketplace it names (a plugin whose marketplace is not registered in settings.json is still enabled)
+    if (plugin === "harness-hooks") out.enabledOfOurs.push(key);
     const path = settings.extraKnownMarketplaces?.[market]?.source?.path;
     if (path === undefined) continue;
     out.marketplaces.push(path);
@@ -185,6 +192,8 @@ function wiredHooks(m: Machine, claudeDir: string): Wired {
 /** ADR 0008: after an upgrade only prebuilt `command` entries are wired, one per event and harness, in one marketplace; the user's own entries stay. */
 function expectOnlyPrebuiltCommands(m: Machine, claudeDir: string, userKept: boolean | string[]): void {
   const w = wiredHooks(m, claudeDir);
+  // the only enabled plugin of ours is the rendered one, by name, whatever marketplace another key names
+  expect(w.enabledOfOurs).toEqual(["harness-hooks@harness-hooks"]);
   // one marketplace enabled, the rendered one: the bundle's own `current/claude-marketplace` template (shim commands) is not wired
   expect(w.marketplaces).toEqual([join(m.stateDir, "rendered", "claude-marketplace")]);
   const binary = `${m.stateDir}/current/bin/harness-hooks`;

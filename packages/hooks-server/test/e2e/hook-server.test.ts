@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const TOKEN = "t0k3n";
 let srv: RunningServer;

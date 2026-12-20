@@ -170,7 +170,7 @@ install or refresh. Any other `harness-hooks` entry is left alone and the block 
 
 **The agent.** The agent (`harness-hooks agent`, started by the OS on the first connection, or by the first hook that finds it down) holds the token and one kept-alive connection to the
 gateway. Every Claude Code and Codex hook is the compiled client as a command; it reaches the agent over the agent's 0600 unix socket (op `hook`). The agent opens no TCP port (ADR 0008).
-The token never leaves the agent, and only the agent sends it, to an https gateway or loopback. A cold first hook (the agent was stopped) may wait up to 1 s, counted from the agent's start, for the login; if the token is not there by then the hook answers `{}`, as a hook of a client that fails open does. A client that fails closed waits up to the hook timeout and then denies.
+The token never leaves the agent, and only the agent sends it, to an https gateway or loopback. A cold first hook (the agent was stopped) may wait up to 1 s, counted from the agent's start, for the login; if the token is not there by then the hook answers `{}`, as a hook of a client that fails open does. The wait is min(the end of the 1 s window, half the hook timeout), so with `HOOK_SHIM_TIMEOUT_MS=1200` it is at most 600 ms; a hook that arrives in the last 110 ms of the window still gets 110 ms. A client that fails closed waits up to the hook timeout and then denies.
 
 **Fail open.** `aot`: the client
 always exits 0 with `{}` (or the fail-closed answer with `HOOK_SHIM_FAIL=closed`), and prints the once-per-session "not logged in" notice. If the agent is

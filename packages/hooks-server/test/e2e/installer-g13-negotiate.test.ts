@@ -5,6 +5,9 @@ import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bu
 import { BOOTSTRAP_SH, cleanupAll, filesUnder, serialOf, sh, startFront } from "./installer-kit.ts";
 import { processTree, tcpListenersOf } from "./proc-kit.ts";
 import { install, machineFor, stateOf, read, clientEnv, claudeHooks, handler, modeOf, aotTools } from "./installer-g13-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // G13 (contract C4, C6): install.sh negotiates with the server, installs the platform binary and renders the hook files per transport.
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.

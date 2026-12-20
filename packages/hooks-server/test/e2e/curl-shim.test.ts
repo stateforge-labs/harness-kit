@@ -19,6 +19,9 @@ import {
 import { fixture, variant } from "./kit.ts";
 import { pathWith, realCurlHas } from "./fake-curl.ts";
 import { eventually, refusesToStart, spawnWithSocket, startServer, startSocketServer, type RunningServer, type RunningSocketServer } from "./harness.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const mod = (name: string) => join(import.meta.dir, "middleware-modules", `${name}.ts`);
 const REASON = "V1-DENY-REASON\nV1-DENY-HINT";

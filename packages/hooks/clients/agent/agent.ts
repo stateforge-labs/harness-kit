@@ -109,8 +109,6 @@ class Agent {
   private readonly aheadTiming = aheadTimings();
   /** The start-up refresh while it runs (C9): every hook that arrives meanwhile waits for it, within its own budget. */
   private warming: Promise<void> | undefined;
-  /** When this process started (epoch ms): the start window of START_WINDOW_MS counts from here. */
-  private readonly processStart = performance.timeOrigin;
   /** Write the login-needed state when no login is stored (only an agent that was started to serve hooks; the login command's agent gets its tokens next). */
   private recordMissing = false;
   /** Why a login is needed, once the agent knows. */
@@ -148,12 +146,14 @@ class Agent {
 
   /**
    * The fail-open wait of a hook that arrives at `arrived` while the start-up refresh runs, in ms from now (never negative, ADR 0008).
-   * In the start window (START_WINDOW_MS from the process start) every hook waits at most until the window ends; a hook that arrives
-   * later keeps LATER_HOOK_BUDGET_MS. Never more than half of the hook timeout, so the post and the answer still fit.
+   * In the start window (START_WINDOW_MS from the process start) a hook waits until the window ends, but at least LATER_HOOK_BUDGET_MS, so a hook
+   * that arrives just before the end is no worse off than one that arrives just after; a hook that arrives later keeps LATER_HOOK_BUDGET_MS.
+   * Never more than half of the hook timeout (min(window end, timeout / 2)), so the post and the answer still fit.
+   * The clock is the monotonic `performance.now()` (ms since this process started), so a step of the wall clock cannot move the window.
    */
-  private warmBudget(arrived: number): number {
-    const windowEnd = this.processStart + START_WINDOW_MS;
-    const budget = arrived < windowEnd ? windowEnd - arrived : LATER_HOOK_BUDGET_MS;
+  private warmBudget(): number {
+    const sinceStart = performance.now();
+    const budget = sinceStart < START_WINDOW_MS ? Math.max(START_WINDOW_MS - sinceStart, LATER_HOOK_BUDGET_MS) : LATER_HOOK_BUDGET_MS;
     return Math.max(0, Math.min(budget, Math.floor(this.hookConfig.timeoutMs / 2)));
   }
 
@@ -382,7 +382,7 @@ class Agent {
       const arrived = Date.now();
       const deadline = arrived + this.hookConfig.timeoutMs;
       const waiting = this.warming !== undefined;
-      const state = await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : this.warmBudget(arrived));
+      const state = await this.firstHookWait(request.failClosed === true ? this.hookConfig.timeoutMs : this.warmBudget());
       // How long this hook waited for the login (contract C9): absent when it did not wait.
       const waited = waiting ? { waited_ms: Date.now() - arrived } : {};
       if (state === "warming") return { ok: false, reason: HookReason.Warming, ...waited };

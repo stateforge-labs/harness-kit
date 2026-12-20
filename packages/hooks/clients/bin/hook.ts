@@ -206,6 +206,7 @@ export async function runHook(harness: string, event?: string): Promise<string> 
 }
 
 async function runHookInner(harness: string, event?: string): Promise<string> {
+  waitedMs = undefined;
   let body = "";
   let env: ShimEnv | undefined;
   let agent: AgentSettings | undefined;

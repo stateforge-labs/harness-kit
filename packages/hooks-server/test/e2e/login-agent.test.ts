@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { decodeClaims, installSecretToolStub, installSecurityStub, makeSandbox, type Sandbox } from "./agent-kit.ts";
 import { startFakeAuthentik, verifyJwt, type FakeAuthentik } from "./fake-authentik.ts";
 import { eventually } from "./harness.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // End to end: the real CLI (built to one node-target ESM file), the real agent it starts detached, a fake Authentik.
 

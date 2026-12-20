@@ -8,6 +8,9 @@ import { EnvVar, processEnv, setEnv as setKnownEnv, shimPath, type EnvVarName } 
 import { startFakeAgent, type FakeAgent } from "./fake-agent.ts";
 import { hookEnvNames, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // The shim and the OpenCode plugin get their token from the login agent. The agent is a stand-in that speaks the socket
 // protocol (fake-agent.ts); the server is the real one, behind a recorder that sees what the client sent.

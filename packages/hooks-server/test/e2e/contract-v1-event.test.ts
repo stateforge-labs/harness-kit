@@ -4,6 +4,9 @@ import { adapters } from "@stateforge-labs/harness-hooks";
 import { startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 let srv: RunningServer;
 beforeAll(async () => {

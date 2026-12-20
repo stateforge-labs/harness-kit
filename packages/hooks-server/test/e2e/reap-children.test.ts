@@ -90,4 +90,30 @@ describe("a test run leaves no hooks-server process behind", () => {
     expect(r.servers).toBeGreaterThan(0);
     expect(r.left).toEqual([]);
   }, 90_000);
+
+  // Per file: the child that file A leaves is killed when A's tests end, so file B (the next one in the same run) finds it gone.
+  for (const [reaps, passes] of [[true, true], [false, false]] as const) {
+    test(`two files in one run: A ${reaps ? "calls" : "does not call"} reapAfterAll(), so B ${passes ? "finds A's child gone" : "still finds it (the run only reaps at its end)"}`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), "reap-two-"));
+      const proc = Bun.spawn(["bun", "test", "--timeout", "30000", "./packages/hooks-server/test/e2e/reap-two-1-probe.test.ts", "./packages/hooks-server/test/e2e/reap-two-2-probe.test.ts"], {
+        cwd: ROOT,
+        env: { ...process.env, TMPDIR: dir, REAP_TWO_DIR: dir, REAP_TWO_A_REAPS: reaps ? "1" : "0", BUN_OPTIONS: "--conditions=stateforge-source" },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      expect((await proc.exited) === 0).toBe(passes);
+      // and at the end of the run nothing is left either way
+      await Bun.sleep(300);
+      const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
+      expect(() => process.kill(pid, 0)).toThrow();
+    }, 90_000);
+  }
+
+  test("every e2e test file that starts a process or a server calls reapAfterAll()", () => {
+    const spawning = /Bun\.spawn\(|startServer|makeSandbox|startFront|spawnWithSocket|startSocketServer|startCapturingServer|startFakeAuthentik|startFakeHookAgent/;
+    const missing = readdirSync(import.meta.dir)
+      .filter((f) => f.endsWith(".test.ts") && !f.startsWith("reap-"))
+      .filter((f) => spawning.test(readFileSync(join(import.meta.dir, f), "utf8")) && !readFileSync(join(import.meta.dir, f), "utf8").includes("reapAfterAll();"));
+    expect(missing).toEqual([]);
+  });
 });
