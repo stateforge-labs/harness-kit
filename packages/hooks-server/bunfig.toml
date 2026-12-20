@@ -1,0 +1,3 @@
+[test]
+# the same reaper as the root bunfig.toml (one shared file), for runs from this directory
+preload = ["./test/reap-children.ts"]

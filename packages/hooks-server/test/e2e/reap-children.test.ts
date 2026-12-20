@@ -7,6 +7,9 @@ import { join } from "node:path";
 // The processes of one run are found by a unique marker in their environment, never by name.
 const ROOT = join(import.meta.dir, "..", "..", "..", "..");
 const PROBE = "packages/hooks-server/test/e2e/reap-children-probe.test.ts";
+const PKG = join(ROOT, "packages", "hooks-server");
+const PKG_PROBE = "test/e2e/reap-children-probe.test.ts";
+const Where = { Root: "root", Package: "package" } as const;
 
 function carrying(marker: string): number[] {
   const found: number[] = [];
@@ -29,11 +32,11 @@ function isServer(pid: number): boolean {
   }
 }
 
-async function run(mode: "fail" | "hang", end: null | "SIGINT" | "SIGTERM"): Promise<{ servers: number; left: number[]; code: number | null }> {
+async function run(mode: "fail" | "hang", end: null | "SIGINT" | "SIGTERM", where: (typeof Where)[keyof typeof Where] = Where.Root): Promise<{ servers: number; left: number[]; code: number | null }> {
   const marker = `${process.pid}-${mode}-${end}-${Date.now()}`;
   const dir = mkdtempSync(join(tmpdir(), "reap-"));
-  const proc = Bun.spawn(["bun", "test", "--timeout", "150000", `./${PROBE}`], {
-    cwd: ROOT,
+  const proc = Bun.spawn(["bun", "test", "--timeout", "150000", where === Where.Root ? `./${PROBE}` : `./${PKG_PROBE}`], {
+    cwd: where === Where.Root ? ROOT : PKG,
     env: { ...process.env, TMPDIR: dir, REAP_PROBE_MODE: mode, REAP_PROBE_MARKER: marker, BUN_OPTIONS: "--conditions=stateforge-source" },
     stdout: "ignore",
     stderr: "ignore",
@@ -78,6 +81,12 @@ describe("a test run leaves no hooks-server process behind", () => {
 
   test("SIGTERM in the middle of the run", async () => {
     const r = await run("hang", "SIGTERM");
+    expect(r.servers).toBeGreaterThan(0);
+    expect(r.left).toEqual([]);
+  }, 90_000);
+
+  test.each(["fail", "SIGINT", "SIGTERM"] as const)("the same, when `bun test` runs from packages/hooks-server: %s", async (how) => {
+    const r = how === "fail" ? await run("fail", null, Where.Package) : await run("hang", how, Where.Package);
     expect(r.servers).toBeGreaterThan(0);
     expect(r.left).toEqual([]);
   }, 90_000);
