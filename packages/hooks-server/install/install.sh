@@ -179,26 +179,69 @@ trim_blanks() {
   printf '%s' "$tb_s"
 }
 
-# The key of a client.env line as every reader could read it: the text before the first `=`, reduced to [A-Za-z0-9_]. Blanks of any kind
-# (NBSP, a BOM, U+2000..., which dash's [:space:] does not know and the clients' trim() does) fall away, so the shell can only err by
-# taking a line for a managed key that the clients would not, which is the safe direction.
+# Two ways to read the key of a client.env line, for two jobs.
+# DROP (the carry-over in write_client_env): env_key, the text before the first `=` reduced to [A-Za-z0-9_]. Over-matching is safe there:
+# a line that might be ours is not carried over.
 env_key() { printf '%s' "${1%%=*}" | LC_ALL=C tr -cd 'A-Za-z0-9_'; }
 
+# READ (env_file_get and everything built on it) is exact, as parseClientEnv reads (String.trim() on the line, the key and the value): the
+# blanks that trim() removes are ASCII blanks and these Unicode ones, here as UTF-8 byte strings: U+00A0, U+1680, U+2000..U+200A, U+2028,
+# U+2029, U+202F, U+205F, U+3000 and U+FEFF. They are removed from both ends only; nothing else (punctuation included) is removed.
+JS_BLANKS=$(printf '\302\240 \341\232\200 \342\200\200 \342\200\201 \342\200\202 \342\200\203 \342\200\204 \342\200\205 \342\200\206 \342\200\207 \342\200\210 \342\200\211 \342\200\212 \342\200\250 \342\200\251 \342\200\257 \342\201\237 \343\200\200 \357\273\277')
+
+# trim() of the clients, on a string.
+trim_js() {
+  tj_s=$1
+  tj_more=1
+  while [ "$tj_more" = 1 ]; do
+    tj_more=0
+    tj_n=${tj_s#"${tj_s%%[![:space:]]*}"}
+    tj_n=${tj_n%"${tj_n##*[![:space:]]}"}
+    for tj_q in $JS_BLANKS; do
+      case $tj_n in "$tj_q"*) tj_n=${tj_n#"$tj_q"} ;; esac
+      case $tj_n in *"$tj_q") tj_n=${tj_n%"$tj_q"} ;; esac
+    done
+    if [ "$tj_n" != "$tj_s" ]; then tj_more=1; fi
+    tj_s=$tj_n
+  done
+  printf '%s' "$tj_s"
+}
+
 # Reads KEY from a client.env style file: KEY=value lines, no quoting, no expansion, never sourced. Comments and lines without `=` are
-# skipped; the key is matched by env_key; the last line wins.
+# skipped; a line counts for KEY only when its trimmed key is exactly KEY; the last line wins.
 env_file_get() {
   [ -f "$2" ] || return 0
   ef_value=
   while IFS= read -r ef_line || [ -n "$ef_line" ]; do
-    ef_line=$(trim_blanks "$ef_line")
+    ef_line=$(trim_js "$ef_line")
     case $ef_line in
       '#'* | '') ;;
       *=*)
-        if [ "$(env_key "$ef_line")" = "$1" ]; then ef_value=$(trim_blanks "${ef_line#*=}"); fi
+        if [ "$(trim_js "${ef_line%%=*}")" = "$1" ]; then ef_value=$(trim_js "${ef_line#*=}"); fi
         ;;
     esac
   done <"$2"
   printf '%s' "$ef_value"
+}
+
+# Whether any line that only the wide rule takes for HOOK_SHIM_FAIL says `closed` (an exact line is read by env_file_get; this one looks like the key by env_key, the value reduced to [a-z]). Such a line may close a client, never open one.
+env_file_closed_wide() {
+  [ -f "$1" ] || return 1
+  while IFS= read -r ecw_line || [ -n "$ecw_line" ]; do
+    case $ecw_line in *=*) ;; *) continue ;; esac
+    case $(trim_blanks "$ecw_line") in '#'*) continue ;; esac
+    [ "$(env_key "$ecw_line")" = HOOK_SHIM_FAIL ] || continue
+    [ "$(trim_js "${ecw_line%%=*}")" = HOOK_SHIM_FAIL ] && continue # an exact line is read by env_file_get, last line wins
+    [ "$(printf '%s' "${ecw_line#*=}" | LC_ALL=C tr -cd 'abcdefghijklmnopqrstuvwxyz')" = closed ] && return 0
+  done <"$1"
+  return 1
+}
+
+# Whether client.env says closed: the exact reading, or the wide one (which can only add closed).
+file_says_closed() {
+  [ -f "$CLIENT_ENV" ] || return 1
+  [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV")" = closed ] && return 0
+  env_file_closed_wide "$CLIENT_ENV"
 }
 
 # A client.env that is a symlink, not ours, writable by others, or in a directory writable by others is ignored.
@@ -513,14 +556,14 @@ relay_state_clear() {
 fail_closed() {
   [ "$FAIL_OPEN" = 1 ] && return 1
   [ "${HOOK_SHIM_FAIL:-}" = closed ] && return 0
-  [ -f "$CLIENT_ENV" ] && [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV" | LC_ALL=C tr -cd 'abcdefghijklmnopqrstuvwxyz')" = closed ]
+  file_says_closed
 }
 
 # Said once per run: what decides, and the way out, when the sources disagree or the file cannot be trusted.
 fail_closed_note() {
   if [ "$FAIL_OPEN" = 1 ]; then say "fail-open: --fail-open was given; HOOK_SHIM_FAIL=open is written to client.env"; return 0; fi
   fcn_file=
-  if [ -f "$CLIENT_ENV" ]; then fcn_file=$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV" | LC_ALL=C tr -cd 'abcdefghijklmnopqrstuvwxyz'); fi
+  if file_says_closed; then fcn_file=closed; fi
   if [ "$fcn_file" = closed ] && [ "${HOOK_SHIM_FAIL-closed}" != closed ]; then
     warn "client.env says HOOK_SHIM_FAIL=closed; the environment value '$HOOK_SHIM_FAIL' does not open it. This client stays closed. To open it, run this with --fail-open."
   fi

@@ -331,3 +331,9 @@ inside the 150 ms cold budget.
 
 A client that still has `shim/run-shim.sh` installed adds `shim=keep` to its manifest query; the negotiated manifest then lists `shim/run-shim.sh` and `shim/hook-shim.mjs` whatever the chosen transports, and the client keeps `HOOK_RUNTIME` in `client.env` while it is executable. Sessions that started under the first release hold its hook commands (Claude's cached plugin copy, Codex's `hooks.json` read at start); they keep getting real answers, and a closed client keeps denying. Both stay until `install.sh --uninstall` (which removes the state directory and `client.env`); there is no timer.
 
+## client.env trust (supervisor decision)
+
+A `client.env` that passes the safety check (a regular file, not a link, owned by the user, not writable by group or others, in a directory that group and others cannot write; the install writes it with mode 600) is the user's own configuration and is trusted as written: a person who can write it can already run code as that user. A finding that needs a line in a safe file is a minor, unless our own installer adds or promotes the line. Lines copied by the released installer from a file that was unsafe at the time are covered by the drop rule.
+
+How the two readers treat a line: the install drops, when it rewrites the file, every line whose key (the text before the first `=`, reduced to `[A-Za-z0-9_]`) is one it owns, so over-matching is safe there. It reads values exactly as `parseClientEnv` does: `trim()` of the line, the key and the value, which removes the ASCII blanks and, at both ends only, the Unicode blanks U+00A0, U+1680, U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF (their UTF-8 byte strings in the shell); no punctuation is removed, so `HOOK_URL.=x` is not `HOOK_URL`. A line that only the wide rule takes for `HOOK_SHIM_FAIL` can set closed, never open (installer and `run-shim.sh`); when `tr` fails in `run-shim.sh` the file counts as closed.
+
