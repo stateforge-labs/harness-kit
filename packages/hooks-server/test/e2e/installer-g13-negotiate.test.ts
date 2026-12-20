@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion, sha } from "./installer-binary-kit.ts";
 import { BOOTSTRAP_SH, cleanupAll, filesUnder, serialOf, sh, startFront } from "./installer-kit.ts";
+import { processTree, tcpListenersOf } from "./proc-kit.ts";
 import { install, machineFor, stateOf, read, clientEnv, claudeHooks, handler, modeOf, aotTools } from "./installer-g13-kit.ts";
 
 // G13 (contract C4, C6): install.sh negotiates with the server, installs the platform binary and renders the hook files per transport.
@@ -52,6 +53,43 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const dir = join(stateOf(m), "rendered", "claude-marketplace");
     expect(modeOf(dir)).toBe(0o700);
     for (const file of filesUnder(dir)) expect(modeOf(file)).toBe(0o600);
+  });
+
+  test("fail-closed Claude installs (HOOK_SHIM_FAIL=closed in client.env, and in the environment) use the command for every event, like the open ones (ADR 0008)", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    mkdirSync(m.confDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(m.confDir, "client.env"), "HOOK_SHIM_FAIL=closed\n", { mode: 0o600 });
+    expect((await install(front, m)).code).toBe(0);
+    expect(clientEnv(m)).toContain("HOOK_SHIM_FAIL=closed\n");
+    aotTools(m);
+    expect(handler(m, "SessionStart")).toMatchObject({ type: "command", args: ["hook", "claude", "SessionStart"] });
+    for (const groups of Object.values(claudeHooks(m))) for (const g of groups) for (const h of g.hooks) expect(h.type).toBe("command");
+    // the same with the closed flag only in the process environment of the install
+    const front2 = await startFront();
+    const m2 = await machineFor(front2, 1, (x) => ({ ...x.env, HOOK_SHIM_FAIL: "closed" }));
+    expect((await install(front2, m2)).code).toBe(0);
+    aotTools(m2);
+    for (const q of [...front.queries, ...front2.queries]) expect(q).not.toContain("fail=");
+  });
+
+  test("after an install and a hook, nothing of ours listens on a TCP port: the agent has its unix socket only, and no unit names an address", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    expect((await install(front, m)).code).toBe(0);
+    // a hook starts the agent on demand (the stub user manager does not hold the socket)
+    const bin = join(stateOf(m), "current", "bin", "harness-hooks");
+    const p = Bun.spawn([bin, "hook", "claude", "PreToolUse"], { env: m.env, stdin: new Blob([JSON.stringify({ hook_event_name: "PreToolUse", session_id: "no-tcp", tool_name: "Bash", tool_input: { command: "ls" } })]), stdout: "pipe", stderr: "pipe" });
+    await Promise.all([new Response(p.stdout).text(), p.exited]);
+    const pids = Bun.spawnSync(["pgrep", "-f", `${bin} agent`]).stdout.toString().split("\n").filter(Boolean).map(Number);
+    expect(pids.length).toBeGreaterThan(0);
+    expect(tcpListenersOf(pids.flatMap(processTree))).toEqual([]);
+    expect(existsSync(join(m.runtime, "harness-hooks", "agent.sock"))).toBe(true);
+    // no unit, no config line and no state file of this install names a loopback address, a port or a key
+    const units = join(m.home, ".config", "systemd", "user");
+    for (const name of existsSync(units) ? readdirSync(units) : []) expect(read(join(units, name))).not.toMatch(/ListenStream=[0-9.]+:|relay/);
+    expect(clientEnv(m)).not.toMatch(/RELAY|PORT/);
+    expect(existsSync(join(m.confDir, "relay.key"))).toBe(false);
   });
 
   test("Codex gets the binary as the command for every event", async () => {
