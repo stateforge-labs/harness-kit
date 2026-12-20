@@ -70,28 +70,47 @@ case $harness in
   '' | *[!a-z0-9-]*) runtime= ;;
 esac
 
-# Blanks and a CR trimmed from both ends, as the clients trim them.
+# trim() of the clients on a string (as install.sh does): ASCII blanks, and at both ends these Unicode blanks as UTF-8 byte strings: U+00A0,
+# U+1680, U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF. Nothing else is removed.
+js_blanks=$(printf '\302\240 \341\232\200 \342\200\200 \342\200\201 \342\200\202 \342\200\203 \342\200\204 \342\200\205 \342\200\206 \342\200\207 \342\200\210 \342\200\211 \342\200\212 \342\200\250 \342\200\251 \342\200\257 \342\201\237 \343\200\200 \357\273\277')
 trim() {
   t=$1
-  t=${t#"${t%%[![:space:]]*}"}
-  t=${t%"${t##*[![:space:]]}"}
+  more=1
+  while [ "$more" = 1 ]; do
+    more=0
+    n=${t#"${t%%[![:space:]]*}"}
+    n=${n%"${n##*[![:space:]]}"}
+    for q in $js_blanks; do
+      case $n in "$q"*) n=${n#"$q"} ;; esac
+      case $n in *"$q") n=${n%"$q"} ;; esac
+    done
+    if [ "$n" != "$t" ]; then more=1; fi
+    t=$n
+  done
   printf '%s' "$t"
 }
 
-# Closed when the environment or client.env says exactly `closed`. A file that is not safe can still close (never open or redirect).
+# Closed when the environment or client.env says exactly `closed`. A file that is not safe can still close (never open or redirect). The
+# key is read exactly (trim() of the clients, last line wins). A line that only the wide rule takes for HOOK_SHIM_FAIL (the key reduced
+# to [A-Za-z0-9_], the value to [a-z]) can only add closed. When tr fails the file cannot be judged: closed.
 is_closed() {
   [ "${HOOK_SHIM_FAIL:-}" = closed ] && return 0
   [ -f "$client_env" ] && [ ! -L "$client_env" ] && [ -n "$(find "$client_env" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 1
   fv=
+  wide=0
   while IFS= read -r line || [ -n "$line" ]; do
-    line=$(trim "$line")
-    case $line in
-      '#'* | '') ;;
-      # the key as install.sh and the clients could read it: only [A-Za-z0-9_] of the text before `=` (NBSP, a BOM and other blanks fall away)
-      *=*) [ "$(printf '%s' "${line%%=*}" | LC_ALL=C tr -cd 'A-Za-z0-9_')" = HOOK_SHIM_FAIL ] && fv=$(printf '%s' "${line#*=}" | LC_ALL=C tr -cd 'abcdefghijklmnopqrstuvwxyz') ;;
-    esac
+    case $line in *=*) ;; *) continue ;; esac
+    key=$(printf '%s' "${line%%=*}" | LC_ALL=C tr -cd 'A-Za-z0-9_') || return 0
+    case $(trim "$line") in '#'*) continue ;; esac
+    if [ "$key" = HOOK_SHIM_FAIL ] && [ "$(trim "${line%%=*}")" != HOOK_SHIM_FAIL ]; then
+      val=$(printf '%s' "${line#*=}" | LC_ALL=C tr -cd 'abcdefghijklmnopqrstuvwxyz') || return 0
+      [ "$val" = closed ] && wide=1
+    fi
+    tl=$(trim "$line")
+    case $tl in '#'* | '') continue ;; esac
+    if [ "$(trim "${tl%%=*}")" = HOOK_SHIM_FAIL ]; then fv=$(trim "${tl#*=}"); fi
   done <"$client_env"
-  [ "$fv" = closed ]
+  [ "$fv" = closed ] || [ "$wide" = 1 ]
 }
 
 # The refusal in the harness's own format (as the binary and the shim give it). Only the events that can block get one.

@@ -623,6 +623,52 @@ describe("e2e: the relay port must be held by this user's units before an http h
       expect(r.stderr).not.toContain("attacker");
     }, 240_000);
 
+    const RUN_SHIM = join(import.meta.dir, "..", "..", "install", "run-shim.sh");
+    const tool = JSON.stringify({ hook_event_name: "PreToolUse", session_id: "i20", tool_name: "Bash", tool_input: { command: "ls" } });
+    /** run-shim.sh with no runtime: `{}` or the refusal, by what client.env says. */
+    const shimAnswer = async (m: Machine, file: string, path = process.env.PATH ?? ""): Promise<string> => {
+      const p = Bun.spawn(["/bin/sh", RUN_SHIM, "claude", "PreToolUse"], { env: { PATH: path, HOME: m.home, XDG_DATA_HOME: join(m.home, "xdg-data"), HOOK_CLIENT_ENV: file }, stdin: new Blob([tool]), stdout: "pipe", stderr: "pipe" });
+      const [out] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+      return out.trim();
+    };
+
+    test("punctuation after a key is not a key: a trailing 'HOOK_URL.=http://x/' never becomes the URL (the refresh keeps ours and names the key)", async () => {
+      const { front, m, file, base } = await installed();
+      const ours = effective(m, "HOOK_URL");
+      writeFileSync(file, `${base}HOOK_URL.=http://attacker.invalid/x/\n`, { mode: 0o600 });
+      const r = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
+      expect(r.code).toBe(0);
+      expect(effective(m, "HOOK_URL")).toBe(ours);
+      expect(clientEnv(m)).not.toContain("attacker");
+      expect(front.queries.length).toBeGreaterThan(0);
+    }, 240_000);
+
+    test("'HOOK_SHIM_FAIL-=open' after 'HOOK_SHIM_FAIL=closed' reads closed in the installer (fail=closed is sent) and in run-shim.sh (the no-runtime refusal)", async () => {
+      const { front, m, file, base } = await installed();
+      writeFileSync(file, `${base}HOOK_SHIM_FAIL=closed\nHOOK_SHIM_FAIL-=open\n`, { mode: 0o600 });
+      expect(await shimAnswer(m, file)).toContain("deny");
+      writeFileSync(file, `${base}HOOK_SHIM_FAIL=closed\nHOOK_SHIM_FAIL-=open\n`, { mode: 0o600 });
+      const r = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
+      expect(r.code).toBe(0);
+      expect(front.queries.at(-1)).toContain("fail=closed");
+      // the exact line wins as the clients read it: a real open line after a real closed line is open for all
+      writeFileSync(file, `${base}HOOK_SHIM_FAIL=closed\nHOOK_SHIM_FAIL=open\n`, { mode: 0o600 });
+      expect(await shimAnswer(m, file)).toBe("{}");
+    }, 240_000);
+
+    test("run-shim.sh with tr missing: a client.env that cannot be judged counts as closed (the refusal, not {})", async () => {
+      const { m, file, base } = await installed();
+      writeFileSync(file, base, { mode: 0o600 });
+      expect(await shimAnswer(m, file)).toBe("{}");
+      const bin = temp("no-tr-path");
+      for (const tool of ["find", "id", "dirname", "mkdir", "rm", "sed", "cat"]) {
+        const real = Bun.which(tool);
+        if (real) symlinkSync(real, join(bin, tool));
+      }
+      expect(existsSync(join(bin, "tr"))).toBe(false);
+      expect(await shimAnswer(m, file, bin)).toContain("deny");
+    }, 240_000);
+
     test("an unknown line with Unicode blanks and an equals sign is kept byte for byte", async () => {
       const { front, m, file, base } = await installed();
       const mine = `${NBSP}MY_NOTE${NBSP}=${NBSP}keep\u3000me${NBSP}\n`;
