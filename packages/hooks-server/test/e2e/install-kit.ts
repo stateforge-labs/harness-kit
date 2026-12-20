@@ -25,6 +25,8 @@ export interface BuildOptions {
   out?: string;
   /** `--platforms` of build-install.ts: `none` (the default here) leaves the compiled binaries out, which keeps the bundle small and the build fast. */
   platforms?: string;
+  /** `--binaries-from` of build-install.ts: take the chosen platforms' gzipped binaries from an earlier build instead of compiling them. */
+  binariesFrom?: string;
 }
 
 async function run(cmd: string[], env: Record<string, string | undefined> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -36,7 +38,7 @@ async function run(cmd: string[], env: Record<string, string | undefined> = {}):
 export async function buildBundle(options: BuildOptions = {}): Promise<{ out: string; root: string }> {
   const root = await mkdtemp(join(tmpdir(), "harness-hooks-kit-"));
   const out = options.out ?? join(root, "bundle");
-  const args = ["--out", out, "--serial", String(options.serial ?? 1), "--commit", options.commit ?? TEST_COMMIT, "--platforms", options.platforms ?? "none"];
+  const args = ["--out", out, "--serial", String(options.serial ?? 1), "--commit", options.commit ?? TEST_COMMIT, "--platforms", options.platforms ?? "none", ...(options.binariesFrom === undefined ? [] : ["--binaries-from", options.binariesFrom])];
   const built = await run([process.execPath, BUILD_SCRIPT, ...args], {
     BUN_OPTIONS: "--conditions=stateforge-source",
     SOURCE_DATE_EPOCH: options.epoch ?? TEST_EPOCH,

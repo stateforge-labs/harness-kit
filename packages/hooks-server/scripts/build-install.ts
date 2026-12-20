@@ -7,11 +7,12 @@ import { ENG_HOOKS, HOOK_TIMEOUT_S } from "./lib/client-config.ts";
 import { signAdHoc } from "./lib/sign-darwin.ts";
 import { BINARY_ENTRY, BINARY_TARGETS, compileBinary, VERSION_DEFINE } from "./lib/compile-binary.ts";
 
-// Build the install bundle that hooks-server serves under /install/: bun scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--platforms <list>|none]
+// Build the install bundle that hooks-server serves under /install/: bun scripts/build-install.ts --out <dir> [--serial N] [--commit SHA] [--platforms <list>|none] [--binaries-from <dir>]
+// --binaries-from takes the gzipped binaries of the chosen platforms from <dir>/bin/<platform>/ (an earlier build of each platform) instead of compiling them; CI builds one platform per job and joins them this way.
 // --platforms picks the compiled binaries (default: all of linux-x64, linux-arm64, darwin-arm64, darwin-x64; comma-separated; `none` for a bundle for tests that do not run them).
 // built_at is SOURCE_DATE_EPOCH, else the commit time. Two builds of one commit, serial and time give byte-equal files. The bundle is not signed: the gateway authenticates every download, and the manifest sha256 values guard against a corrupt one.
 
-const Flag = { Out: "--out", Serial: "--serial", Commit: "--commit", Platforms: "--platforms" } as const;
+const Flag = { Out: "--out", Serial: "--serial", Commit: "--commit", Platforms: "--platforms", BinariesFrom: "--binaries-from" } as const;
 const NO_PLATFORMS = "none";
 const NAME = "harness-hooks";
 const OWNER = "stateforge-labs";
@@ -128,16 +129,30 @@ if (!existsSync(BINARY_ENTRY)) fail(`${BINARY_ENTRY} is missing`);
 const platformArg = option(Flag.Platforms);
 const chosen = platformArg === undefined ? Object.keys(BINARY_TARGETS) : platformArg === NO_PLATFORMS ? [] : platformArg.split(",");
 for (const name of chosen) if (!(name in BINARY_TARGETS)) fail(`${Flag.Platforms}: unknown platform "${name}" (known: ${Object.keys(BINARY_TARGETS).join(", ")}, or ${NO_PLATFORMS})`);
+const binariesFrom = option(Flag.BinariesFrom);
+if (binariesFrom !== undefined && resolve(binariesFrom) === resolve(out)) fail(`${Flag.BinariesFrom} must not be the ${Flag.Out} directory, which is cleared first`);
+/** Reads one platform's gzipped binary from an earlier build; the manifest hashes these very bytes. */
+async function prebuilt(dir: string, platform: string): Promise<{ gz: Buffer; unpacked: Uint8Array }> {
+  const path = join(dir, "bin", platform, `${BINARY_NAME}.gz`);
+  if (!existsSync(path)) return fail(`${Flag.BinariesFrom}: ${path} is missing`);
+  const gz = await readFile(path);
+  return { gz, unpacked: Bun.gunzipSync(new Uint8Array(gz)) };
+}
 const scratch = await mkdtemp(join(tmpdir(), "build-install-"));
 const started = Date.now();
-const compiled = await Promise.all(chosen.map(async (platform) => ({ platform, ...(await compilePlatform(platform, BINARY_TARGETS[platform as keyof typeof BINARY_TARGETS], scratch)) })));
+const compiled = await Promise.all(
+  chosen.map(async (platform) => ({
+    platform,
+    ...(binariesFrom === undefined ? await compilePlatform(platform, BINARY_TARGETS[platform as keyof typeof BINARY_TARGETS], scratch) : await prebuilt(binariesFrom, platform)),
+  })),
+);
 await rm(scratch, { recursive: true, force: true });
 for (const { platform, gz, unpacked } of compiled) {
   const path = `bin/${platform}/${BINARY_NAME}.gz`;
   add(path, gz);
   platforms.set(path, { platform, unpackedSha256: sha256(unpacked), unpackedSize: unpacked.length });
 }
-console.log(`build-install: compiled ${compiled.length} binaries in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+console.log(`build-install: ${binariesFrom === undefined ? "compiled" : "took"} ${compiled.length} binaries in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 
 const codexHooks: Record<string, unknown[]> = {};
 const claudeHooks: Record<string, unknown[]> = {};

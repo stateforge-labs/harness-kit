@@ -112,6 +112,21 @@ describe("e2e: build-install", () => {
     }
   });
 
+  test("CI joins one build per platform: --binaries-from gives the same bundle byte for byte, and refuses a missing binary or its own output directory", async () => {
+    const one = await buildBundle({ serial: 7, platforms: "linux-x64" });
+    dirs.push(one.root);
+    const joined = await buildBundle({ serial: 7, platforms: "linux-x64", binariesFrom: one.out });
+    dirs.push(joined.root);
+    const [ta, tb] = await Promise.all([tree(one.out), tree(joined.out)]);
+    expect([...tb.keys()]).toEqual([...ta.keys()]);
+    for (const [path, bytes] of ta) expect(tb.get(path)).toBe(bytes);
+    expect(ta.has("bin/linux-x64/harness-hooks.gz")).toBe(true);
+
+    await expect(buildBundle({ serial: 7, platforms: "linux-x64,linux-arm64", binariesFrom: one.out })).rejects.toThrow("bin/linux-arm64/harness-hooks.gz is missing");
+    await expect(buildBundle({ serial: 7, platforms: "linux-x64", binariesFrom: one.out, out: one.out })).rejects.toThrow("must not be the --out directory");
+    expect(existsSync(join(one.out, "bin", "linux-x64", "harness-hooks.gz"))).toBe(true);
+  });
+
   test("the build time comes from SOURCE_DATE_EPOCH", async () => {
     const a = await buildBundle({ serial: 1, epoch: "1000000000" });
     dirs.push(a.root);
