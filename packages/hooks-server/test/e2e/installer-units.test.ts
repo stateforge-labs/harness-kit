@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLATFORM, bareTools, bundleWithBinary, prepareBinary, setVersion, CLAUDE_VERSION, CODEX_VERSION } from "./installer-binary-kit.ts";
-import { INSTALL_SH, cleanupAll, install, makeMachine, sh, snapshot, startFront, stopAgent, temp, type Front, type Machine } from "./installer-kit.ts";
+import { INSTALL_SH, cleanupAll, install, makeMachine, sh, snapshot, startFront, stopAgent, temp, type Front, type Machine, useTestScope } from "./installer-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
 
 reapAfterAll();
@@ -13,6 +13,7 @@ reapAfterAll();
 // `systemctl --user` is installer-units-live.test.ts.
 
 afterAll(cleanupAll);
+useTestScope();
 // The agent a test left running must be gone before the next test installs.
 const machines: Machine[] = [];
 afterEach(async () => {

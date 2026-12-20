@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { CLAUDE_VERSION, CODEX_VERSION, PLATFORM, bundleWithBinary, changeBundleFile, prepareBinary, setVersion } from "./installer-binary-kit.ts";
 import { startClaude } from "./claude-session-kit.ts";
-import { installArgs } from "./installer-kit.ts";
+import { installArgs, useTestScope, sharedFixture, stopAgent, stopProcessesUnder, processesUnder } from "./installer-kit.ts";
 import { INSTALL_SH, cleanupAll, install, makeMachine, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
 
@@ -15,6 +15,7 @@ reapAfterAll();
 // Upgrade from the installer that is released today (G12: no relay, no units, no --uninstall) to this one, with the G12 login agent running.
 
 afterAll(cleanupAll);
+useTestScope();
 beforeAll(prepareBinary, 120_000);
 
 const RELEASED = "e2aa051";
@@ -848,7 +849,7 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
   const bundles = new Map<number, string>();
   const bundleOf = (serial: number): string => {
     let dir = bundles.get(serial);
-    if (dir === undefined) bundles.set(serial, (dir = bundleWithBinary(serial)));
+    if (dir === undefined) bundles.set(serial, (dir = sharedFixture(() => bundleWithBinary(serial))));
     return dir;
   };
 
@@ -937,6 +938,12 @@ describe("e2e: install.sh killed at each step boundary leaves hooks that a Claud
           expectUsable(t.m, t.claudeDir, at, t.shimOk());
         } finally {
           t.cleanup?.();
+          // no login agent may outlive its boundary's machine: stop what that machine started, then check
+          if (process.env.KILL_TEST_SKIP_AGENT_STOP !== "1") {
+            await stopAgent(t.m.runtime);
+            await stopProcessesUnder(t.m.home);
+          }
+          expect({ at: name, n, left: processesUnder(t.m.home) }).toEqual({ at: name, n, left: [] });
           // each boundary needs a fresh machine of ~200 MB: this one's home is removed now, so the run stays small (only inside this run's own temp directory)
           // a killed install leaves its staging (a ~100 MB binary) in the machine's TMPDIR: that goes too
           for (const dir of [t.m.home, t.m.env.TMPDIR ?? ""]) if (dir.startsWith(`${tmpdir()}/`)) rmSync(dir, { recursive: true, force: true });

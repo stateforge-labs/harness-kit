@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion } from "./installer-binary-kit.ts";
-import { INSTALL_SH, buildBundle, cleanupAll, makeMachine, serialOf, sh, startFront } from "./installer-kit.ts";
+import { INSTALL_SH, buildBundle, cleanupAll, makeMachine, serialOf, sh, startFront, useTestScope } from "./installer-kit.ts";
 import { install, machineFor, stateOf, read, clientEnv, handler, modeOf } from "./installer-g13-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
 
@@ -12,6 +12,7 @@ reapAfterAll();
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
 
 afterAll(cleanupAll);
+useTestScope();
 beforeAll(prepareBinary, 120_000);
 
 describe("e2e: install.sh review fixes (F4, F6, m3, m4, m5, m10)", () => {

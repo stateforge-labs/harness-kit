@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion, sha } from "./installer-binary-kit.ts";
-import { BOOTSTRAP_SH, cleanupAll, filesUnder, serialOf, sh, startFront } from "./installer-kit.ts";
+import { BOOTSTRAP_SH, cleanupAll, filesUnder, serialOf, sh, startFront, useTestScope } from "./installer-kit.ts";
 import { processTree, tcpListenersOf } from "./proc-kit.ts";
 import { install, machineFor, stateOf, read, clientEnv, claudeHooks, handler, modeOf, aotTools } from "./installer-g13-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
@@ -13,6 +13,7 @@ reapAfterAll();
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
 
 afterAll(cleanupAll);
+useTestScope();
 beforeAll(prepareBinary, 120_000);
 
 describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () => {

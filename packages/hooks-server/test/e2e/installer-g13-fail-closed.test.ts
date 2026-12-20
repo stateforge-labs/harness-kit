@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareBinary } from "./installer-binary-kit.ts";
-import { cleanupAll, installArgs, sh, startFront } from "./installer-kit.ts";
+import { cleanupAll, installArgs, sh, startFront, useTestScope } from "./installer-kit.ts";
 import { install, machineFor, stateOf, clientEnv, handler } from "./installer-g13-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
 
@@ -11,6 +11,7 @@ reapAfterAll();
 // G13: the fail-closed rules that outlived the relay (ADR 0008). The binary is the real one (contract C3).
 
 afterAll(cleanupAll);
+useTestScope();
 beforeAll(prepareBinary, 120_000);
 
 const lineCount = (text: string, line: string): number => text.split("\n").filter((l) => l === line).length;

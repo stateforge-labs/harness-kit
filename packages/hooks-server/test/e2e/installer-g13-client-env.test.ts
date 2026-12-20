@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { binary, prepareBinary } from "./installer-binary-kit.ts";
-import { cleanupAll, installArgs, sh, startFront, stopAgent, temp, type Machine } from "./installer-kit.ts";
+import { cleanupAll, installArgs, sh, startFront, stopAgent, temp, type Machine, useTestScope } from "./installer-kit.ts";
 import { install, machineFor, stateOf, read, clientEnv, modeOf } from "./installer-g13-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
 
@@ -12,6 +12,7 @@ reapAfterAll();
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
 
 afterAll(cleanupAll);
+useTestScope();
 beforeAll(prepareBinary, 120_000);
 
 describe("e2e: client.env is carried over only when it is safe (F1)", () => {

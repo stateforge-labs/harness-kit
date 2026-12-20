@@ -1,3 +1,4 @@
+import { afterEach, beforeEach } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -25,9 +26,40 @@ const cleanups: Array<() => unknown> = [];
 /** Agents and fake servers: stopped all at once, before any directory is removed (a machine's agent lives in its runtime dir). */
 const stoppers: Array<() => Promise<unknown>> = [];
 export async function cleanupAll(): Promise<void> {
-  await Promise.all(stoppers.splice(0).map((stop) => stop().catch(() => undefined)));
-  for (const fn of cleanups.splice(0).reverse()) await fn();
+  await Promise.all([...stoppers.splice(0), ...keptStoppers.splice(0)].map((stop) => stop().catch(() => undefined)));
+  for (const fn of [...cleanups.splice(0), ...kept.splice(0)].reverse()) await fn();
 }
+
+/** What one test created: stopped first (every agent), then its directories removed. */
+async function cleanupSince(mark: { c: number; s: number }): Promise<void> {
+  await Promise.all(stoppers.splice(mark.s).map((stop) => stop().catch(() => undefined)));
+  for (const fn of cleanups.splice(mark.c).reverse()) await fn();
+}
+
+/**
+ * Call at the top of a test file: after each test, the agents that test started are stopped and the directories it made (a machine home holds a binary
+ * of about 100 MB per version) are removed, so a file does not keep every test's home until its afterAll. Things made in beforeAll stay.
+ */
+export function useTestScope(): void {
+  let mark = { c: 0, s: 0 };
+  beforeEach(() => {
+    mark = { c: cleanups.length, s: stoppers.length };
+  });
+  afterEach(async () => {
+    await cleanupSince(mark);
+  });
+}
+
+/** Builds a fixture that later tests of the file reuse (a bundle): what it makes belongs to the whole file, not to the test that asked first. */
+export function sharedFixture<T>(make: () => T): T {
+  const mark = { c: cleanups.length, s: stoppers.length };
+  const value = make();
+  kept.push(...cleanups.splice(mark.c), );
+  for (const stop of stoppers.splice(mark.s)) keptStoppers.push(stop);
+  return value;
+}
+const kept: Array<() => unknown> = [];
+const keptStoppers: Array<() => Promise<unknown>> = [];
 export function temp(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), `${prefix}-`));
   cleanups.push(() => {
@@ -142,7 +174,7 @@ export async function startFront(): Promise<Front> {
     async fetch(req) {
       const url = new URL(req.url);
       // A test can reach the same gateway through `/hooks/<segment>/install/...` (an install URL with an odd path segment): it is served as `/hooks/install/...`.
-      url.pathname = url.pathname.replace(/^\/hooks\/[^/]+\/install\//, "/hooks/install/");
+      url.pathname = url.pathname.replace(/^\/hooks\/(?!install\/)[^/]+\/install\//, "/hooks/install/");
       requests.push(`${req.method} ${url.pathname}`);
       if (url.pathname.endsWith("/manifest.txt")) queries.push(url.search);
       if (!gw) return new Response("down", { status: 502 });
@@ -268,6 +300,7 @@ export function makeMachine(harnesses = ["claude", "codex", "opencode"]): Machin
   const runtime = temp("installer-run");
   chmodSync(runtime, 0o700);
   stoppers.push(() => stopAgent(runtime));
+  stoppers.push(async () => stopProcessesUnder(home));
   const confDir = join(home, ".config", "harness-hooks");
   mkdirSync(confDir, { recursive: true, mode: 0o700 });
   chmodSync(confDir, 0o700);
@@ -381,3 +414,39 @@ export async function eventuallyTrue(check: () => boolean, ms = 15_000): Promise
 }
 
 export { existsSync, statSync, readFileSync, writeFileSync, join };
+
+/** Pids (not this process) whose command line names a path under `dir`, or whose HOME is `dir`: what a machine's install and its hooks started. */
+export function processesUnder(dir: string): number[] {
+  const pids: number[] = [];
+  if (!existsSync("/proc") || dir.length < 8) return pids;
+  for (const name of readdirSync("/proc")) {
+    if (!/^[0-9]+$/.test(name) || Number(name) === process.pid) continue;
+    try {
+      const cmd = readFileSync(`/proc/${name}/cmdline`, "utf8");
+      let env = "";
+      try {
+        env = readFileSync(`/proc/${name}/environ`, "utf8");
+      } catch {
+        // not readable
+      }
+      if (cmd.includes(`${dir}/`) || env.split("\0").includes(`HOME=${dir}`)) pids.push(Number(name));
+    } catch {
+      // gone
+    }
+  }
+  return pids;
+}
+
+/** Stops every process of `processesUnder(dir)`: TERM first, KILL for what is left after a second. */
+export async function stopProcessesUnder(dir: string): Promise<void> {
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    for (const pid of processesUnder(dir)) {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // gone
+      }
+    }
+    if (signal === "SIGTERM") await new Promise((done) => setTimeout(done, 1000));
+  }
+}

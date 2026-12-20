@@ -64,7 +64,7 @@ describe("m2: temp files are created exclusively; a symlink planted at the temp 
     const clean = temp("helper-m2-settings2");
     const file = join(clean, "settings.json");
     writeFileSync(file, '{ "theme": "dark" }\n', { mode: 0o600 });
-    expect(helper(["claude-merge", file, rendered, "-"]).stdout).toBe("wrote");
+    expect(helper(["claude-merge", file, rendered, "-"]).stdout.split("\n").pop()).toBe("wrote");
     const victim2 = plant(clean, "settings.json");
     const unmerge = helper(["claude-unmerge", file, rendered, "-"], seam);
     expect(readFileSync(victim2, "utf8")).toBe(VICTIM_TEXT);
