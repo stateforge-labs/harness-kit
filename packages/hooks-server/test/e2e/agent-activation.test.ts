@@ -297,6 +297,39 @@ describe("the agent's login when the OS starts it (C9)", () => {
     expect(seen).toHaveLength(0);
   }, 30_000);
 
+  test("the reported wait is only believed as an integer within 0..the hook timeout: anything else is ignored", async () => {
+    const r = await rig();
+    mkdirSync(r.box.socketDir, { recursive: true, mode: 0o700 });
+    chmodSync(r.box.socketDir, 0o700);
+    let waitedField: unknown;
+    // a stand-in for the agent socket only (the binary's parsing of a reply is under test, not the agent)
+    const listener = Bun.listen({
+      unix: r.box.socket,
+      socket: {
+        data(socket) {
+          socket.write(`${JSON.stringify({ ok: true, status: 200, body: "{}", ...(waitedField === undefined ? {} : { waited_ms: waitedField }) })}\n`);
+          socket.end();
+        },
+      },
+    });
+    try {
+      const reported = async (value: unknown): Promise<string> => {
+        waitedField = value;
+        const proc = Bun.spawn([binary, "hook", "claude", "PreToolUse"], { env: { ...r.box.env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1", HOOK_SHIM_TIMEOUT_MS: "5000" }, stdin: new TextEncoder().encode(JSON.stringify(payload("wait-field"))), stdout: "pipe", stderr: "pipe" });
+        const [, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+        await proc.exited;
+        return /login wait (\S+) ms/.exec(err)?.[1] ?? "none";
+      };
+      expect(await reported(250)).toBe("250");
+      expect(await reported(0)).toBe("0");
+      expect(await reported(5000)).toBe("5000");
+      for (const bad of [5001, 1e12, -1, 1.5, "250", null, true, [250], { n: 250 }]) expect([bad, await reported(bad)]).toEqual([bad, "0"]);
+      expect(await reported(undefined)).toBe("0");
+    } finally {
+      listener.stop(true);
+    }
+  }, 60_000);
+
   test("fail closed: a first hook that arrives in the window waits for the token past 1 s (up to the hook timeout) and is forwarded, not denied", async () => {
     const r = await rig({ env: { HOOK_SHIM_FAIL: "closed", HOOK_SHIM_DENY_REASON: "closed for test" } });
     r.fake.refreshDelayMs = 1500;

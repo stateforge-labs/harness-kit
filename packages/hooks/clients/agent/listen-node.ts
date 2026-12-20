@@ -45,7 +45,7 @@ export function listenNode(target: ListenTarget, handler: ConnHandler): Promise<
     const previous = "unix" in target ? process.umask(target.umask) : undefined;
     const done = (): void => resolve({ drain: () => void server.close(), stop: () => (server.close(), open.forEach((s) => s.destroy())) });
     if ("unix" in target) server.listen(target.unix, done);
-    else server.listen(target.port, target.hostname, done);
+    else reject(new Error("an inherited fd needs the Bun runtime"));
     if (previous !== undefined) process.umask(previous);
   });
 }
