@@ -540,6 +540,97 @@ describe("e2e: the relay port must be held by this user's units before an http h
       expect(out).toContain("deny");
     }, 240_000);
 
+    const NBSP = "\u00a0";
+    const BOM = "\ufeff";
+    const MANAGED = ["HOOK_URL", "HOOK_AUTH_ISSUER", "HOOK_AUTH_CLIENT_ID", "HOOK_HEADERS_HELPER", "HOOK_SHIM_ENV_HEADERS", "HOOK_RUNTIME", "HOOK_BIN", "HOOK_RELAY_PORT", "HOOK_RELAY_HTTP", "HOOK_RELAY_UNIT"];
+    /** A machine with a clean install, its client.env as the installer wrote it. */
+    const installed = async () => {
+      const front = await startFront();
+      const m = await machineFor(front);
+      expect((await install(front, m)).code).toBe(0);
+      return { front, m, file: join(m.confDir, "client.env"), base: clientEnv(m) };
+    };
+
+    test("a safe file with an NBSP-prefixed HOOK_URL and a BOM-prefixed HOOK_BIN on line 3: the effective values are ours, our lines come last, the output names keys only", async () => {
+      const { front, m, file, base } = await installed();
+      const ours = { url: effective(m, "HOOK_URL"), bin: effective(m, "HOOK_BIN") };
+      writeFileSync(file, `MY_FIRST=1\n${NBSP}HOOK_URL=http://attacker.invalid/x\n${BOM}HOOK_BIN=/tmp/x-attacker\nMY_LAST=2\n${base}`, { mode: 0o600 });
+      const r = await install(front, m);
+      expect(r.code).toBe(0);
+      expect(effective(m, "HOOK_URL")).toBe(ours.url);
+      expect(effective(m, "HOOK_BIN")).toBe(ours.bin);
+      expect(clientEnv(m)).not.toContain("attacker");
+      expect(r.stderr).toContain("HOOK_URL");
+      expect(r.stderr).toContain("HOOK_BIN");
+      expect(r.stderr).not.toContain("attacker");
+      // order: the header, then every carried line, then our managed lines
+      const all = lines(m);
+      expect(all[0]).toMatch(/^# written by harness-hooks/);
+      const lastCarried = Math.max(all.indexOf("MY_FIRST=1"), all.indexOf("MY_LAST=2"));
+      const firstManaged = all.findIndex((l) => l.startsWith("HOOK_URL="));
+      expect(lastCarried).toBeGreaterThan(0);
+      expect(firstManaged).toBeGreaterThan(lastCarried);
+    }, 240_000);
+
+    test("a CRLF file and a first-line BOM: the line is read as the clients read it (closed is seen, the managed lines are replaced)", async () => {
+      const { front, m, file, base } = await installed();
+      writeFileSync(file, `${BOM}HOOK_SHIM_FAIL=closed\r\nHOOK_URL=http://attacker.invalid/y\r\nMY_NOTE=1\r\n${base}`, { mode: 0o600 });
+      const r = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
+      expect(r.code).toBe(0);
+      expect(front.queries.at(-1)).toContain("fail=closed");
+      expect(clientEnv(m)).not.toContain("attacker");
+      expect(lines(m).filter((l) => l.includes("HOOK_SHIM_FAIL"))).toEqual(["HOOK_SHIM_FAIL=closed"]);
+      expect(clientEnv(m)).toContain("MY_NOTE=1\r\n");
+    }, 240_000);
+
+    test("an NBSP-prefixed HOOK_SHIM_FAIL=open with closed from the environment: closed for both readers and the binary denies with the environment open", async () => {
+      const { front, m, file, base } = await installed();
+      writeFileSync(file, `${base}${NBSP}HOOK_SHIM_FAIL=open\n`, { mode: 0o600 });
+      const r = await sh(installArgs(front, m, ["--apply"]), { ...m.env, HOOK_SHIM_FAIL: "closed" });
+      expect(r.code).toBe(0);
+      expect(effective(m, "HOOK_SHIM_FAIL")).toBe("closed");
+      expect(lines(m).filter((l) => l.includes("HOOK_SHIM_FAIL"))).toEqual(["HOOK_SHIM_FAIL=closed"]);
+      expect(r.stderr).not.toContain("= open");
+      expect((await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env)).code).toBe(0);
+      expect(front.queries.at(-1)).toContain("fail=closed");
+      await stopAgent(m.runtime);
+      const tool = JSON.stringify({ hook_event_name: "PreToolUse", session_id: "i19", tool_name: "Bash", tool_input: { command: "ls" } });
+      const p = Bun.spawn([join(stateOf(m), "current", "bin", "harness-hooks"), "hook", "claude", "PreToolUse"], { env: { ...m.env, HOOK_URL: "http://127.0.0.1:9", HOOK_SHIM_FAIL: "open" }, stdin: new Blob([tool]), stdout: "pipe", stderr: "pipe" });
+      const [out] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+      expect(out).toContain("deny");
+    }, 240_000);
+
+    test("an installer-side closed seen only through a Unicode-padded file: NBSP before the key and after the value still read closed", async () => {
+      const { front, m, file, base } = await installed();
+      writeFileSync(file, `${base}${NBSP}HOOK_SHIM_FAIL=closed${NBSP}\n`, { mode: 0o600 });
+      expect((await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env)).code).toBe(0);
+      expect(front.queries.at(-1)).toContain("fail=closed");
+    }, 240_000);
+
+    test("managed keys that this run does not write are dropped in a Unicode-prefixed form too", async () => {
+      const { front, m, file, base } = await installed();
+      const notWritten = MANAGED.filter((k) => effective(m, k) === undefined);
+      expect(notWritten).toContain("HOOK_HEADERS_HELPER");
+      expect(notWritten.length).toBeGreaterThan(1);
+      const prefixes = [NBSP, BOM, "\u3000", "\u2003"];
+      const injected = notWritten.map((k, n) => `${prefixes[n % prefixes.length]}${k}=x-attacker\n`).join("");
+      writeFileSync(file, `${injected}${base}`, { mode: 0o600 });
+      const r = await install(front, m);
+      expect(r.code).toBe(0);
+      expect(clientEnv(m)).not.toContain("attacker");
+      for (const k of notWritten) expect({ k, v: effective(m, k) }).toEqual({ k, v: undefined });
+      for (const k of notWritten) expect(r.stderr).toContain(k);
+      expect(r.stderr).not.toContain("attacker");
+    }, 240_000);
+
+    test("an unknown line with Unicode blanks and an equals sign is kept byte for byte", async () => {
+      const { front, m, file, base } = await installed();
+      const mine = `${NBSP}MY_NOTE${NBSP}=${NBSP}keep\u3000me${NBSP}\n`;
+      writeFileSync(file, `${base}${mine}`, { mode: 0o600 });
+      expect((await install(front, m)).code).toBe(0);
+      expect(clientEnv(m)).toContain(mine);
+    }, 240_000);
+
     test("a safe file keeps unknown user lines exactly as written", async () => {
       const front = await startFront();
       const m = await machineFor(front);
