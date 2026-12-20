@@ -12,8 +12,9 @@ const JSON_TYPE = "application/json";
 const TEXT_TYPE = "text/plain; charset=utf-8";
 const PLATFORM_NONE = "none";
 const OS_ARCH_PATTERN = /^[A-Za-z0-9_.-]{1,24}$/;
-const Query = { Os: "os", Arch: "arch", Manager: "manager", Fail: "fail" } as const;
+const Query = { Os: "os", Arch: "arch", Manager: "manager", Fail: "fail", Shim: "shim" } as const;
 const FAIL_CLOSED = "closed";
+const KEEP_SHIM = "keep";
 const MANAGER_PATTERN = /^[a-z]{1,16}$/;
 
 const INSTALL_SH = "install.sh";
@@ -33,6 +34,8 @@ interface Asked {
   platform: string | null;
   activation: Activation;
   failClosed: boolean;
+  /** `shim=keep`: the client still has the first release's hooks in use (sessions that loaded them), so the shim files stay listed. */
+  keepShim: boolean;
   versions: Partial<Record<HarnessName, string>>;
 }
 
@@ -53,6 +56,8 @@ function parseQuery(url: URL, bundle: InstallBundle): Asked | string {
   if (manager === null) return InstallReply.BadQuery(Query.Manager);
   const fail = one(Query.Fail, MANAGER_PATTERN, 16);
   if (fail === null) return InstallReply.BadQuery(Query.Fail);
+  const shim = one(Query.Shim, MANAGER_PATTERN, 16);
+  if (shim === null) return InstallReply.BadQuery(Query.Shim);
   const versions: Partial<Record<HarnessName, string>> = {};
   for (const harness of Object.values(HarnessName)) {
     const value = one(harness, VERSION_PATTERN, VERSION_MAX_CHARS);
@@ -62,10 +67,10 @@ function parseQuery(url: URL, bundle: InstallBundle): Asked | string {
   const platform = platformOf(os, arch);
   // A bundle built without that platform's binary serves the shim, as it does for an unknown platform.
   const bundled = platform !== null && bundle.files.has(binaryPath(platform)) ? platform : null;
-  return { platform: bundled, activation: chooseActivation(bundled, manager), failClosed: fail === FAIL_CLOSED, versions };
+  return { platform: bundled, activation: chooseActivation(bundled, manager), failClosed: fail === FAIL_CLOSED, keepShim: shim === KEEP_SHIM, versions };
 }
 
-function pathsFor(bundle: InstallBundle, platform: string | null, chosen: Record<string, Chosen>): string[] {
+function pathsFor(bundle: InstallBundle, platform: string | null, chosen: Record<string, Chosen>, keepShim: boolean): string[] {
   const transports = (harness: HarnessName): Set<string> => new Set(Object.values(chosen[harness]?.events ?? {}).map((c) => c.transport));
   const claude = transports(HarnessName.Claude);
   const codex = transports(HarnessName.Codex);
@@ -77,7 +82,7 @@ function pathsFor(bundle: InstallBundle, platform: string | null, chosen: Record
     paths.push(INSTALL_HELPER);
     if (usesShim || opencode.size > 0) paths.push(...AGENT_FILES);
   }
-  if (usesShim) paths.push(...SHIM_FILES);
+  if (usesShim || keepShim) paths.push(...SHIM_FILES);
   if (opencode.size > 0) paths.push(...OPENCODE_FILES);
   // The template carries the Codex event set, matchers and timeouts that install-helper codex-render keeps for every transport.
   if (codex.size > 0) paths.push(CODEX_TEMPLATE);
@@ -113,9 +118,9 @@ function textOf(bundle: InstallBundle, platform: string | null, activation: Acti
 export function serveNegotiated(bundle: InstallBundle, rest: string, req: Request): { response: Response; negotiation?: InstallNegotiation } {
   const query = parseQuery(new URL(req.url), bundle);
   if (typeof query === "string") return { response: new Response(query, { status: Status.BadRequest }) };
-  const { platform, activation, failClosed, versions } = query;
+  const { platform, activation, failClosed, keepShim, versions } = query;
   const chosen = choose({ platform, activation, failClosed, versions });
-  const files = pathsFor(bundle, platform, chosen).map((path): [string, InstallFile] => [path, bundle.files.get(path)!]);
+  const files = pathsFor(bundle, platform, chosen, keepShim).map((path): [string, InstallFile] => [path, bundle.files.get(path)!]);
   const matrix = matrixSha256();
   const asText = rest === NEGOTIATE_TEXT;
   const body = asText

@@ -215,8 +215,8 @@ export async function runHook(harness: string, event?: string): Promise<string> 
   let deadline = Date.now();
   try {
     const shim = shimEnv();
+    env = shim; // before anything else that can throw: a closed client must deny then too
     const settings = agentSettings();
-    env = shim;
     agent = settings;
     deadline = Date.now() + shim.timeoutMs;
     const expired = sleep(Math.max(0, deadline - Date.now())).then((): never => {
@@ -234,7 +234,10 @@ export async function runHook(harness: string, event?: string): Promise<string> 
     return await withRelayNotice(await Promise.race([answer, expired]), watch, deadline);
   } catch (err) {
     dropHeldLocks();
-    let out = await fallback(harness, body, env).catch(() => EMPTY_ANSWER);
+    env ??= (() => { try { return shimEnv(); } catch { return undefined; } })();
+    // a failure before the payload was read: the event name from the command line is all there is to refuse by
+    const refuse = body === "" && event ? JSON.stringify({ hook_event_name: event }) : body;
+    let out = await fallback(harness, refuse, env).catch(() => EMPTY_ANSWER);
     if (err instanceof HookFailure && err.notice && agent) out = await announce(harness, body, out, agent, err.notice).catch(() => out);
     out = await withRelayNotice(out, watch, deadline).catch(() => out);
     if (env?.debug) await Bun.write(Bun.stderr, `harness-hooks hook: failing ${env.failClosed ? "closed" : "open"} (${err instanceof HookFailure ? err.message : "unexpected error"})\n`);

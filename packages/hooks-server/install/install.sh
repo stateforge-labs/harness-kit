@@ -170,13 +170,26 @@ have_sha256() {
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1
 }
 
-# Reads KEY from a client.env style file: KEY=value lines, no quoting, no expansion, never sourced. Last one wins.
+# Trims blanks (and a CR) from both ends, as the clients do (src/env.ts parseClientEnv).
+trim_blanks() {
+  tb_s=$1
+  tb_s=${tb_s#"${tb_s%%[![:space:]]*}"}
+  tb_s=${tb_s%"${tb_s##*[![:space:]]}"}
+  printf '%s' "$tb_s"
+}
+
+# Reads KEY from a client.env style file: KEY=value lines, no quoting, no expansion, never sourced. Blanks around the line, the key and the
+# value are trimmed like the clients do; the last line wins.
 env_file_get() {
   [ -f "$2" ] || return 0
   ef_value=
   while IFS= read -r ef_line || [ -n "$ef_line" ]; do
+    ef_line=$(trim_blanks "$ef_line")
     case $ef_line in
-      "$1="*) ef_value=${ef_line#*=} ;;
+      '#'* | '') ;;
+      *=*)
+        if [ "$(trim_blanks "${ef_line%%=*}")" = "$1" ]; then ef_value=$(trim_blanks "${ef_line#*=}"); fi
+        ;;
     esac
   done <"$2"
   printf '%s' "$ef_value"
@@ -532,6 +545,9 @@ build_query() {
   detect_manager
   QUERY="$QUERY&manager=$MANAGER"
   if fail_closed; then QUERY="$QUERY&fail=closed"; fi
+  # Sessions that started before the first G13 refresh still run the first release's hook commands (Claude's cached plugin copy, Codex's
+  # hooks.json read at start). They run shim/run-shim.sh, so while it is installed it stays: the server lists it on request. It goes with --uninstall.
+  if [ -f "$STATE/current/shim/run-shim.sh" ]; then QUERY="$QUERY&shim=keep"; fi
 }
 
 private_tmp() {
@@ -653,6 +669,7 @@ login_headers_sh() { # <login file>
 # token once, and stop that agent again. The socket directory and socket must be this user's, the directory closed to others. Writes
 # $TMP/headers; fails (nothing written) when there is no such install, no runtime, no login or no answer. Never prints a token.
 legacy_agent_headers() {
+  # The guard is only that a node agent entry exists: a G13 bundle ships one too, but this runs only when no install helper is present.
   [ -f "$STATE/current/agent/harness-hooks.mjs" ] || return 1
   [ -n "$RT" ] || find_runtime || return 1
   cat >"$TMP/legacy-headers.cjs" <<'LEGACY_JS'
@@ -695,36 +712,49 @@ const ask = (request) => new Promise((resolve) => {
 });
 let child;
 let started = false;
+let lock;
+const unlock = () => { if (lock) { try { fs.rmSync(lock, { recursive: true, force: true }); } catch {} lock = undefined; } };
+// The released script's rule: a start lock older than 10 s belongs to a process that died; one rename takes it over.
+function takeLock() {
+  const dirLock = path.join(dir, "start.lock");
+  for (let i = 0; i < 2; i++) {
+    try { fs.mkdirSync(dirLock, { mode: 0o700 }); lock = dirLock; return true; } catch {}
+    try {
+      const st = fs.lstatSync(dirLock);
+      if (!st.isDirectory() || Date.now() - st.mtimeMs <= 10000) return false;
+      const moved = dirLock + ".stale." + process.pid;
+      fs.renameSync(dirLock, moved);
+      fs.rmSync(moved, { recursive: true, force: true });
+    } catch { return false; }
+  }
+  return false;
+}
 async function finish(code) {
+  unlock();
   if (started) {
     await ask({ op: "stop" }).catch(() => undefined);
     for (let i = 0; i < 50; i++) { if ((await ask({ op: "status" })).status === "down") break; await sleep(100); }
-    if (child && child.pid) { try { process.kill(child.pid, "SIGTERM"); } catch {} }
+    if (child && child.exitCode === null && child.signalCode === null) { try { child.kill("SIGTERM"); } catch {} }
   }
   process.exit(code);
 }
 (async () => {
   if (!dirOk(false) && !(fs.existsSync(wrapper) && dirOk(true))) process.exit(1);
   if (!sockOk()) process.exit(1);
-  let r = await ask({ op: "token" });
-  if (r.status === "down" && fs.existsSync(wrapper)) {
-    const lock = path.join(dir, "start.lock");
-    let mine = false;
-    try { fs.mkdirSync(lock, { mode: 0o700 }); mine = true; } catch {}
-    try {
-      if (mine) {
-        child = cp.spawn("sh", [wrapper, "agent"], { detached: true, stdio: "ignore", env: { ...process.env, HOOK_RUNTIME: runtime } });
-        child.on("error", () => {});
-        child.unref();
-        started = true;
-      }
-      for (;;) {
-        r = await ask({ op: "token" });
-        if (r.status !== "down" || Date.now() >= deadline) break;
-        await sleep(50);
-      }
-    } finally { if (mine) { try { fs.rmSync(lock, { recursive: true, force: true }); } catch {} } }
+  let r;
+  // Nothing answering (or an agent that went away mid-reply, as another installer's stop does) means: start it, while time is left.
+  for (;;) {
+    r = await ask({ op: "token" });
+    if (r.status === "reply" || Date.now() >= deadline) break;
+    if (!started && fs.existsSync(wrapper) && takeLock()) {
+      child = cp.spawn("sh", [wrapper, "agent"], { detached: true, stdio: "ignore", env: { ...process.env, HOOK_RUNTIME: runtime } });
+      child.on("error", () => {});
+      child.unref();
+      started = true;
+    }
+    await sleep(50);
   }
+  unlock();
   const v = r.status === "reply" ? r.value : undefined;
   if (!v || v.ok !== true) return finish(v ? 3 : 1);
   const good = typeof v.authorization === "string" && v.authorization.startsWith("Bearer ") && TOKEN.test(v.authorization.slice(7)) && typeof v.exp === "number" && v.exp > Date.now() / 1000;
@@ -962,6 +992,15 @@ wire_claude() {
   esac
 }
 
+# A client.env of ours that others can write is made private (a link, or a file of someone else, or an unsafe directory is not touched).
+heal_env_file() {
+  [ -f "$CLIENT_ENV" ] && [ ! -L "$CLIENT_ENV" ] || return 0
+  safe_env_file "$CLIENT_ENV" && return 0
+  [ -n "$(find "$CLIENT_ENV" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 0
+  chmod 600 "$CLIENT_ENV" 2>/dev/null && warn "client.env was open to others; made it private ($CLIENT_ENV)"
+  return 0
+}
+
 # Fills URL, ISSUER and CLIENT_ID from client.env when this run was not given them (refresh and rollback).
 load_client_env() {
   safe_env_file "$CLIENT_ENV" || return 0
@@ -971,7 +1010,17 @@ load_client_env() {
   [ -n "$CLIENT_ID" ] || CLIENT_ID=$DEFAULT_CLIENT_ID
 }
 
-# HOOK_RUNTIME only when the shim runs (a platform without a binary, or an event the matrix leaves on the shim); HOOK_BIN only with a binary.
+# The runtime the first release recorded stays while a shim hook can still run: a session holds the hooks it loaded (Claude's plugin copy,
+# Codex's hooks.json) until it restarts, and those run `run-shim.sh`, which needs it. Empty when there is none to keep.
+kept_runtime() {
+  kr_v=
+  if [ -f "$CLIENT_ENV" ] && safe_env_file "$CLIENT_ENV"; then kr_v=$(env_file_get HOOK_RUNTIME "$CLIENT_ENV"); fi
+  case $kr_v in /*) ;; *) return 0 ;; esac
+  [ -x "$kr_v" ] || return 0
+  if [ -f "$STATE/current/shim/run-shim.sh" ] || [ -f "$STATE/previous/shim/run-shim.sh" ]; then printf '%s' "$kr_v"; fi
+}
+
+# HOOK_RUNTIME when the shim runs (a platform without a binary, or an event the matrix leaves on the shim) or an earlier shim hook can still run (kept_runtime); HOOK_BIN only with a binary.
 write_client_env() {
   we_new=$TMP/client.env
   {
@@ -980,7 +1029,9 @@ write_client_env() {
     printf 'HOOK_AUTH_ISSUER=%s\n' "$ISSUER"
     printf 'HOOK_AUTH_CLIENT_ID=%s\n' "$CLIENT_ID"
     printf 'HOOK_SHIM_ENV_HEADERS=%s\n' "$DEFAULT_ENV_HEADERS"
-    if [ "$SHIM_NEEDED" = 1 ]; then printf 'HOOK_RUNTIME=%s\n' "$RT"; fi
+    we_rt=
+    if [ "$SHIM_NEEDED" = 1 ]; then we_rt=$RT; else we_rt=$(kept_runtime); fi
+    if [ -n "$we_rt" ]; then printf 'HOOK_RUNTIME=%s\n' "$we_rt"; fi
     if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
     if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
     if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
@@ -998,6 +1049,8 @@ write_client_env() {
   } >"$we_new"
   if [ -f "$CLIENT_ENV" ] && [ ! -L "$CLIENT_ENV" ] && cmp -s "$we_new" "$CLIENT_ENV"; then
     say "client.env: unchanged $CLIENT_ENV"
+    # a file of ours that others can write is made private even when its content is right (a directory is not touched)
+    if ! safe_env_file "$CLIENT_ENV" && [ -n "$(find "$CLIENT_ENV" -prune -user "$(id -u)" -print 2>/dev/null)" ]; then chmod 600 "$CLIENT_ENV" 2>/dev/null || true; fi
     safe_env_file "$CLIENT_ENV" || warn "client.env is in a directory or file that others can write, so the clients will ignore it: fix the permissions of $(dirname "$CLIENT_ENV")"
     return 0
   fi
@@ -1449,16 +1502,27 @@ install_pass() {
 refresh_claude_wiring() {
   rc_dir=$CLAUDE_DIR
   [ -n "$rc_dir" ] || { [ -f "$STATE/claude-config-dir" ] && rc_dir=$(cat "$STATE/claude-config-dir"); } || true
-  [ -n "$rc_dir" ] && [ -f "$rc_dir/settings.json" ] && [ ! -L "$rc_dir/settings.json" ] || return 0
-  grep -qF "$STATE/current/claude-marketplace" "$rc_dir/settings.json" 2>/dev/null || return 0
-  CLAUDE_DIR=$rc_dir
-  wire_claude
-  CLAUDE_CHANGED=1
+  if [ -n "$rc_dir" ] && [ -f "$rc_dir/settings.json" ] && [ ! -L "$rc_dir/settings.json" ] && grep -qF "$STATE/current/claude-marketplace" "$rc_dir/settings.json" 2>/dev/null; then
+    CLAUDE_DIR=$rc_dir
+    wire_claude
+    CLAUDE_CHANGED=1
+    rm -f "${STATE:?}/claude-notice"
+    return 0
+  fi
+  # Claude may be wired by hand (a printed block, managed settings, dotfiles): it keeps the first release's marketplace, which still works
+  # (shim hooks), while Codex moves. Say so, with the command that moves it.
+  if [ "$M_PLATFORM" != none ] && ! { [ -n "$rc_dir" ] && grep -qF "$(claude_marketplace)" "$rc_dir/settings.json" 2>/dev/null; }; then
+    rc_msg="Claude Code still uses the first release's marketplace path ($STATE/current/claude-marketplace) from a setting this script did not write. It keeps working. To move it to the new hooks, run: $STATE/current/install.sh --apply --claude-config-dir <your Claude config directory> (or print the block with install.sh and put it into your settings)."
+    warn "$rc_msg"
+    printf '%s\n' "$rc_msg" >"$TMP/claude-notice"
+    put_file "$TMP/claude-notice" "$STATE/claude-notice" 644
+  fi
 }
 
 do_install() {
   if [ "$REFRESH" = 1 ]; then
     if ! installed_serial >/dev/null; then say "refresh: nothing is installed; skipped"; exit 0; fi
+    heal_env_file
     safe_env_file "$CLIENT_ENV" || [ -n "${HOOK_URL:-}" ] || { say "refresh: no safe client.env; skipped"; exit 0; }
     if safe_env_file "$CLIENT_ENV"; then
       [ -n "${HOOK_URL:-}" ] || URL=$(env_file_get HOOK_URL "$CLIENT_ENV")
@@ -1631,6 +1695,7 @@ do_check() {
   private_tmp
   select_harnesses
   CUR=$(installed_serial) || CUR=
+  if [ -f "$STATE/claude-notice" ]; then printf 'NOTE: %s\n' "$(cat "$STATE/claude-notice")"; fi
   if [ -f "$STATE/no-runtime" ]; then bad "a hook found no usable runtime ($STATE/no-runtime); install node 22+ or bun, then re-run install.sh"; fi
   if [ -z "$CUR" ]; then
     bad "harness-hooks is not installed ($STATE/current)"

@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
@@ -123,6 +125,18 @@ describe("e2e: the opencode plugin acts on the answers (fake ctx, real server)",
       await plugin.setup(ctx as never);
       const err = await thrownBy(hooks.get("tool.execute.before")!(variant(fixture("opencode", "tool.execute.before", "shell"))));
       expect(err.message).toBe("CUSTOM-CLOSED-REASON");
+    });
+
+    test("client.env says HOOK_SHIM_FAIL=closed, the environment says open, the server is down: the before-hook rejects (the plugin follows the same union as the other clients)", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "oc-closed-"));
+      const file = join(dir, "client.env");
+      writeFileSync(file, `HOOK_SHIM_FAIL=closed\n`, { mode: 0o600 });
+      restores.push(setEnv({ [EnvVar.HookUrl]: DEAD_URL, [EnvVar.ClientEnvFile]: file, [EnvVar.ShimFail]: "open" }));
+      const { ctx, hooks } = fakeCtx();
+      const plugin = await freshPlugin();
+      await plugin.setup(ctx as never);
+      const err = await thrownBy(hooks.get("tool.execute.before")!(variant(fixture("opencode", "tool.execute.before", "shell"))));
+      expect(err.message).toBe(EnvDefault.DenyReason);
     });
 
     test("server down with the default (fail open): the before-hook resolves", async () => {
