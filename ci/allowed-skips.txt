@@ -1,0 +1,6 @@
+# Tests that the CI test jobs may skip. Any other skipped test fails the job (ci/test-names.ts skips).
+# One line each: <file> | <full test name: describe > ... > test> | <reason>
+# Keep this list short. A line whose test no longer exists fails the final job (test:names).
+packages/hooks-server/test/e2e/curl-shim.test.ts | e2e: the curl shim script, token > environment mechanism: the token, when set, authorizes the call and is in no curl argument | the bookworm image has curl 7.88 (no --variable); the test:curl job runs it on curl 8.3 or later, where it must not skip
+packages/hooks-server/test/e2e/agent-activation.test.ts | stopping the agent under a real systemd --user socket unit (M1) > logout and the stop op return in seconds; the next connection starts an agent with no login and records login-needed | needs a systemd user manager, which a pod has not; the same stop path runs under systemd-socket-activate (M1 socket activation tests)
+packages/hooks-server/test/e2e/installer-units-live.test.ts | e2e live: socket activation with the real systemctl --user (C10) > install enables the sockets, a connection to the relay port starts the service, --uninstall leaves no trace | opt-in (HOOK_TEST_SYSTEMD_USER=1) and needs a systemd user manager; the installer side runs with a stub systemctl

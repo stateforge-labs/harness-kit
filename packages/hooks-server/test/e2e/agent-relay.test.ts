@@ -110,6 +110,14 @@ async function machine(options: Setup = {}): Promise<Machine> {
   } else {
     expect((await box.cli(["login", "--no-browser"])).code).toBe(0);
   }
+  // The control socket answers before the relay listens (agent.ts: the relay starts after the socket is up): a test that connects at once
+  // would meet a refused port. Wait until the agent reports the relay as listening, when this machine is set up to have one.
+  const relayExpected = options.relay !== false && options.key !== "none" && options.key !== "open" && !options.env?.HOOK_RELAY_PORT && !options.env?.HOOK_RELAY_KEY_FILE;
+  if (relayExpected) {
+    await eventually(async () => ((await box.ask({ op: "relay" })) as { relay?: { state?: string } }).relay?.state === "listening" ? true : undefined).catch(() => {
+      throw new Error(`the relay did not report listening on port ${port} within 15 s`);
+    });
+  }
   return m;
 }
 
@@ -134,8 +142,10 @@ function raw(port: number, lines: string[], body = ""): Promise<{ status: number
   });
 }
 
+/** A relay that accepts and never answers fails the call here, not at the end of the test timeout. */
+const RELAY_POST_TIMEOUT_MS = 20_000;
 const relayPost = (m: Machine, body: unknown, extra: Record<string, string> = {}, key: string | null = KEY) =>
-  fetch(`${m.base}/hook/claude`, { method: "POST", headers: { "content-type": "application/json", ...(key === null ? {} : { "x-harness-hooks-key": key }), ...extra }, body: JSON.stringify(body) });
+  fetch(`${m.base}/hook/claude`, { method: "POST", headers: { "content-type": "application/json", ...(key === null ? {} : { "x-harness-hooks-key": key }), ...extra }, body: JSON.stringify(body), signal: AbortSignal.timeout(RELAY_POST_TIMEOUT_MS) });
 
 describe("agent socket op hook", () => {
   test("forwards to the real server with a fresh token, the client header and the claim headers", async () => {
@@ -377,10 +387,16 @@ describe("relay: connection cap, body deadline, graceful shutdown", () => {
     new Promise((resolve, reject) => {
       let closed = false;
       const conn = createConnection(port, "127.0.0.1");
-      conn.on("error", () => undefined);
+      // The connect is bounded; once it is made the connection may idle (the tests hold it open on purpose). An error before the connect rejects.
+      conn.setTimeout(5000, () => conn.destroy(new Error(`no connection to the relay port ${port} within 5 s`)));
+      // A reset before the connect is how the relay's cap can show to the client (it closes the surplus connection at once): that connection
+      // counts as closed. Any other error (a refused port) rejects.
+      conn.on("error", (error: NodeJS.ErrnoException) => (error.code === "ECONNRESET" ? resolve({ conn, closed: () => true }) : reject(error)));
       conn.on("close", () => (closed = true));
-      conn.on("connect", () => resolve({ conn, closed: () => closed }));
-      conn.on("timeout", reject);
+      conn.on("connect", () => {
+        conn.setTimeout(0);
+        resolve({ conn, closed: () => closed });
+      });
     });
 
   test("F2: at most 32 connections stay open; the rest are closed at once, and the relay serves again when they go", async () => {
