@@ -144,7 +144,9 @@ interface Wired {
   userEntries: string[];
 }
 
-const isOurs = (handler: Handler): boolean => /harness-hooks|run-shim|hook-shim/.test(JSON.stringify(handler));
+/** Ours: the prebuilt command, the shim, or an `http` hook to <url>/hook or <url>/hook/<harness> (what the checkout installer's old claude target printed). */
+const OLD_HTTP_URL = /\/hook(\/[a-z0-9-]+)?\/?$/;
+const isOurs = (handler: Handler): boolean => /harness-hooks|run-shim|hook-shim/.test(JSON.stringify(handler)) || (handler.type === "http" && typeof handler.url === "string" && OLD_HTTP_URL.test(handler.url));
 const eventsOf = (doc: unknown): [string, Handler[]][] =>
   Object.entries(((doc as { hooks?: Record<string, { hooks?: Handler[] }[]> }).hooks ?? {})).map(([event, groups]) => [event, groups.flatMap((g) => g.hooks ?? [])]);
 
@@ -181,7 +183,7 @@ function wiredHooks(m: Machine, claudeDir: string): Wired {
 }
 
 /** ADR 0008: after an upgrade only prebuilt `command` entries are wired, one per event and harness, in one marketplace; the user's own entries stay. */
-function expectOnlyPrebuiltCommands(m: Machine, claudeDir: string, userKept: boolean): void {
+function expectOnlyPrebuiltCommands(m: Machine, claudeDir: string, userKept: boolean | string[]): void {
   const w = wiredHooks(m, claudeDir);
   // one marketplace enabled, the rendered one: the bundle's own `current/claude-marketplace` template (shim commands) is not wired
   expect(w.marketplaces).toEqual([join(m.stateDir, "rendered", "claude-marketplace")]);
@@ -199,7 +201,8 @@ function expectOnlyPrebuiltCommands(m: Machine, claudeDir: string, userKept: boo
     for (const { event } of entries) counts[event] = (counts[event] ?? 0) + 1;
     expect({ harness, counts }).toEqual({ harness, counts: Object.fromEntries(ENG_EVENTS.map((e) => [e, 1])) });
   }
-  if (userKept) expect(w.userEntries.sort()).toEqual(Object.entries(USER_HOOKS).flatMap(([event, groups]) => groups.flatMap((g) => g.hooks.map((h) => `${event}: ${JSON.stringify(h)}`))).sort());
+  if (Array.isArray(userKept)) expect(w.userEntries.sort()).toEqual([...userKept].sort());
+  else if (userKept) expect(w.userEntries.sort()).toEqual(Object.entries(USER_HOOKS).flatMap(([event, groups]) => groups.flatMap((g) => g.hooks.map((h) => `${event}: ${JSON.stringify(h)}`))).sort());
 }
 
 describe("e2e: upgrade from the released installer, with its login agent running", () => {
@@ -570,5 +573,90 @@ describe("e2e: the released client's own daily refresh meets a G13 server", () =
     expect(check.code).toBe(0);
     // nothing was refreshed behind its back
     expect(Bun.spawnSync(["readlink", join(m.stateDir, "current")]).stdout.toString().trim()).toBe("versions/1");
+  }, 300_000);
+});
+
+describe("e2e: the old checkout installer's http hooks are replaced by the prebuilt command (ADR 0008)", () => {
+  const USER_HTTP = { type: "http", url: "https://example.invalid/their/webhook", timeout: 5 };
+  const USER_CMD = { type: "command", command: "/usr/bin/true user-own" };
+  const OLD_EVENTS: Array<[string, number]> = [["SubagentStart", 10], ["PreToolUse", 10], ["PostToolUse", 10], ["SubagentStop", 10], ["WorktreeCreate", 60], ["Notification", 10]];
+  /** What `install.ts claude` printed before ADR 0008: one group per event, no matcher, an http handler to <url>/hook (or /hook/claude). */
+  const oldBlock = (url: string) => ({
+    ...Object.fromEntries(OLD_EVENTS.map(([event, timeout], i) => [event, [{ hooks: [{ type: "http", url: i % 2 === 0 ? `${url}/hook` : `${url}/hook/claude`, timeout }] }]])),
+  });
+  const withOld = (url: string, claudeDir: string): void => {
+    const file = join(claudeDir, "settings.json");
+    const doc = JSON.parse(readFileSync(file, "utf8")) as { hooks?: Record<string, unknown[]> } & Record<string, unknown>;
+    const hooks: Record<string, unknown[]> = { ...(doc.hooks ?? {}) };
+    for (const [event, groups] of Object.entries(oldBlock(url))) hooks[event] = [...(hooks[event] ?? []), ...groups];
+    hooks.PreToolUse = [...(hooks.PreToolUse ?? []), { matcher: "Bash", hooks: [USER_HTTP, USER_CMD] }];
+    writeFileSync(file, `${JSON.stringify({ ...doc, hooks }, null, 2)}\n`);
+  };
+  const USER_ENTRIES = [`PreToolUse: ${JSON.stringify(USER_HTTP)}`, `PreToolUse: ${JSON.stringify(USER_CMD)}`];
+
+  test("install removes the old http entries (this URL and the old default), says which, keeps the user's http and command hooks; --uninstall removes them too", async () => {
+    const front = await startFront();
+    const m = makeMachine(["claude", "codex"]);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    await front.plug(bundleWithBinary(1));
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, "settings.json"), '{ "theme": "dark" }\n');
+    withOld(front.hooksUrl, claudeDir);
+    // the old default URL form is recognised as well (a different url than this install's)
+    const file = join(claudeDir, "settings.json");
+    const doc = JSON.parse(readFileSync(file, "utf8")) as { hooks: Record<string, unknown[]> };
+    doc.hooks.Setup = [{ hooks: [{ type: "http", url: "http://127.0.0.1:8787/hook", timeout: 10 }] }];
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+    // the checker itself sees them as ours (an http entry of ours fails it)
+    expect(() => expectOnlyPrebuiltCommands(m, claudeDir, USER_ENTRIES)).toThrow();
+
+    const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
+    for (const [event] of OLD_EVENTS) expect(up.stdout).toContain(`removed the old http hook (${event} `);
+    expect(up.stdout).toContain("removed the old http hook (Setup http://127.0.0.1:8787/hook)");
+    expect(up.stdout).not.toContain("their/webhook");
+    expectOnlyPrebuiltCommands(m, claudeDir, USER_ENTRIES);
+    const after = JSON.parse(readFileSync(file, "utf8")) as { theme: string; hooks: Record<string, unknown> };
+    expect(after.theme).toBe("dark");
+    expect(Object.keys(after.hooks)).toEqual(["PreToolUse"]);
+    expect(after.hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [USER_HTTP, USER_CMD] }]);
+
+    // a second run changes nothing and says nothing about http hooks
+    const again = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect(again.code).toBe(0);
+    expect(again.stdout).not.toContain("old http hook");
+
+    // --uninstall: an old entry that came back is removed too, the user's stay
+    withOld(front.hooksUrl, claudeDir);
+    const dry = await sh([join(m.stateDir, "current", "install.sh"), "--uninstall"], m.env);
+    expect(dry.stdout).toContain("would remove the old http hook (SubagentStart ");
+    expect(readFileSync(file, "utf8")).toContain(`${front.hooksUrl}/hook`);
+    const gone = await sh([join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], m.env);
+    expect({ code: gone.code, stderr: gone.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(gone.stdout).toContain("removed the old http hook (SubagentStart ");
+    const end = JSON.parse(readFileSync(file, "utf8")) as { theme: string; hooks: Record<string, unknown> };
+    expect(end).toEqual({ theme: "dark", hooks: { PreToolUse: [{ matcher: "Bash", hooks: [USER_HTTP, USER_CMD] }, { matcher: "Bash", hooks: [USER_HTTP, USER_CMD] }] } });
+  }, 300_000);
+
+  test("a settings.json that is a symlink is left alone", async () => {
+    const front = await startFront();
+    const m = makeMachine(["claude", "codex"]);
+    setVersion(m, "claude", CLAUDE_VERSION);
+    setVersion(m, "codex", CODEX_VERSION);
+    await front.plug(bundleWithBinary(1));
+    workingUserManager(m);
+    const claudeDir = join(m.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    const real = join(m.home, "dotfiles-settings.json");
+    writeFileSync(real, `${JSON.stringify({ hooks: oldBlock(front.hooksUrl) }, null, 2)}\n`);
+    symlinkSync(real, join(claudeDir, "settings.json"));
+    const before = readFileSync(real, "utf8");
+    const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
+    expect(up.code).toBe(0);
+    expect(lstatSync(join(claudeDir, "settings.json")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(real, "utf8")).toBe(before);
   }, 300_000);
 });

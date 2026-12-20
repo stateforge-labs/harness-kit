@@ -991,6 +991,23 @@ wire_claude() {
     unchanged) say "claude: unchanged $wcl_file" ;;
     *) say "claude: $wcl_file already has other harness-hooks keys and is left alone."; print_claude_block ;;
   esac
+  drop_old_http "$CLAUDE_DIR" apply
+}
+
+# Entries of the checkout installer's old claude target (ADR 0008: an `http` hook to <url>/hook or <url>/hook/<harness>) are replaced by the
+# prebuilt command. <dir> <apply|check>: removes only those entries from <dir>/settings.json and says which; any other hook stays.
+drop_old_http() {
+  dh_file=$1/settings.json
+  [ -f "$dh_file" ] && [ ! -L "$dh_file" ] || return 0
+  dh_out=$(js claude-drop-http "$dh_file" "$2" "$URL") || { warn "claude: cannot check $dh_file for old http hooks"; return 0; }
+  dh_res=unchanged
+  for dh_line in $(printf '%s\n' "$dh_out" | tr ' ' '~'); do
+    case $dh_line in
+      removed | unchanged | differs) dh_res=$dh_line ;;
+      http~*) dh_l=$(printf '%s' "$dh_line" | tr '~' ' '); if [ "$2" = apply ]; then say "claude: removed the old http hook (${dh_l#http }) from $dh_file; the prebuilt command replaces it"; else say "claude: would remove the old http hook (${dh_l#http }) from $dh_file"; fi ;;
+    esac
+  done
+  [ "$dh_res" != differs ] || say "claude: $dh_file is not valid JSON; its hooks were not checked for old http entries."
 }
 
 # Fills URL, ISSUER and CLIENT_ID from client.env when this run was not given them (refresh and rollback).
@@ -1461,6 +1478,7 @@ refresh_claude_wiring() {
     rm -f "${STATE:?}/claude-notice"
     return 0
   fi
+  if [ -n "$rc_dir" ]; then drop_old_http "$rc_dir" apply; fi
   # Claude may be wired by hand (a printed block, managed settings, dotfiles): it keeps the first release's marketplace, which still works
   # (shim hooks), while Codex moves. Say so, with the command that moves it.
   if [ "$FROM_FIRST_RELEASE" = 1 ] && [ "$M_PLATFORM" != none ] && ! { [ -n "$rc_dir" ] && grep -qF "$(claude_marketplace)" "$rc_dir/settings.json" 2>/dev/null; }; then
@@ -1768,6 +1786,12 @@ do_uninstall() {
   fi
   un_cdir=$CLAUDE_DIR
   [ -n "$un_cdir" ] || { [ -f "$STATE/claude-config-dir" ] && un_cdir=$(cat "$STATE/claude-config-dir"); } || true
+  if [ -n "$un_cdir" ] && [ "$un_helper" = 1 ]; then
+    load_client_env
+    un_dh=check
+    [ "$APPLY" != 1 ] || un_dh=apply
+    drop_old_http "$un_cdir" "$un_dh"
+  fi
   if [ -n "$un_cdir" ] && [ -f "$un_cdir/settings.json" ] && [ ! -L "$un_cdir/settings.json" ] && [ "$un_helper" = 1 ]; then
     un_mode=
     [ "$APPLY" = 1 ] || un_mode=check
