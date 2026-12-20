@@ -4,6 +4,7 @@ import { chmodSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtemp
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { EnvDefault } from "../../src/env.ts";
 import { emitter } from "../agent/emitter.ts";
 
 // The JSON work of install.sh, as commands: `harness-hooks install-helper <command> ...` (the binary) or `<node|bun> helper.mjs <command> ...`
@@ -15,6 +16,7 @@ const PLUGIN_DIR = "harness-hooks";
 const SEGMENT = /^[A-Za-z0-9._@+-]+$/;
 const TOKEN_CHARS = /^[A-Za-z0-9._~+/=-]+$/;
 const SHA256 = /^[0-9a-f]{64}$/;
+const HARNESSES = ["claude", "codex", "opencode"];
 const HARNESS_NAME = /^[a-z0-9-]{1,32}$/;
 const EVENT_NAME = /^[A-Za-z]{1,40}$/;
 const SAFE_PATH = /^[A-Za-z0-9._@+/-]+$/;
@@ -551,6 +553,85 @@ function claudeUnmerge(file: string, marketplace: string, earlier: string | unde
   out("removed");
 }
 
+// claude-drop-http <settings.json> <apply|check> <hook url>...: prints `http <Event> <url>` for each entry removed (or that would be), then
+// removed | unchanged | differs. It removes only what the checkout installer's old claude target printed (before ADR 0008):
+// a handler {"type":"http","url":"<base>/hook" or "<base>/hook/<harness>"} where <base> is one of the given URLs or the old default
+// (EnvDefault.HookUrl). Every other handler, group and key stays; the file is rewritten (same mode, temp file and rename) only when
+// something was removed. A symlink is never touched.
+function claudeDropHttp(file: string, mode: string, bases: string[]): void {
+  if (!existsSync(file) || lstatSync(file).isSymbolicLink()) return out("unchanged");
+  let cur: unknown;
+  try {
+    cur = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return out("differs");
+  }
+  if (!isObject(cur) || (cur.hooks !== undefined && !isObject(cur.hooks))) return out("differs");
+  if (cur.hooks === undefined) return out("unchanged");
+  const trim = (u: string): string => u.replace(/\/+$/, "");
+  const wanted = new Set<string>();
+  for (const base of [...bases, EnvDefault.HookUrl]) if (base.trim() !== "") for (const tail of ["/hook", ...[...HARNESSES].map((h) => `/hook/${h}`)]) wanted.add(trim(base) + tail);
+  const removed: string[] = [];
+  const nextHooks: Json = {};
+  for (const [event, groups] of Object.entries(cur.hooks as Json)) {
+    if (!Array.isArray(groups)) {
+      nextHooks[event] = groups;
+      continue;
+    }
+    const keptGroups: unknown[] = [];
+    for (const group of groups) {
+      if (!isObject(group) || !Array.isArray(group.hooks)) {
+        keptGroups.push(group);
+        continue;
+      }
+      const kept = group.hooks.filter((h: unknown) => {
+        const ours = isObject(h) && h.type === "http" && typeof h.url === "string" && wanted.has(trim(h.url));
+        if (ours) removed.push(`http ${event} ${(h as Json).url as string}`);
+        return !ours;
+      });
+      if (kept.length === group.hooks.length) keptGroups.push(group);
+      else if (kept.length > 0) keptGroups.push({ ...group, hooks: kept });
+    }
+    if (keptGroups.length > 0) nextHooks[event] = keptGroups;
+  }
+  if (removed.length === 0) return out("unchanged");
+  for (const line of removed) out(line);
+  if (mode === "apply") {
+    const { hooks: _h, ...rest } = cur;
+    const next: Json = { ...rest, ...(Object.keys(nextHooks).length > 0 ? { hooks: nextHooks } : {}) };
+    const fileMode = lstatSync(file).mode & 0o777;
+    const tmp = join(dirname(file), `.settings.json.tmp.${process.pid}`);
+    writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: fileMode });
+    chmodSync(tmp, fileMode);
+    renameSync(tmp, file);
+  }
+  out("removed");
+}
+
+// claude-serve-old <rendered marketplace> <old marketplace dir>: synced | unchanged | missing. The path that an earlier install registered with Claude Code
+// ($STATE/current/claude-marketplace) keeps being loaded for one more session start after settings.json names the rendered marketplace (measured, Claude
+// Code 2.1.353), so it must serve the same hooks. The two files the render changes (hooks.json, then plugin.json) are replaced one by one, each by a temp
+// file and a rename in its own directory: the old path is never missing and a reader never sees a half-written file. Nothing else under it is touched.
+const SERVED_FILES = [join(PLUGIN_DIR, "hooks", "hooks.json"), join(PLUGIN_DIR, ".claude-plugin", "plugin.json")];
+function claudeServeOld(rendered: string, old: string): void {
+  if (!rendered || !old) fail("claude-serve-old needs 2 arguments");
+  if (!existsSync(join(old, PLUGIN_DIR)) || !existsSync(join(rendered, PLUGIN_DIR))) return out("missing");
+  let changed = false;
+  for (const rel of SERVED_FILES) {
+    const from = join(rendered, rel);
+    const to = join(old, rel);
+    const text = readFileSync(from);
+    if (existsSync(to) && readFileSync(to).equals(text)) continue;
+    const mode = existsSync(to) ? lstatSync(to).mode & 0o777 : FILE_MODE;
+    const tmp = join(dirname(to), `.${basename(to)}.tmp.${process.pid}`);
+    writeFileSync(tmp, text, { mode });
+    chmodSync(tmp, mode);
+    renameSync(tmp, to);
+    changed = true;
+  }
+  out(changed ? "synced" : "unchanged");
+}
+
 export async function runInstallHelper(argv: string[]): Promise<number> {
   const [cmd, ...a] = argv;
   try {
@@ -566,6 +647,8 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "codex-render": codexRender(a); break;
       case "units-render": unitsRender(a); break;
       case "launchd-render": launchdRender(a); break;
+      case "claude-serve-old": claudeServeOld(a[0] ?? "", a[1] ?? ""); break;
+      case "claude-drop-http": claudeDropHttp(a[0] ?? "", a[1] ?? "check", a.slice(2)); break;
       case "claude-unmerge": claudeUnmerge(a[0] ?? "", a[1] ?? "", a[2] === "-" ? undefined : a[2], a[3] === "check"); break;
       default: fail("unknown install-helper command");
     }

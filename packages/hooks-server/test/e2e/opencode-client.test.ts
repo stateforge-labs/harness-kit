@@ -7,6 +7,9 @@ import plugin from "@stateforge-labs/harness-hooks/opencode-plugin";
 import { EnvVar, opencodePluginPath, setEnv as setKnownEnv, type EnvVarName } from "@stateforge-labs/harness-hooks";
 import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { uidOf } from "./policy-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 type Hook = (input: unknown) => Promise<void>;
 const UID = uidOf("opencode-client");

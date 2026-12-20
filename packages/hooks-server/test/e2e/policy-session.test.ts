@@ -4,6 +4,9 @@ import { POLICY_RESOLVE_PATH } from "../../src/policy/constants.ts";
 import { startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { answerOf, asUser, closedUrl, FakePolicyService, policyDoc, policyEnv, SHA_A, SHA_B, startCapturingServer, uidOf, LOGIN_HEADERS } from "./policy-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const CLIENT_JWT = "client-jwt-9d41b7e0";
 const sessionStart = (patch: Record<string, unknown>) => variant(fixture("claude", "SessionStart", "01-startup"), patch);

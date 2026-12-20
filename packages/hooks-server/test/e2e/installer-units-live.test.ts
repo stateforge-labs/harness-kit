@@ -4,6 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, bundleWithBinary, prepareBinary, setVersion } from "./installer-binary-kit.ts";
 import { USER_MANAGER_COMMANDS, cleanupAll, install, makeMachine, sh, startFront, temp, type Machine } from "./installer-kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // G13 contract C10, live: the real `systemctl --user` of this machine. Off unless HOOK_TEST_SYSTEMD_USER=1, because it starts and removes
 // user units (with a unique name prefix, so the machine's own harness-hooks units are never touched).

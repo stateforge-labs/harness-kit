@@ -7,6 +7,9 @@ import { EnvVar, processEnv } from "@stateforge-labs/harness-hooks";
 import { eventually, hookEnvNames, startServer, type RunningServer } from "./harness.ts";
 import { buildBundle, installKit, type InstallKit } from "./install-kit.ts";
 import { fixture, variant } from "./kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const RUN_SHIM = join(import.meta.dir, "..", "..", "install", "run-shim.sh");
 const ENG_EVENTS = ["PostToolUse", "PreToolUse", "SessionStart", "SubagentStart", "SubagentStop"];

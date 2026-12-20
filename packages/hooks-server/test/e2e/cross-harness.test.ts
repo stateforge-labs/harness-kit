@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { fixture, hookServer, variant } from "./kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const claude = hookServer("claude");
 const codex = hookServer("codex");

@@ -10,6 +10,9 @@ import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { processTree, tcpListenersOf } from "./proc-kit.ts";
 import { compileBinary } from "../../scripts/lib/compile-binary.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // G13 contract C8 and C9 (docs/plans/g13-fast-hook-client/contract.md): the agent under socket activation (systemd-socket-activate hands
 // it the listening fd exactly as a socket unit does), and the login the agent keeps when the OS starts it. The real CLI and agent, a fake
@@ -277,6 +280,32 @@ describe("the agent's login when the OS starts it (C9)", () => {
     expect(seen).toHaveLength(0);
   }, 30_000);
 
+  test("a hook that arrives just before the end of the window still gets the 110 ms wait, not the few ms that are left of the window", async () => {
+    const r = await rig();
+    r.fake.refreshDelayMs = 5000;
+    const t0 = await startAgent(r);
+    await Bun.sleep(Math.max(0, 960 - (performance.now() - t0)));
+    const reply = await hookPost(r, "edge-1");
+    expect(reply).toMatchObject({ ok: false, reason: "warming" });
+    expect(reply.waited_ms as number).toBeGreaterThanOrEqual(100);
+    expect(reply.waited_ms as number).toBeLessThan(220);
+    expect(seen).toHaveLength(0);
+  }, 30_000);
+
+  // The fail-open wait is min(window end, half the hook timeout): the post and the answer still have to fit in the timeout.
+  for (const [timeoutMs, wantMs] of [[1200, 600], [100, 50]] as const) {
+    test(`HOOK_SHIM_TIMEOUT_MS=${timeoutMs}: a fail-open hook in the window waits about ${wantMs} ms (half the timeout), then answers warming`, async () => {
+      const r = await rig({ env: { HOOK_SHIM_TIMEOUT_MS: String(timeoutMs) } });
+      r.fake.refreshDelayMs = 4000;
+      await startAgent(r);
+      const reply = await hookPost(r, `cap-${timeoutMs}`);
+      expect(reply).toMatchObject({ ok: false, reason: "warming" });
+      expect(reply.waited_ms as number).toBeGreaterThanOrEqual(wantMs - 15);
+      expect(reply.waited_ms as number).toBeLessThanOrEqual(wantMs + 120);
+      expect(seen).toHaveLength(0);
+    }, 30_000);
+  }
+
   test("a hook that finds no refresh running reports no wait", async () => {
     const r = await rig();
     await startAgent(r);
@@ -296,6 +325,39 @@ describe("the agent's login when the OS starts it (C9)", () => {
     expect(ms).toBeLessThan(1300);
     expect(seen).toHaveLength(0);
   }, 30_000);
+
+  test("the reported wait is only believed as an integer within 0..the hook timeout: anything else is ignored", async () => {
+    const r = await rig();
+    mkdirSync(r.box.socketDir, { recursive: true, mode: 0o700 });
+    chmodSync(r.box.socketDir, 0o700);
+    let waitedField: unknown;
+    // a stand-in for the agent socket only (the binary's parsing of a reply is under test, not the agent)
+    const listener = Bun.listen({
+      unix: r.box.socket,
+      socket: {
+        data(socket) {
+          socket.write(`${JSON.stringify({ ok: true, status: 200, body: "{}", ...(waitedField === undefined ? {} : { waited_ms: waitedField }) })}\n`);
+          socket.end();
+        },
+      },
+    });
+    try {
+      const reported = async (value: unknown): Promise<string> => {
+        waitedField = value;
+        const proc = Bun.spawn([binary, "hook", "claude", "PreToolUse"], { env: { ...r.box.env, HOOK_TEST_SEAMS: "1", HOOK_REPORT_LOGIN_WAIT: "1", HOOK_SHIM_TIMEOUT_MS: "5000" }, stdin: new TextEncoder().encode(JSON.stringify(payload("wait-field"))), stdout: "pipe", stderr: "pipe" });
+        const [, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+        await proc.exited;
+        return /login wait (\S+) ms/.exec(err)?.[1] ?? "none";
+      };
+      expect(await reported(250)).toBe("250");
+      expect(await reported(0)).toBe("0");
+      expect(await reported(5000)).toBe("5000");
+      for (const bad of [5001, 1e12, -1, 1.5, "250", null, true, [250], { n: 250 }]) expect([bad, await reported(bad)]).toEqual([bad, "0"]);
+      expect(await reported(undefined)).toBe("0");
+    } finally {
+      listener.stop(true);
+    }
+  }, 60_000);
 
   test("fail closed: a first hook that arrives in the window waits for the token past 1 s (up to the hook timeout) and is forwarded, not denied", async () => {
     const r = await rig({ env: { HOOK_SHIM_FAIL: "closed", HOOK_SHIM_DENY_REASON: "closed for test" } });

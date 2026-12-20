@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
 import { EnvDefault, EnvVar, FailMode, setEnv } from "@stateforge-labs/harness-hooks";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 type Hook = (input: unknown) => Promise<void>;
 interface Plugin {

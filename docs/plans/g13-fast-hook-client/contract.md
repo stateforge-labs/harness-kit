@@ -147,6 +147,14 @@ an older one is checked.
 - Records `$STATE/negotiated` (the query string sent). `--refresh` detects versions again; a changed query or a new serial applies.
 - After a swap the agent is stopped (as today), so the next hook starts the new binary's agent. The shim and the OpenCode plugin start
   the agent by running `bin/harness-hooks agent` directly when that file is the compiled binary (ELF or Mach-O magic), else with `sh`.
+- The old registered path serves the rendered hooks (measured, Claude Code 2.1.353, capture 2026-12-20): after the marketplace path in settings.json changes, the next
+  session start still loads the plugin in place from the location Claude recorded before (`known_marketplaces.json`), and only the start after that uses the new one. A
+  pre-G13 install registered `$STATE/current/claude-marketplace`, which after the swap holds the new bundle's template (shim hooks). So on every render the two files that
+  the render changes (`harness-hooks/hooks/hooks.json`, then `.claude-plugin/plugin.json`) are copied there, each by a temp file and a rename in its own directory
+  (`install-helper claude-serve-old <rendered> <old dir>`): real files, never a missing path, never a half-written file. The bundle's pristine template is kept as
+  `versions/<serial>/claude-template/` (copied once, before the first render) and is what renders read and what the manifest hashes of those two files are checked against
+  (`tree_matches`, `--check`). `--check` also compares the old path's hooks.json with the rendered one. Claude's own files (`known_marketplaces.json`,
+  `installed_plugins.json`) are never edited. The released client's own refresh (before G13's install.sh runs) leaves the template's shim hooks at that path, as before.
 - A Claude settings entry that is exactly what a pre-G13 install wrote (`$STATE/current/claude-marketplace`) is moved to the rendered
   marketplace; any other `harness-hooks` entry is left alone and the block is printed, as before.
 - The bootstrap hands install.sh the login as one line `{"access_token":"..","refresh_token":"..","expires_in":N}` (mode 0600), which
@@ -195,8 +203,8 @@ inside the 150 ms cold budget.
 - The device logs in once (`harness-hooks login`, G12 device flow). Whenever the agent starts with a stored login it begins the
   refresh at once (keyring, else the 0600 file, as G12).
 - A hook that arrives while that refresh runs waits for that same refresh (ADR 0008). The start window is `START_WINDOW_MS` = 1000 ms from the agent's process
-  start (`performance.timeOrigin`). A fail-open hook that arrives in the window and finds the refresh running waits at most until the window ends (never more than half of
-  the hook timeout, so the post and the answer still fit); one that arrives after the window, while the refresh still runs, waits at most `LATER_HOOK_BUDGET_MS` = 110 ms.
+  start, measured on the monotonic clock (`performance.now()`, so a wall-clock step cannot move it). A fail-open hook that arrives in the window and finds the refresh running waits until the window ends, but at least `LATER_HOOK_BUDGET_MS` (a hook just before the end is no worse off than one just after), and never more than half of
+  the hook timeout, so the post and the answer still fit: the wait is `min(window end, timeout / 2)` (with `HOOK_SHIM_TIMEOUT_MS=1200`, 600 ms); one that arrives after the window, while the refresh still runs, waits at most `LATER_HOOK_BUDGET_MS` = 110 ms.
   When the wait ends first the hook gets the fallback answer (`{}`, reason `warming`, no notice) and the refresh goes on; later hooks use the token. A fail-closed hook
   (`failClosed`) waits for the token up to the hook timeout and is denied only if it is still missing. The chain allows the wait: the binary's deadline is
   `HOOK_SHIM_TIMEOUT_MS` (5000 ms) from its start and its direct call keeps `DIRECT_BUDGET_MS` (1500 ms) only when no agent answers; Claude's rendered `timeout` is 10 s and

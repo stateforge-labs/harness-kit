@@ -114,7 +114,7 @@ keeps the two in step.
 | `src/config.ts`, `src/net.ts` | environment validation, and the loopback decision, which is `isLoopbackHost` from `@stateforge-labs/harness-hooks/endpoint` (no DNS) |
 | `src/log.ts`, `src/shutdown.ts` | the JSONL log (an allowlist, rotation) and the drain on SIGTERM and SIGINT |
 | `src/middleware-loader.ts` | imports the `HOOK_MIDDLEWARE` modules. A module that fails to import stops the start |
-| `scripts/install.ts` | the client installers (`claude`, `codex`, `opencode`, `service`) |
+| `scripts/install.ts` | the local server unit installer (`service`); the client installs are `install.sh` |
 | `scripts/snapshot-responses.ts` | records `.expected.json` and `.log.json` for every fixture from the current server. Run on trusted code only |
 
 ## Research tools (`tools/`)

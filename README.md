@@ -165,12 +165,14 @@ re-negotiates: a changed harness version, a new matrix or a new serial gives new
 - In `client.env`, `HOOK_BIN` (the installed binary).
 - `$CODEX_HOME/hooks.json` for Codex, and the unchanged OpenCode plugin.
 
+The first release's registered path, `$STATE/current/claude-marketplace`, keeps being loaded by Claude Code for one more session start after the settings change (measured), so the two files that the render changes are also written there (build beside, rename in place): that start runs the same prebuilt commands, and the path is never missing. The bundle's own template is kept as `claude-template/` next to it.
+
 A Claude settings entry that points at `$STATE/current/claude-marketplace` (what an install before G13 wrote) is moved to the rendered marketplace on the next
 install or refresh. Any other `harness-hooks` entry is left alone and the block is printed.
 
 **The agent.** The agent (`harness-hooks agent`, started by the OS on the first connection, or by the first hook that finds it down) holds the token and one kept-alive connection to the
 gateway. Every Claude Code and Codex hook is the compiled client as a command; it reaches the agent over the agent's 0600 unix socket (op `hook`). The agent opens no TCP port (ADR 0008).
-The token never leaves the agent, and only the agent sends it, to an https gateway or loopback. A cold first hook (the agent was stopped) may wait up to 1 s, counted from the agent's start, for the login; if the token is not there by then the hook answers `{}`, as a hook of a client that fails open does. A client that fails closed waits up to the hook timeout and then denies.
+The token never leaves the agent, and only the agent sends it, to an https gateway or loopback. A cold first hook (the agent was stopped) may wait up to 1 s, counted from the agent's start, for the login; if the token is not there by then the hook answers `{}`, as a hook of a client that fails open does. The wait is min(the end of the 1 s window, half the hook timeout), so with `HOOK_SHIM_TIMEOUT_MS=1200` it is at most 600 ms; a hook that arrives in the last 110 ms of the window still gets 110 ms. A client that fails closed waits up to the hook timeout and then denies.
 
 **Fail open.** `aot`: the client
 always exits 0 with `{}` (or the fail-closed answer with `HOOK_SHIM_FAIL=closed`), and prints the once-per-session "not logged in" notice. If the agent is
@@ -193,8 +195,7 @@ one-operator lab. The hooks-server to OHS leg has no login: hooks-server forward
 person's identity (the headers the gateway wrote) with the plain caller name `x-eng-internal-caller: hooks-server`, and sends no token, no
 `authorization` header and no static secret; `HOOK_POLICY_TOKEN` is refused at start. Details: [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-and-authentik-authenticates-every-caller.md).
 
-**Developer install.** From a checkout, `packages/hooks-server/scripts/install.ts claude|codex|opencode` still wires the three harnesses
-to a loopback or socket server. It is the developer install, not the route to a machine without a checkout. The
+**Developer install.** From a checkout, build a bundle with `packages/hooks-server/scripts/build-install.ts --out <dir>` and run its `install.sh`, as on any machine (ADR 0008). `packages/hooks-server/scripts/install.ts` now only writes the local hooks-server user unit (`service`); `claude`, `codex` and `opencode` exit 1 and name `install.sh`. The
 [server README](packages/hooks-server/README.md) has its flags.
 
 ## Documentation

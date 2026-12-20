@@ -434,13 +434,10 @@ into another's files, imports an undeclared package, or (hooks, adapters) uses a
   model request's system text (OpenCode notes, Rules).
 - It is bundled into one file at install time (see Code conventions).
 
-**Developer installer** (`packages/hooks-server/scripts/install.ts`, `claude|codex|opencode`, run from a checkout against a loopback or socket server):
+**Developer installer** (`packages/hooks-server/scripts/install.ts`, `service` only, run from a checkout):
 - Nothing changes without `--apply`.
-- It never replaces a different existing file; it writes only when the file is absent and says what it did. The plugin bundle is the
-  exception, because it is the installer's own file: it is updated, and an older `harness-hooks.ts` copy is removed so OpenCode does not
-  load the plugin twice.
-- Claude's settings are only printed, because they live in dotfiles.
-- It is not the route to a machine without a checkout. That is the install bundle below (ADR 0006).
+- It writes the local hooks-server user unit and never replaces a different existing file.
+- `claude`, `codex` and `opencode` exit 1 and name `install.sh --harness <harness>` (ADR 0008): the prebuilt `harness-hooks` command handles every Claude and Codex event, from the install endpoint or from a bundle built with `scripts/build-install.ts`. No `http` hook is rendered anywhere.
 
 ### Agent and login
 

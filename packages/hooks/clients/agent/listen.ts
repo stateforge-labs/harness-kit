@@ -1,4 +1,4 @@
-// The agent's two listeners (contract C8). Bun serves a path, a port or an inherited fd through `Bun.listen`; `Bun.serve` and
+// The agent's listener (contract C8). Bun serves a path or an inherited fd through `Bun.listen`; `Bun.serve` and
 // `node:net`/`node:http` ignore an inherited fd (measured, study R-2026-12-18-03). Under another runtime (the old shim with a node
 // runtime) the same interface is served by listen-node.ts, which cannot take an fd.
 
@@ -19,7 +19,8 @@ export interface ConnHandler {
   close?(conn: Conn): void;
 }
 
-export type ListenTarget = { unix: string; /** The umask the socket file is created under. */ umask: number } | { hostname: string; port: number } | { fd: number };
+// No TCP variant: the agent listens on a unix socket or an inherited fd only (ADR 0008), and the type keeps it so.
+export type ListenTarget = { unix: string; /** The umask the socket file is created under. */ umask: number } | { fd: number };
 
 export interface Listener {
   /** Stops accepting; the open connections stay until they end or `stop`. */
@@ -44,8 +45,6 @@ interface BunListener {
 // `fd` is not in bun-types (Bun 1.4.4 accepts it on Bun.listen), so the options are typed here and the global is cast once.
 interface BunListenOptions {
   unix?: string;
-  hostname?: string;
-  port?: number;
   fd?: number;
   socket: {
     open(socket: BunSocket): void;
@@ -126,7 +125,7 @@ export async function listen(target: ListenTarget, handler: ConnHandler): Promis
   };
   const previous = "unix" in target ? process.umask(target.umask) : undefined;
   try {
-    const listener = bun.listen("unix" in target ? { unix: target.unix, socket } : "fd" in target ? { fd: target.fd, socket } : { hostname: target.hostname, port: target.port, socket });
+    const listener = bun.listen("unix" in target ? { unix: target.unix, socket } : { fd: target.fd, socket });
     return { drain: () => listener.stop(false), stop: () => listener.stop(true) };
   } finally {
     if (previous !== undefined) process.umask(previous);

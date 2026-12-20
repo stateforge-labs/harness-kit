@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { packageVersion, shimPath } from "@stateforge-labs/harness-hooks";
 import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const [MAJOR, MINOR] = packageVersion().split(".").map(Number) as [number, number];
 const SAME_MINOR = `${MAJOR}.${MINOR}.9+12`;

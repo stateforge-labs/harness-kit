@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { adapters } from "@stateforge-labs/harness-hooks";
 import { fixtures, hookServer, variant, type Fixture } from "./kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const MAY_LOG = new Set([
   "session_id", "harness", "agent_id", "agent_type", "tool_name", "permission_mode", "prompt_id", "level",

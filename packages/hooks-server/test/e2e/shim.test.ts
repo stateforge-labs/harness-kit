@@ -4,6 +4,9 @@ import { shimPath } from "@stateforge-labs/harness-hooks";
 import { fixture as fixtureOf, variant } from "./kit.ts";
 import { eventually, hookEnvNames, startServer, type RunningServer } from "./harness.ts";
 import { EnvVar, processEnv } from "@stateforge-labs/harness-hooks";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const SHIM = shimPath;
 const SECRET = "tok-shim-never-print-me";

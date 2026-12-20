@@ -58,6 +58,7 @@ const row = (r: Omit<CapabilityRow, "source" | "checkedVersion"> & { source: key
 });
 
 const claudeToolEvents = [ClaudeHook.SubagentStart, ClaudeHook.PreToolUse, ClaudeHook.PostToolUse, ClaudeHook.SubagentStop] as const;
+const aotFailure = "exit 0 with {} (fail-open), or the deny answer when the client fails closed (HOOK_SHIM_FAIL=closed)";
 const shimFailure = "exit 0 with {} (fail-open); fail-closed when HOOK_SHIM_FAIL=closed";
 const shimToken = "the login agent's token per hook, over its 0600 socket";
 const measured = (p50Ms: number, p95Ms: number) => ({ p50Ms, p95Ms, kind: "measured" as const, study: STUDY });
@@ -74,7 +75,7 @@ export const MATRIX: readonly CapabilityRow[] = [
     checkedVersion: CheckedVersion.Claude,
     source: "Claude",
     token: "the agent adds it: the compiled client sends the payload over the agent's socket, as for SessionStart",
-    failure: "non-blocking: the hook fails open under its own timeout",
+    failure: aotFailure,
     latency: derived(15, 21),
   }),
   row({
@@ -86,7 +87,7 @@ export const MATRIX: readonly CapabilityRow[] = [
     checkedVersion: CheckedVersion.Claude,
     source: "Claude",
     token: "the agent adds it: the compiled client sends the payload over the agent's socket",
-    failure: "exit 0 with {} (fail-open)",
+    failure: aotFailure,
     latency: derived(16, 22),
   }),
   row({
@@ -110,7 +111,7 @@ export const MATRIX: readonly CapabilityRow[] = [
     checkedVersion: CheckedVersion.Codex,
     source: "Codex",
     token: "the agent adds it: the compiled client sends the payload over the agent's socket",
-    failure: "exit 0 with {} (fail-open)",
+    failure: aotFailure,
     latency: derived(15, 21),
   }),
   row({

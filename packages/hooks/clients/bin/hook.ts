@@ -131,8 +131,10 @@ function parseAnswer(text: string): string {
 let waitedMs: number | undefined;
 
 /** The answer text from an agent reply, or the reason it is not one. A reply of `undefined` means "go direct". */
-function fromReply(reply: Reply): string | undefined {
-  if (reply.status === ReplyStatus.Reply && typeof reply.value.waited_ms === "number") waitedMs = reply.value.waited_ms;
+function fromReply(reply: Reply, timeoutMs: number): string | undefined {
+  // `waited_ms` is only a report: an integer within 0..the hook timeout, else ignored
+  const waited = reply.status === ReplyStatus.Reply ? reply.value.waited_ms : undefined;
+  if (typeof waited === "number" && Number.isInteger(waited) && waited >= 0 && waited <= timeoutMs) waitedMs = waited;
   if (reply.status === ReplyStatus.Late) throw new HookFailure("timeout");
   if (reply.status !== ReplyStatus.Reply) return undefined;
   const { ok, status, body, reason, definitive } = reply.value;
@@ -151,9 +153,9 @@ async function viaAgent(harness: string, body: string, env: ShimEnv, agent: Agen
   if (!ensureDir(agent.dir)) return undefined;
   const request = JSON.stringify({ op: OP_HOOK, harness, body, headers: envClaimHeaders(env), ...(env.failClosed ? { failClosed: true } : {}) });
   const first = await ask(agent.socket, request, deadline);
-  if (first.status !== ReplyStatus.Down) return fromReply(first);
+  if (first.status !== ReplyStatus.Down) return fromReply(first, env.timeoutMs);
   const direct = Math.min(DIRECT_BUDGET_MS, Math.floor(env.timeoutMs / 2));
-  return fromReply(await askStarting(agent, request, deadline, deadline - direct));
+  return fromReply(await askStarting(agent, request, deadline, deadline - direct), env.timeoutMs);
 }
 
 async function forward(harness: string, body: string, env: ShimEnv, agent: AgentSettings, deadline: number): Promise<string> {
@@ -204,6 +206,7 @@ export async function runHook(harness: string, event?: string): Promise<string> 
 }
 
 async function runHookInner(harness: string, event?: string): Promise<string> {
+  waitedMs = undefined;
   let body = "";
   let env: ShimEnv | undefined;
   let agent: AgentSettings | undefined;

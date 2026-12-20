@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventually, startServer, type RunningServer } from "./harness.ts";
 import { EnvVar } from "@stateforge-labs/harness-hooks";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 const CAP = 1500;
 let srv: RunningServer;

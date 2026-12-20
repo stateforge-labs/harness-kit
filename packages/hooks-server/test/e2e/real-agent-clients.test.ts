@@ -8,6 +8,9 @@ import { buildCli, installSecretToolStub, makeSandbox, type Sandbox } from "./ag
 import { startFakeAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
 import { hookEnvNames, startServer, type RunningServer } from "./harness.ts";
 import { fixture, variant } from "./kit.ts";
+import { reapAfterAll } from "../reap-children.ts";
+
+reapAfterAll();
 
 // The shim and the OpenCode plugin with the real login agent (the built harness-hooks.mjs) and the fake Authentik. The agent is
 // started by the client on demand, logs in from the stored refresh token, and the real hook server answers behind a recorder.
