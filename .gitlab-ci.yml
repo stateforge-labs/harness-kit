@@ -96,12 +96,30 @@ lint:generated:
   script:
     - bun run gen:check
 
+lint:boundaries:
+  extends: .bun
+  stage: lint
+  needs: []
+  # The first half of `bun run test`, run once here and not in each test shard.
+  script:
+    - BUN_OPTIONS=--conditions=stateforge-source bun tools/check-boundaries.ts
+
+# The test suite is split into $CI_NODE_TOTAL shards by file (`bun test --shard`, balanced by ci/test-timings.json). The files of a shard run one
+# after another, as before: no --parallel and no --concurrent, because the tests share ports, sockets and processes inside one pod.
+# Every job is its own pod, so the shards cannot meet. The tests run as a normal user (ci/run-tests.sh). A skipped test that is not in
+# ci/allowed-skips.txt fails the shard. The test:names job below checks that the shards ran exactly the tests of the whole suite.
 test:unit:
   stage: test
   image: ${IMAGE_PROXY}/library/node:22.23.3-bookworm
   tags:
     - kubernetes
   needs: []
+  parallel: 4
+  # From the measured use of a shard: about one core on average, 3.4 GB at the peak (cgroup memory.peak, page cache included). The runner
+  # allows up to 2 CPU and 4Gi as a request. These are requests, not limits; no time bound is changed.
+  variables:
+    KUBERNETES_CPU_REQUEST: "1"
+    KUBERNETES_MEMORY_REQUEST: "3Gi"
   script:
     # systemd-socket-activate: the agent activation e2e tests hand the agent inherited sockets (G13, contract C8)
     # ss and pgrep: the upgrade e2e tests list the agents that listen and run
@@ -112,7 +130,49 @@ test:unit:
     - npm install -g bun@1.4.4
     - bun install --frozen-lockfile
     - bun run build
-    - bun run test
+    - ci/run-tests.sh "junit/shard-${CI_NODE_INDEX}.xml" ci/allowed-skips.txt "--shard=${CI_NODE_INDEX}/${CI_NODE_TOTAL}" --timings ci/test-timings.json
+  artifacts:
+    when: always
+    paths:
+      - junit/
+    reports:
+      junit: junit/shard-*.xml
+    expire_in: 1 week
+
+# The curl shim has two token mechanisms. The bookworm image has curl 7.88, which runs the header-file one; this image has curl 8.3 or
+# later, which runs the environment one. No skip is allowed here, so the environment test must run.
+test:curl:
+  stage: test
+  image: ${IMAGE_PROXY}/library/node:22.23.3-trixie
+  tags:
+    - kubernetes
+  needs: []
+  script:
+    - curl --version | head -1
+    - npm install -g bun@1.4.4
+    - bun install --frozen-lockfile
+    - ci/run-tests.sh junit/curl-shim.xml none packages/hooks-server/test/e2e/curl-shim.test.ts
+  artifacts:
+    when: always
+    paths:
+      - junit/
+    reports:
+      junit: junit/curl-shim.xml
+    expire_in: 1 week
+
+# No test dropped, none run twice: the tests of the shards (file and full name, from their junit reports) are compared with a listing of
+# the whole suite made from the same commit. The listing runs no test: the name pattern matches nothing, and bun still reports every test
+# it found as a skipped test case. It also fails on a stale line of ci/allowed-skips.txt.
+test:names:
+  extends: .bun
+  stage: test
+  needs:
+    - job: test:unit
+      artifacts: true
+  script:
+    - BUN_OPTIONS=--conditions=stateforge-source bun test --timeout 30000 -t '(?!)' --reporter=junit --reporter-outfile=junit/listing.xml || true
+    - bun ci/test-names.ts compare --expected junit/listing.xml junit/shard-*.xml
+    - bun ci/test-names.ts skips --allowed ci/allowed-skips.txt --known junit/listing.xml junit/shard-*.xml
 
 security:image:
   stage: security
@@ -205,7 +265,10 @@ publish:image:
   needs:
     - job: lint:typecheck
     - job: lint:generated
+    - job: lint:boundaries
     - job: test:unit
+    - job: test:curl
+    - job: test:names
     - job: build:bin
       artifacts: true
     - job: build:install
@@ -243,7 +306,10 @@ publish:gitlab:
     - job: lint:vendored-lib
     - job: lint:shell
     - job: lint:typecheck
+    - job: lint:boundaries
     - job: test:unit
+    - job: test:curl
+    - job: test:names
     - job: security:deps
     - job: security:secrets
     - job: build:package
