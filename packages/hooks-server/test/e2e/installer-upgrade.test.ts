@@ -226,8 +226,9 @@ describe("e2e: upgrade when the released login agent is not running or does not 
     await stopOld(ctx);
     const lock = join(m.runtime, "harness-hooks", "start.lock");
     mkdirSync(lock, { mode: 0o700 });
-    setTimeout(() => rmSync(lock, { recursive: true, force: true }), 4000);
     await front.plug(bundleWithBinary(2));
+    // longer than the installer's first steps, shorter than its 15 s bound
+    setTimeout(() => rmSync(lock, { recursive: true, force: true }), 8000);
     const t0 = performance.now();
     const up = await install(front, m, ["--apply", "--claude-config-dir", claudeDir], INSTALL_SH);
     expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
