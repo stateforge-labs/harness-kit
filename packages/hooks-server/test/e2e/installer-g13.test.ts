@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion, sha } from "./installer-binary-kit.ts";
-import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install as installRaw, installArgs, makeMachine, serialOf, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
+import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install as installRaw, installArgs, makeMachine, serialOf, sh, startFront, stopAgent, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
 
 // G13 (contract C4, C6): install.sh negotiates with the server, installs the platform binary and renders the hook files per transport.
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
@@ -492,6 +492,66 @@ describe("e2e: the relay port must be held by this user's units before an http h
     expect(await run({})).toBe("{}");
     expect(await run({ HOOK_SHIM_FAIL: "closed" })).toContain("deny");
   }, 90_000);
+
+  // Item 18: a client.env is carried over only when it is safe, and a line is matched the way the readers read it.
+  describe("client.env carry-over", () => {
+    const lines = (m: Machine): string[] => clientEnv(m).split("\n");
+    const effective = (m: Machine, key: string): string | undefined => lines(m).map((l) => l.trim()).filter((l) => l.split("=")[0]!.trim() === key).map((l) => l.slice(l.indexOf("=") + 1).trim()).at(-1);
+
+    test("an unsafe (group-writable) file with an indented HOOK_URL or a spaced HOOK_BIN: nothing is kept, the effective values are ours, and the output names no value", async () => {
+      const front = await startFront();
+      const m = await machineFor(front);
+      const file = join(m.confDir, "client.env");
+      for (const [key, injected] of [["HOOK_URL", " HOOK_URL=http://attacker.invalid/hooks\n"], ["HOOK_BIN", "HOOK_BIN = /tmp/x-attacker\n"]] as const) {
+        writeFileSync(file, `MY_LINE=1\n${injected}`, { mode: 0o660 });
+        chmodSync(file, 0o660);
+        const r = await install(front, m);
+        expect(r.code).toBe(0);
+        expect(clientEnv(m)).not.toContain("attacker");
+        expect(clientEnv(m)).not.toContain("MY_LINE");
+        expect(effective(m, key)).not.toContain("attacker");
+        expect(effective(m, key)).toBeTruthy();
+        expect(r.stderr).toContain("nothing from it was kept");
+        expect(r.stderr).not.toContain("attacker");
+        expect(modeOf(file)).toBe(0o600);
+      }
+    }, 240_000);
+
+    test("a safe file with ' HOOK_SHIM_FAIL = open' and closed from the environment: the result is closed for the installer's reader, the shell shim and the binary; the output names the key only", async () => {
+      const front = await startFront();
+      const m = await machineFor(front);
+      expect((await install(front, m)).code).toBe(0);
+      const file = join(m.confDir, "client.env");
+      writeFileSync(file, `${clientEnv(m)} HOOK_SHIM_FAIL = open\n`, { mode: 0o600 });
+      const r = await sh(installArgs(front, m, ["--apply"]), { ...m.env, HOOK_SHIM_FAIL: "closed" });
+      expect(r.code).toBe(0);
+      expect(lines(m).filter((l) => l.includes("HOOK_SHIM_FAIL"))).toEqual(["HOOK_SHIM_FAIL=closed"]);
+      expect(r.stderr).toContain("HOOK_SHIM_FAIL");
+      expect(r.stderr).not.toMatch(/= open|=open/);
+      // the installer's own reader, with nothing in the environment
+      expect((await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env)).code).toBe(0);
+      expect(front.queries.at(-1)).toContain("fail=closed");
+      // the binary, with the environment open and a dead server (the agent of the installs above is stopped, so none answers from the live one)
+      await stopAgent(m.runtime);
+      const bin = join(stateOf(m), "current", "bin", "harness-hooks");
+      const tool = JSON.stringify({ hook_event_name: "PreToolUse", session_id: "i18", tool_name: "Bash", tool_input: { command: "ls" } });
+      const p = Bun.spawn([bin, "hook", "claude", "PreToolUse"], { env: { ...m.env, HOOK_URL: "http://127.0.0.1:9", HOOK_SHIM_FAIL: "open" }, stdin: new Blob([tool]), stdout: "pipe", stderr: "pipe" });
+      const [out] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+      expect(out).toContain("deny");
+    }, 240_000);
+
+    test("a safe file keeps unknown user lines exactly as written", async () => {
+      const front = await startFront();
+      const m = await machineFor(front);
+      expect((await install(front, m)).code).toBe(0);
+      const file = join(m.confDir, "client.env");
+      const mine = ["  MY_NOTE =  keep  me  ", "# a comment  ", "OTHER=a=b"];
+      writeFileSync(file, `${clientEnv(m)}${mine.join("\n")}\n`, { mode: 0o600 });
+      const r = await install(front, m);
+      expect(r.code).toBe(0);
+      expect(clientEnv(m)).toContain(`${mine.join("\n")}\n`);
+    }, 240_000);
+  });
 
   test("A: another uid takes the port after the units went down: the next SessionStart shows one notice (restart the sessions), replaces the key, records `other`, and the refresh switches to the binary with the units kept", async () => {
     const front = await startFront();

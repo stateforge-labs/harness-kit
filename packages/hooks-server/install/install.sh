@@ -184,7 +184,10 @@ trim_blanks() {
 env_file_get() {
   [ -f "$2" ] || return 0
   ef_value=
+  ef_bom=$(printf '\357\273\277')
+  ef_first=1
   while IFS= read -r ef_line || [ -n "$ef_line" ]; do
+    if [ "$ef_first" = 1 ]; then ef_line=${ef_line#"$ef_bom"}; ef_first=0; fi
     ef_line=$(trim_blanks "$ef_line")
     case $ef_line in
       '#'* | '') ;;
@@ -1015,6 +1018,8 @@ kept_runtime() {
 # HOOK_RUNTIME when the shim runs (a platform without a binary, or an event the matrix leaves on the shim) or an earlier shim hook can still run (kept_runtime); HOOK_BIN only with a binary.
 write_client_env() {
   we_new=$TMP/client.env
+  we_dropped=
+  we_unsafe=0
   {
     printf '%s\n' '# written by harness-hooks install.sh. No token or secret belongs here.'
     printf 'HOOK_URL=%s\n' "$URL"
@@ -1029,16 +1034,36 @@ write_client_env() {
     if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
     we_closed=0
     if [ "$FAIL_OPEN" = 1 ]; then we_closed=1; printf 'HOOK_SHIM_FAIL=open\n'; elif fail_closed; then we_closed=1; printf 'HOOK_SHIM_FAIL=closed\n'; fi
-    if [ -f "$CLIENT_ENV" ]; then
+    # The old file is carried over only when it is safe. A line is matched the way the readers read it (blanks around the line and the key
+    # trimmed, a BOM on the first line stripped), so " HOOK_URL = x" is ours to replace, not a user line. Other lines are kept as written.
+    if [ -f "$CLIENT_ENV" ] && safe_env_file "$CLIENT_ENV"; then
+      we_bom=$(printf '\357\273\277')
+      we_first=1
       while IFS= read -r we_line || [ -n "$we_line" ]; do
-        case $we_line in
-          HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | HOOK_BIN=* | HOOK_RELAY_PORT=* | HOOK_RELAY_HTTP=* | HOOK_RELAY_UNIT=* | '# written by harness-hooks'*) ;;
-          HOOK_SHIM_FAIL=*) [ "$we_closed" = 1 ] || printf '%s\n' "$we_line" ;;
+        we_t=$we_line
+        if [ "$we_first" = 1 ]; then we_t=${we_t#"$we_bom"}; we_first=0; fi
+        we_t=$(trim_blanks "$we_t")
+        we_key=
+        case $we_t in '#'* | '') ;; *=*) we_key=$(trim_blanks "${we_t%%=*}") ;; esac
+        case $we_t in '# written by harness-hooks'*) continue ;; esac
+        case $we_key in
+          HOOK_URL | HOOK_AUTH_ISSUER | HOOK_AUTH_CLIENT_ID | HOOK_HEADERS_HELPER | HOOK_SHIM_ENV_HEADERS | HOOK_RUNTIME | HOOK_BIN | HOOK_RELAY_PORT | HOOK_RELAY_HTTP | HOOK_RELAY_UNIT)
+            [ "${we_line%%=*}" = "$we_key" ] || we_dropped="$we_dropped $we_key" ;;
+          HOOK_SHIM_FAIL)
+            if [ "$we_closed" = 1 ]; then
+              case $we_line in HOOK_SHIM_FAIL=closed | HOOK_SHIM_FAIL=open) ;; *) we_dropped="$we_dropped $we_key" ;; esac
+            else
+              printf '%s\n' "$we_line"
+            fi ;;
           *) printf '%s\n' "$we_line" ;;
         esac
       done <"$CLIENT_ENV"
+    elif [ -f "$CLIENT_ENV" ]; then
+      we_unsafe=1
     fi
   } >"$we_new"
+  if [ "$we_unsafe" = 1 ]; then warn "client.env was not safe (a link, or open to others), so nothing from it was kept."; fi
+  if [ -n "$we_dropped" ]; then warn "client.env: dropped lines that this script owns, written in another form:$we_dropped (their values are not shown)."; fi
   if [ -f "$CLIENT_ENV" ] && [ ! -L "$CLIENT_ENV" ] && cmp -s "$we_new" "$CLIENT_ENV"; then
     say "client.env: unchanged $CLIENT_ENV"
     # a file of ours that others can write is made private even when its content is right (a directory is not touched)
@@ -1458,6 +1483,11 @@ install_pass() {
       link_swap current "versions/$M_SERIAL"
       SWAPPED=1
       say "current: now serial $M_SERIAL${CUR:+ (previous: $CUR)}"
+    fi
+    # Open sessions hold the first release's hook commands, whose shim starts the agent with `sh`, which cannot run the binary. Without a
+    # user manager nothing else starts it, so those sessions need a restart. A notice only.
+    if [ "$FROM_FIRST_RELEASE" = 1 ] && [ "$SWAPPED" = 1 ] && [ "$MANAGER" != systemd ]; then
+      warn "restart open Claude and Codex sessions: sessions opened before this upgrade cannot restart the login agent on a host without a systemd user manager"
     fi
     # keep the current and the previous version only
     keep_a=$(readlink "$STATE/current" 2>/dev/null || true)
