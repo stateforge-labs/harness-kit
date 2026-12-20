@@ -990,7 +990,7 @@ describe("e2e: the template copy and the old registered path", () => {
       const { front, m, old, rendered } = await g13(2);
       const prev = join(m.stateDir, "versions", "1");
       if (!keepTemplate) {
-        writeFileSync(hooksOf(join(prev, "claude-marketplace")), read(hooksOf(join(prev, "claude-template"))));
+        for (const file of [join("hooks", "hooks.json"), join(".claude-plugin", "plugin.json")]) writeFileSync(join(prev, "claude-marketplace", "harness-hooks", file), read(join(prev, "claude-template", "harness-hooks", file)));
         rmSync(join(prev, "claude-template"), { recursive: true });
       }
       const back = await sh([join(m.stateDir, "current", "install.sh"), "--rollback", "--apply"], { ...m.env, HOOK_URL: front.hooksUrl });
@@ -1020,7 +1020,7 @@ describe("e2e: the template copy and the old registered path", () => {
     expect(read(hooksOf(join(m.stateDir, "versions", "2", "claude-template")))).toMatch(/run-shim/);
   }, 300_000);
 
-  test("m-3: a removed URL with * and ~ is printed as it is (no glob expansion, no ~ rewriting)", async () => {
+  test("m-3: a removed URL with ~ is printed as it is (the URL check of install.sh refuses *, so ~ is the character the old tr trick corrupted)", async () => {
     const front = await startFront();
     const m = makeMachine(["claude", "codex"]);
     setVersion(m, "claude", CLAUDE_VERSION);
@@ -1030,7 +1030,7 @@ describe("e2e: the template copy and the old registered path", () => {
     const claudeDir = join(m.home, ".claude");
     mkdirSync(claudeDir, { recursive: true });
     // the install URL is the one with the odd segment: an old entry to it is the old form
-    const url = `${front.hooksUrl}/~a*b`;
+    const url = `${front.hooksUrl}/~a~b`;
     writeFileSync(join(claudeDir, "settings.json"), `${JSON.stringify({ hooks: { SubagentStart: [{ hooks: [{ type: "http", url: `${url}/hook`, timeout: 10 }] }] } })}\n`);
     // names that an unquoted `*` would expand to, in the directory the script runs in
     const cwd = temp("m3-cwd");
@@ -1061,4 +1061,12 @@ describe("e2e: the template copy and the old registered path", () => {
     expect(Object.keys(after).filter((k) => ["alpha", "hooks", "zeta"].includes(k))).toEqual(["alpha", "hooks", "zeta"]);
     expect(after.hooks).toEqual({ Empty: [] });
   }, 300_000);
+
+  test("m-2: the Claude start model refuses a start with the plugin not enabled (not measured) instead of loading hooks", () => {
+    const dir = temp("m2-claude");
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ enabledPlugins: { "harness-hooks@harness-hooks": false }, extraKnownMarketplaces: { "harness-hooks": { source: { source: "directory", path: join(dir, "x") } } } }));
+    mkdirSync(join(dir, "plugins"), { recursive: true });
+    writeFileSync(join(dir, "plugins", "known_marketplaces.json"), JSON.stringify({ "harness-hooks": { installLocation: join(dir, "x") } }));
+    expect(() => startClaude(dir)).toThrow(/unmeasured/);
+  });
 });
