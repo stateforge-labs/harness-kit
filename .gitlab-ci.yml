@@ -132,13 +132,17 @@ security:config:
   rules:
     - when: never
 
-build:install:
+build:bin:
   extends: .bun
   stage: build
   needs: []
+  # One platform binary per job: the four together are over the artifact size limit of one job (supervisor decision, G13).
   # The bun image has no git. The build time is the pipeline's creation time, so every job of one pipeline
   # builds the same bytes. CI_COMMIT_SHA gives the commit. The darwin binaries are signed ad hoc with the pinned rcodesign, which the
   # script downloads (sha256 checked) into HARNESS_KIT_CACHE; the cache only saves that download.
+  parallel:
+    matrix:
+      - PLATFORM: [linux-x64, linux-arm64, darwin-arm64, darwin-x64]
   variables:
     HARNESS_KIT_CACHE: "${CI_PROJECT_DIR}/.cache/harness-kit"
   cache:
@@ -147,14 +151,40 @@ build:install:
       - .cache/harness-kit/
   script:
     - export SOURCE_DATE_EPOCH="$(date -u -d "$CI_PIPELINE_CREATED_AT" +%s)"
-    - BUN_OPTIONS=--conditions=stateforge-source bun packages/hooks-server/scripts/build-install.ts --out install-bundle
+    - BUN_OPTIONS=--conditions=stateforge-source bun packages/hooks-server/scripts/build-install.ts --platforms "$PLATFORM" --out platform-bundle
+    - mkdir -p "install-bundle/bin/$PLATFORM"
+    - cp "platform-bundle/bin/$PLATFORM/harness-hooks.gz" "install-bundle/bin/$PLATFORM/"
+    - du -sh install-bundle
+  artifacts:
+    paths:
+      - install-bundle/bin/
+    expire_in: 1 day
+
+build:install:
+  extends: .bun
+  stage: build
+  needs:
+    - job: build:bin
+      artifacts: true
+  # The rest of the bundle and its manifest, which hashes the binaries of the build:bin jobs byte for byte. The binaries stay in
+  # those jobs' artifacts; the jobs that need the whole bundle take both.
+  script:
+    - export SOURCE_DATE_EPOCH="$(date -u -d "$CI_PIPELINE_CREATED_AT" +%s)"
+    - mv install-bundle prebuilt
+    - BUN_OPTIONS=--conditions=stateforge-source bun packages/hooks-server/scripts/build-install.ts --binaries-from prebuilt --out install-bundle
+    - cmp -s install-bundle/bin/linux-x64/harness-hooks.gz prebuilt/bin/linux-x64/harness-hooks.gz
+    - du -sh --exclude=bin install-bundle
   artifacts:
     paths:
       - install-bundle/
-    expire_in: 30 days
+    exclude:
+      - install-bundle/bin/**/*
+    expire_in: 1 day
 
 build:image:
   needs:
+    - job: build:bin
+      artifacts: true
     - job: build:install
       artifacts: true
   variables:
@@ -176,6 +206,8 @@ publish:image:
     - job: lint:typecheck
     - job: lint:generated
     - job: test:unit
+    - job: build:bin
+      artifacts: true
     - job: build:install
       artifacts: true
   variables:
