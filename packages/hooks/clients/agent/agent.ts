@@ -2,7 +2,7 @@ import { chmod, lstat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createConnection } from "node:net";
 import { parseHookRequest, postHook, type HookConfig, type HookRequest } from "./hook.ts";
-import { HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LATER_HOOK_BUDGET_MS, LoginNeeded, START_WINDOW_MS } from "./relay-constants.ts";
+import { HOOK_LINE_LIMIT_BYTES, HOOK_OP, HOOK_OP_PREFIX_PATTERN, HookReason, LATER_HOOK_BUDGET_MS, LoginNeeded, START_WINDOW_MS } from "./hook-constants.ts";
 import { inheritedFds, checkUnixFd } from "./inherited.ts";
 import { listen, type Conn, type ConnHandler, type Listener } from "./listen.ts";
 import { clearLoginNeeded, loginNeededFile, recordLoginNeeded } from "./login-needed.ts";

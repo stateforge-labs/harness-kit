@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { installEnv, processEnv, type EnvSource } from "../../src/env.ts";
-import { LOGIN_NEEDED_DIR } from "./relay-constants.ts";
+import { LOGIN_NEEDED_DIR } from "./hook-constants.ts";
 
 export const LAST_HOOK_FILE = "last-hook";
 /** A hook this recent makes the boot-time start refresh the login. */
