@@ -992,15 +992,6 @@ wire_claude() {
   esac
 }
 
-# A client.env of ours that others can write is made private (a link, or a file of someone else, or an unsafe directory is not touched).
-heal_env_file() {
-  [ -f "$CLIENT_ENV" ] && [ ! -L "$CLIENT_ENV" ] || return 0
-  safe_env_file "$CLIENT_ENV" && return 0
-  [ -n "$(find "$CLIENT_ENV" -prune -user "$(id -u)" -print 2>/dev/null)" ] || return 0
-  chmod 600 "$CLIENT_ENV" 2>/dev/null && warn "client.env was open to others; made it private ($CLIENT_ENV)"
-  return 0
-}
-
 # Fills URL, ISSUER and CLIENT_ID from client.env when this run was not given them (refresh and rollback).
 load_client_env() {
   safe_env_file "$CLIENT_ENV" || return 0
@@ -1522,7 +1513,6 @@ refresh_claude_wiring() {
 do_install() {
   if [ "$REFRESH" = 1 ]; then
     if ! installed_serial >/dev/null; then say "refresh: nothing is installed; skipped"; exit 0; fi
-    heal_env_file
     safe_env_file "$CLIENT_ENV" || [ -n "${HOOK_URL:-}" ] || { say "refresh: no safe client.env; skipped"; exit 0; }
     if safe_env_file "$CLIENT_ENV"; then
       [ -n "${HOOK_URL:-}" ] || URL=$(env_file_get HOOK_URL "$CLIENT_ENV")

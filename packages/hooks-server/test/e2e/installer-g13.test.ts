@@ -437,7 +437,8 @@ describe("e2e: the relay port must be held by this user's units before an http h
     const p = Bun.spawn([bin, "hook", "claude", "PreToolUse"], { env: { ...m.env, HOOK_URL: "http://127.0.0.1:9", HOOK_SHIM_FAIL: "open" }, stdin: new Blob([tool]), stdout: "pipe", stderr: "pipe" });
     const [out] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     expect(out).toContain("deny");
-    const again = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
+    // (a refresh does nothing with an unsafe file: it does not trust it; an install run does the repair)
+    const again = await install(front, m);
     expect(again.code).toBe(0);
     expect(modeOf(file)).toBe(0o600);
   }, 180_000);
