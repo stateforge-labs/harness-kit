@@ -135,7 +135,7 @@ class Agent {
   start(refresh: boolean): void {
     this.recordMissing = refresh;
     this.loading ??= this.loadStored();
-    if (refresh) this.warming = this.ensure().then(() => undefined, () => undefined).finally(() => (this.warming = undefined));
+    if (refresh) this.warming = this.ensure(false).then(() => undefined, () => undefined).finally(() => (this.warming = undefined));
   }
 
   private needLogin(reason: string): void {
@@ -327,7 +327,8 @@ class Agent {
   }
 
   /** Makes the access token fresh when it has under 120 s left: waits only when no valid token is left, else renews in the background. Several callers share one refresh. */
-  async ensure(): Promise<Access | Reason> {
+  /** `record`: say that a login is missing when there is none. The start-up refresh and a start-up wake-up (`warm`) do not: nobody asked for a login then. */
+  async ensure(record = true): Promise<Access | Reason> {
     await this.loading;
     if (this.refreshToken === undefined && this.access === undefined && Date.now() - this.reloadedAt > RELOAD_INTERVAL_MS) await this.loadStored();
     const fresh = (): boolean => this.access !== undefined && this.access.exp - nowSeconds() > REFRESH_MARGIN_S;
@@ -341,7 +342,7 @@ class Agent {
     const usable = this.usable();
     if (usable !== undefined) return usable;
     if (this.refreshToken !== undefined) return "refresh_failed";
-    if (this.recordMissing) this.needLogin(this.store.keyringUnreadable() ? LoginNeeded.KeyringUnavailable : LoginNeeded.NotLoggedIn);
+    if (record && this.recordMissing) this.needLogin(this.store.keyringUnreadable() ? LoginNeeded.KeyringUnavailable : LoginNeeded.NotLoggedIn);
     return "not_logged_in";
   }
 
@@ -359,7 +360,7 @@ class Agent {
     switch (request.op) {
       case "token":
       case "status": {
-        const got = await this.ensure();
+        const got = await this.ensure(request.warm !== true);
         // `definitive`: the provider refused the refresh token itself, so only a new login helps (not a network outage).
         if (typeof got === "string") return { ok: false, reason: got, ...(got === "refresh_failed" && this.dead ? { definitive: true } : {}) };
         return request.op === "token" ? { ok: true, authorization: `Bearer ${got.jwt}`, exp: got.exp } : { ok: true, user: got.user ?? "", exp: got.exp };

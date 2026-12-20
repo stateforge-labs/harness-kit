@@ -478,7 +478,9 @@ harness_version() {
 
 # The file the binary writes at SessionStart when the relay port is not held by this user's units (contract C11, C12): `<reason> <epoch s>`,
 # reason `other` or `none-persistent`. It stops only the `http` hooks, never the units; a good proof removes it, and it expires.
-relay_state_file() { printf '%s/harness-hooks/relay-untrusted' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+# A relative XDG_STATE_HOME is ignored (the agent ignores it too): nothing is removed relative to the working directory.
+state_home() { case "${XDG_STATE_HOME:-}" in /*) printf '%s' "$XDG_STATE_HOME" ;; *) printf '%s/.local/state' "$HOME" ;; esac; }
+relay_state_file() { printf '%s/harness-hooks/relay-untrusted' "$(state_home)"; }
 relay_state_clear() {
   rs_file=$(relay_state_file)
   rm -f "${rs_file:?}" "$(dirname "$rs_file")"/relay-seen-none
@@ -1050,7 +1052,7 @@ launchd_plist() { printf '%s/%s.plist' "$(launchd_dir)" "$LAUNCHD_LABEL"; }
 unit_files() { printf '%s-agent.socket %s-relay.socket %s-agent.service %s-warm.service' "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX" "$UNIT_PREFIX"; }
 unit_sockets() { printf '%s-agent.socket %s-relay.socket' "$UNIT_PREFIX" "$UNIT_PREFIX"; }
 have_unit_files() {
-  for hu_n in $(unit_files); do [ -e "$(systemd_dir)/$hu_n" ] && return 0; done
+  for hu_n in $(unit_files); do unit_present "$hu_n" && return 0; done
   [ -e "$(launchd_plist)" ]
 }
 
@@ -1102,6 +1104,13 @@ units_differ() { # <systemd|launchd>
   [ "$ud_diff" = 1 ]
 }
 
+# Whether a unit name is known to the user manager here: its file, or a link to it from a *.wants directory (a link can outlive its file).
+unit_present() { # <name>
+  [ -e "$(systemd_dir)/$1" ] && return 0
+  for up_l in "$(systemd_dir)"/*.wants/"$1"; do [ -L "$up_l" ] && return 0; done
+  return 1
+}
+
 # Stops and removes the units this script wrote. Quiet when there are none.
 remove_units() {
   have_unit_files || return 0
@@ -1109,7 +1118,7 @@ remove_units() {
   if [ "$ACT" = systemd ]; then
     # One call per unit file that exists: one unknown name must not stop the others from being disabled.
     for ru_d in $(unit_sockets) "$UNIT_PREFIX-warm.service"; do
-      [ -e "$(systemd_dir)/$ru_d" ] && { systemctl --user disable --now "$ru_d" >/dev/null 2>&1 || true; }
+      if unit_present "$ru_d"; then systemctl --user disable --now "$ru_d" >/dev/null 2>&1 || true; fi
     done
     systemctl --user stop "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
   elif [ "$ACT" = launchd ]; then
@@ -1148,7 +1157,7 @@ apply_units() { # <systemd|launchd>
         put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0
       else
         # A unit the new bundle does not have (a rollback to an older one) is disabled before its file goes, so no link is left dangling.
-        [ -e "$(systemd_dir)/$au_n" ] && { systemctl --user disable --now "$au_n" >/dev/null 2>&1 || true; }
+        if unit_present "$au_n"; then systemctl --user disable --now "$au_n" >/dev/null 2>&1 || true; fi
         rm -f "$(systemd_dir)"/"${au_n:?}"
       fi
     done

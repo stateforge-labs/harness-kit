@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 
@@ -349,7 +349,8 @@ export interface InstallEnv {
 export function installEnv(source: EnvSource = processEnv()): InstallEnv {
   return {
     configHome: source[EnvVar.XdgConfigHome] ?? join(homedir(), ".config"),
-    stateHome: source[EnvVar.XdgStateHome] ?? join(homedir(), ".local", "state"),
+    // A relative XDG_STATE_HOME is not a directory the XDG rules allow; install.sh ignores it the same way.
+    stateHome: isAbsolute(source[EnvVar.XdgStateHome] ?? "") ? source[EnvVar.XdgStateHome]! : join(homedir(), ".local", "state"),
     codexHome: source[EnvVar.CodexHome] ?? join(homedir(), ".codex"),
   };
 }

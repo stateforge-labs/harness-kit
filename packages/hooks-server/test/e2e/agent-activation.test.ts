@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { packageVersion } from "@stateforge-labs/harness-hooks";
 import { buildCli, installSecretToolStub, makeSandbox, type Sandbox } from "./agent-kit.ts";
 import { startFakeAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
@@ -657,6 +657,8 @@ describe("the agent's login when the OS starts it (C9)", () => {
     const env = { ...stub.env, HOOK_TOKEN_STORE: undefined, FAKE_KEYRING_BROKEN: "all" };
     const agent = await r.box.startCli(["agent"], { env });
     void agent.result();
+    // the state is written when something asks for a login (the start-up refresh alone says nothing)
+    await eventually(async () => ((await r.box.ask({ op: "status" }).catch(() => undefined)) === undefined ? undefined : true));
     await eventually(async () => ((await stateFile(r)) === undefined ? undefined : true));
     expect(await stateFile(r)).toEqual({ reason: "keyring_unavailable", mode: 0o600 });
     expect(await r.box.ask({ op: "hook", harness: "claude", body: JSON.stringify(payload("kr-1")) })).toEqual({ ok: false, reason: "not_logged_in", definitive: true });
@@ -1171,6 +1173,19 @@ describe("start-up of the user manager (R2): harness-hooks warm", () => {
     expect(r.fake.grants("refresh_token")).toHaveLength(0);
   });
 
+  /** The agent processes that run under this rig's runtime directory. */
+  const agentPids = (r: Rig): number[] => {
+    const out: number[] = [];
+    for (const name of readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        const cmd = readFileSync(`/proc/${name}/cmdline`, "utf8").split("\0");
+        if (cmd[0] === binary && cmd[1] === "agent" && readFileSync(`/proc/${name}/environ`, "utf8").includes(`XDG_RUNTIME_DIR=${dirname(r.box.socketDir)}\0`)) out.push(Number(name));
+      } catch {}
+    }
+    return out;
+  };
+
   test("a keyring that cannot be read and no file: warm stops the agent too and leaves no record", async () => {
     const r = await rig({ login: false });
     const stub = await installSecretToolStub(r.box.root);
@@ -1179,8 +1194,20 @@ describe("start-up of the user manager (R2): harness-hooks warm", () => {
     await activator(r, [binary, "agent"]);
     setLastHook(r, 60);
     expect((await warm(r)).code).toBe(0);
-    await Bun.sleep(800);
+    await eventually(async () => (agentPids(r).length === 0 ? true : undefined), 10_000);
     expect(await readFile(loginNeededPath(r), "utf8").catch(() => "")).toBe("");
+  });
+
+  test("a record that a real hook wrote is not erased by a later start-up wake-up", async () => {
+    const r = await rig({ login: false });
+    await activator(r, [binary, "agent"]);
+    expect((await relayPost(r, "rec-1")).status).toBe(200);
+    await eventually(async () => ((await readFile(loginNeededPath(r), "utf8").catch(() => "")).startsWith("not_logged_in ") ? true : undefined));
+    const record = await readFile(loginNeededPath(r), "utf8");
+    setLastHook(r, 60);
+    expect((await warm(r)).code).toBe(0);
+    await Bun.sleep(800);
+    expect(await readFile(loginNeededPath(r), "utf8")).toBe(record);
   });
 
   test("a real hook records the time, mode 0600, at most once a minute", async () => {
