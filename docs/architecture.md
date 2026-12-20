@@ -582,6 +582,10 @@ and [plan G11](plans/g11-install-endpoint/plan.md).
   same server, so a compromised server, repository or CI can serve any client; the checksums only catch a corrupt download (ADR 0006,
   threat boundary).
 
+### Upgrade from the first release
+
+The first release refreshes itself (a `SessionStart` command hook runs `install.sh --refresh --apply --quiet` when `refresh.stamp` is a day old) and meets a server that serves this bundle. The server answers its plain `manifest.json` without the `bin/<platform>/` files (it has no use for them), so it lands on a coherent install of the new bundle on its own wiring; its next refresh runs the new `install.sh`, which negotiates, installs the binary and moves Codex and Claude together. The new installer gets its token from the first release's login agent (starting that agent when none runs, and stopping it again) when no helper is installed yet. Limits: the first release's Codex hooks file is recognised through the template of the bundle that was installed before it (`previous`); if two upgrades run in a row before that file was rewritten (Codex absent at the first one), the file is no longer recognised, stays as "other content" and is left by `--uninstall`; remove its harness-hooks entries by hand. A relative `XDG_STATE_HOME` is ignored by the installer and the agent.
+
 ### Transports and install negotiation
 
 A hook is slow when the client starts a runtime and a TLS connection for every call (about 61-64 ms per hook through the shim, measured). G13 moves the

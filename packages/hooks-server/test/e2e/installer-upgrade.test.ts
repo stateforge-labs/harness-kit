@@ -18,7 +18,7 @@ const released = Bun.spawnSync(["git", "-C", REPO, "cat-file", "-e", `${RELEASED
 // The tests below need the released commit and `ss`; a missing one is a failure (a skipped upgrade test would report green).
 beforeAll(() => {
   if (!released) throw new Error(`the commit ${RELEASED} (the released installer) is not in this clone: fetch it (git fetch --depth=1 origin ${RELEASED_FULL}); this test must not be skipped`);
-  if (Bun.which("ss") === null) throw new Error("`ss` (iproute2) is needed by the upgrade tests and is not on PATH");
+  for (const tool of ["ss", "pgrep"]) if (Bun.which(tool) === null) throw new Error(`${tool} is needed by the upgrade tests and is not on PATH (CI installs iproute2 and procps)`);
 });
 
 const NOT_A_STUB = "a".repeat(40);

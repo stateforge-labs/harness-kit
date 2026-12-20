@@ -816,7 +816,7 @@ async function timedStop(r: Rig): Promise<number> {
 // (a command hook: process start included in its time), the tool events are Claude http hooks to the relay. All times are end to end, from
 // before the connect or the spawn.
 describe("warming: hooks during the start-up refresh, by token endpoint delay", () => {
-  const DELAYS = [0, 60, 150, 306, 341, 570, 634];
+  const DELAYS = [0, 60, 100, 150, 306, 341, 570, 634];
   const END_TO_END_MS = 150;
   const rows: string[] = [];
   afterAll(() => console.log(`WARMING TABLE (delay ms | scenario | hook: end-to-end ms, answer)\n${rows.join("\n")}`));
@@ -867,7 +867,7 @@ describe("warming: hooks during the start-up refresh, by token endpoint delay", 
       const out = [await aotSessionStart(r, `wa-${delay}`, t0)];
       rows.push(line(delay, "a", out, await firstRealAt(r, out, t0, `wa-${delay}`)));
       for (const o of out) expect(o.ms).toBeLessThan(END_TO_END_MS);
-      // the activating hook counts from the process start: 110 ms. Real when the refresh ends inside it, {} when it ends after it.
+      // the activating hook counts from the process start: 110 ms. Real when the refresh ends inside it (0 and 60 ms), {} when it ends after it (100 ms: measured, the answer comes at about 155 ms).
       expect(out[0]!.real).toBe(delay <= 60);
     });
 
