@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion, sha } from "./installer-binary-kit.ts";
-import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install as installRaw, makeMachine, serialOf, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
+import { BOOTSTRAP_SH, INSTALL_SH, buildBundle, cleanupAll, filesUnder, install as installRaw, installArgs, makeMachine, serialOf, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
 
 // G13 (contract C4, C6): install.sh negotiates with the server, installs the platform binary and renders the hook files per transport.
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
@@ -380,6 +380,25 @@ describe("e2e: the relay port must be held by this user's units before an http h
     expect(p.exitCode).toBe(0);
     expect(JSON.parse(p.stdout.toString())).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
   }, 60_000);
+
+  test("E2: HOOK_SHIM_FAIL=closed only in the install's environment: the server is told, client.env keeps it, and a later run without it still asks for fail=closed; the environment wins over client.env", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    const r = await sh(installArgs(front, m, ["--apply"]), { ...m.env, HOOK_SHIM_FAIL: "closed" });
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(front.queries[0]).toContain("fail=closed");
+    expect(clientEnv(m).match(/^HOOK_SHIM_FAIL=closed$/gm)).toHaveLength(1);
+    expect(clientEnv(m)).not.toContain("HOOK_RELAY_HTTP");
+    // the next run has no HOOK_SHIM_FAIL at all: client.env decides
+    const again = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
+    expect(again.code).toBe(0);
+    expect(front.queries.at(-1)).toContain("fail=closed");
+    // an explicit value in the environment wins over client.env: open here, so no fail=closed and the line is left as it is
+    const open = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], { ...m.env, HOOK_SHIM_FAIL: "open" });
+    expect(open.code).toBe(0);
+    expect(front.queries.at(-1)).not.toContain("fail=closed");
+    expect(clientEnv(m).match(/^HOOK_SHIM_FAIL=closed$/gm)).toHaveLength(1);
+  }, 90_000);
 
   test("A: another uid takes the port after the units went down: the next SessionStart shows one notice (restart the sessions), replaces the key, records `other`, and the refresh switches to the binary with the units kept", async () => {
     const front = await startFront();

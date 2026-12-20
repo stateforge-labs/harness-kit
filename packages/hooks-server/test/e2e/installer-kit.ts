@@ -314,6 +314,7 @@ export const PROC_TABLE_SH = `table() {
   [ -n "$port" ] || return 0
   { echo '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
     if [ "$1" = on ] && [ -n "$port" ]; then printf '   0: 0100007F:%04X 00000000:0000 0A 00000000:00000000 00:00000000 00000000 %s        0 1 1 0 100 0 0 10 0\\n' "$port" "$(id -u)"; fi
+    [ -f "$HOOK_PROC_NET_DIR/extra" ] && cat "$HOOK_PROC_NET_DIR/extra"
   } > "$HOOK_PROC_NET_DIR/tcp"
 }
 `;

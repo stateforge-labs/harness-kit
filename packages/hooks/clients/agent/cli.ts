@@ -114,8 +114,14 @@ async function importLogin(settings: AuthSettings, file: string): Promise<number
 async function warm(): Promise<number> {
   const age = await lastHookAgeS();
   if (age === undefined || age > WARM_MAX_AGE_S) return 0;
+  const needed = loginNeededFile();
+  const had = (await readLoginNeeded(needed)) !== undefined;
   const reply = await ask(socketDir(), { op: "status" }, WARM_REPLY_MS).catch(() => undefined);
-  if (reply !== undefined && reply.ok === false && reply.reason === "not_logged_in") await stopAgent(socketDir());
+  // `not_logged_in` is also the answer when the keyring cannot be read. No hook asked for the login, so what the agent recorded at start is not kept.
+  if (reply !== undefined && reply.ok === false && reply.reason === "not_logged_in") {
+    await stopAgent(socketDir());
+    if (!had) await clearLoginNeeded(needed);
+  }
   return 0;
 }
 

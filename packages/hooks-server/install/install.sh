@@ -482,10 +482,11 @@ relay_state_clear() {
   rm -f "${rs_file:?}" "$(dirname "$rs_file")"/relay-seen-none
 }
 
-# Whether this client fails closed (HOOK_SHIM_FAIL=closed in the environment or client.env): an `http` hook cannot, because Claude Code does
-# not block on a refused connection or a 403, so the server is told and no event gets `http`.
+# Whether this client fails closed (HOOK_SHIM_FAIL=closed): an `http` hook cannot, because Claude Code does not block on a refused connection
+# or a 403, so the server is told and no event gets `http`. The rule is the clients': a value in the process environment wins over client.env.
+# A closed value seen in the environment is written to client.env (write_client_env), so a later run and a process without it agree.
 fail_closed() {
-  [ "${HOOK_SHIM_FAIL:-}" = closed ] && return 0
+  [ -z "${HOOK_SHIM_FAIL:-}" ] || { [ "$HOOK_SHIM_FAIL" = closed ]; return; }
   safe_env_file "$CLIENT_ENV" || return 1
   [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV")" = closed ]
 }
@@ -864,10 +865,13 @@ write_client_env() {
     if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
     if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
     if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
+    we_closed=0
+    if fail_closed; then we_closed=1; printf 'HOOK_SHIM_FAIL=closed\n'; fi
     if [ -f "$CLIENT_ENV" ]; then
       while IFS= read -r we_line || [ -n "$we_line" ]; do
         case $we_line in
           HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | HOOK_BIN=* | HOOK_RELAY_PORT=* | HOOK_RELAY_HTTP=* | HOOK_RELAY_UNIT=* | '# written by harness-hooks'*) ;;
+          HOOK_SHIM_FAIL=*) [ "$we_closed" = 1 ] || printf '%s\n' "$we_line" ;;
           *) printf '%s\n' "$we_line" ;;
         esac
       done <"$CLIENT_ENV"
@@ -986,8 +990,10 @@ remove_units() {
   have_unit_files || return 0
   detect_activation
   if [ "$ACT" = systemd ]; then
-    # shellcheck disable=SC2046
-    systemctl --user disable --now $(unit_sockets) "$UNIT_PREFIX-warm.service" >/dev/null 2>&1 || true
+    # One call per unit file that exists: one unknown name must not stop the others from being disabled.
+    for ru_d in $(unit_sockets) "$UNIT_PREFIX-warm.service"; do
+      [ -e "$(systemd_dir)/$ru_d" ] && { systemctl --user disable --now "$ru_d" >/dev/null 2>&1 || true; }
+    done
     systemctl --user stop "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
   elif [ "$ACT" = launchd ]; then
     launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1 || true
@@ -1021,7 +1027,13 @@ apply_units() { # <systemd|launchd>
     mkdir -p "$(systemd_dir)"
     for au_n in $(unit_files); do
       [ "$au_ok" = 1 ] || break
-      if [ -f "$TMP/units/$au_n" ]; then put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0; else rm -f "$(systemd_dir)"/"${au_n:?}"; fi
+      if [ -f "$TMP/units/$au_n" ]; then
+        put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0
+      else
+        # A unit the new bundle does not have (a rollback to an older one) is disabled before its file goes, so no link is left dangling.
+        [ -e "$(systemd_dir)/$au_n" ] && { systemctl --user disable --now "$au_n" >/dev/null 2>&1 || true; }
+        rm -f "$(systemd_dir)"/"${au_n:?}"
+      fi
     done
     if [ "$au_ok" = 1 ]; then systemctl --user daemon-reload >/dev/null 2>&1 || au_ok=0; fi
     if [ "$au_ok" = 1 ]; then
@@ -1639,6 +1651,14 @@ do_uninstall() {
     un_any=1
     if [ "$APPLY" = 1 ]; then relay_state_clear; say "relay-untrusted: removed"; else say "relay-untrusted: would remove"; fi
   fi
+  un_sd=$(dirname "$(relay_state_file)")
+  for un_f in last-hook login-needed; do
+    if [ -f "$un_sd/$un_f" ] || [ -L "$un_sd/$un_f" ]; then
+      un_any=1
+      if [ "$APPLY" = 1 ]; then rm -f "${un_sd:?}/$un_f"; say "$un_f: removed"; else say "$un_f: would remove"; fi
+    fi
+  done
+  if [ "$APPLY" = 1 ]; then rmdir "$un_sd" 2>/dev/null || true; fi
   if [ "$APPLY" = 1 ]; then rmdir "$CONF" 2>/dev/null || true; fi
 
   if [ "$un_any" = 0 ]; then

@@ -1097,14 +1097,26 @@ describe("start-up of the user manager (R2): harness-hooks warm", () => {
     expect(r.fake.grants("refresh_token")).toHaveLength(1);
   });
 
-  test("no login yet: the agent records login-needed once and is stopped again; the sockets stay", async () => {
+  test("no login yet: the agent is stopped again, the sockets stay, and a start-up wake-up leaves no login-needed record", async () => {
     const r = await rig({ login: false });
     await activator(r, [binary, "agent"]);
     setLastHook(r, 60);
     expect((await warm(r)).code).toBe(0);
-    await eventually(async () => ((await readFile(loginNeededPath(r), "utf8").catch(() => "")).startsWith("not_logged_in ") ? true : undefined));
-    await Bun.sleep(500);
+    await Bun.sleep(800);
+    expect(await readFile(loginNeededPath(r), "utf8").catch(() => "")).toBe("");
     expect(r.fake.grants("refresh_token")).toHaveLength(0);
+  });
+
+  test("a keyring that cannot be read and no file: warm stops the agent too and leaves no record", async () => {
+    const r = await rig({ login: false });
+    const stub = await installSecretToolStub(r.box.root);
+    Object.assign(r.box.env, stub.env, { FAKE_KEYRING_BROKEN: "all" });
+    delete r.box.env.HOOK_TOKEN_STORE;
+    await activator(r, [binary, "agent"]);
+    setLastHook(r, 60);
+    expect((await warm(r)).code).toBe(0);
+    await Bun.sleep(800);
+    expect(await readFile(loginNeededPath(r), "utf8").catch(() => "")).toBe("");
   });
 
   test("a real hook records the time, mode 0600, at most once a minute", async () => {

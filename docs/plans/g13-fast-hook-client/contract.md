@@ -272,7 +272,7 @@ inside the 150 ms cold budget.
   `self` (the owner uid of the port in `/proc/net/tcp(6)` is this user). `none`, `other`, an empty answer or an unreadable table are no proof. Without proof
   the render turns every `http` choice into the binary, whatever the server answered (the query is the client's own word, so the server cannot enforce it), and
   prints why. A port that another process holds at `enable` time leaves out the relay socket only: the agent units stay (the cold start does not need the port).
-- A client that fails closed (`HOOK_SHIM_FAIL=closed` in the environment or `client.env`, which now carries that key) sends `fail=closed`; the server then chooses no
+- A client that fails closed (`HOOK_SHIM_FAIL=closed` in the environment or `client.env`, which now carries that key) sends `fail=closed`. One rule everywhere: a value in the process environment wins over `client.env`; the install writes a closed value it sees in its environment into `client.env`, so a run or a process without that environment agrees; the server then chooses no
   `http` row (reason in the manifest), and the client demotes by itself too. Claude Code treats a refused connection or a 403 from an `http` hook as non-blocking, so
   enforcement would be lost; `onFailure: block` is not used (it needs Claude Code 2.1.295 or newer, G11 plan). A fail-closed install has the binary for every event.
   The relay key of an old session is not accepted after a rotation.
