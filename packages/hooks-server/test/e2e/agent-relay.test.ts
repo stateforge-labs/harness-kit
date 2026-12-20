@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { makeSandbox, type Sandbox } from "./agent-kit.ts";
@@ -14,6 +15,7 @@ import { fixture, variant } from "./kit.ts";
 const NOTICE = "harness-hooks: not logged in; run 'harness-hooks login'";
 const KEY = randomBytes(32).toString("hex");
 const MIB = 1024 * 1024;
+const CPU_BOUND_MS = 500;
 
 interface Seen {
   path: string;
@@ -411,22 +413,35 @@ describe("relay: connection cap, body deadline, graceful shutdown", () => {
     await eventually(async () => (answer.startsWith("HTTP/1.1 200") ? true : undefined), 5000);
   }, 30_000);
 
-  test("F3: a 4 MiB body written in small pieces is answered in good time", async () => {
+  test("F3: a 4 MiB body that arrives in 1 KiB pieces costs the agent little CPU (the chunks are joined once, not at every piece)", async () => {
     const m = await machine();
     const body = JSON.stringify({ ...(payload("big-1") as Record<string, unknown>), pad: "x".repeat(4 * MIB) });
+    const cpuMs = (): number => {
+      const out = Bun.spawnSync(["ss", "-H", "-lxp"]).stdout.toString();
+      const line = out.split("\n").find((l) => l.includes(m.box.socket));
+      const pid = /pid=(\d+)/.exec(line ?? "")?.[1];
+      if (pid === undefined) throw new Error("agent pid not found");
+      const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]!.split(" ");
+      return (Number(fields[11]) + Number(fields[12])) * 10;
+    };
     const c = await open(m.port);
     c.conn.setNoDelay(true);
     let answer = "";
     c.conn.on("data", (d) => (answer += d.toString("latin1")));
-    const t0 = performance.now();
+    const before = cpuMs();
     c.conn.write(`POST /hook/claude HTTP/1.1\r\nhost: 127.0.0.1:${m.port}\r\nx-harness-hooks-key: ${KEY}\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n`);
     const bytes = Buffer.from(body);
-    for (let at = 0; at < bytes.length; at += 512) {
-      c.conn.write(bytes.subarray(at, at + 512));
-      if (at % (512 * 256) === 0) await Bun.sleep(0);
+    for (let at = 0; at < bytes.length; at += 1024) {
+      c.conn.write(bytes.subarray(at, at + 1024));
+      // a pause shorter than a timer tick, so the agent reads one piece at a time
+      const until = performance.now() + 0.15;
+      while (performance.now() < until);
+      await new Promise((r) => setImmediate(r));
     }
     await eventually(async () => (answer.startsWith("HTTP/1.1 200") ? true : undefined), 20_000);
-    expect(performance.now() - t0).toBeLessThan(20_000);
+    const used = cpuMs() - before;
+    console.log(`F3 agent CPU for 4 MiB in 1 KiB pieces: ${used} ms`);
+    expect(used).toBeLessThan(CPU_BOUND_MS);
   }, 60_000);
 
   test("m7: stopping the agent lets the hook that is being answered finish on its keep-alive connection", async () => {

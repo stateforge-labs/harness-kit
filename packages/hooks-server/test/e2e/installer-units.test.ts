@@ -261,6 +261,23 @@ describe("e2e: install.sh socket units on Linux, with a stub systemctl (C10)", (
   }, 60_000);
 });
 
+describe("e2e: units that the render leaves out are disabled (m7)", () => {
+  test("a relay socket that is no longer rendered (its new port is held by another uid) is disabled before its file goes; the warm unit stays enabled", async () => {
+    const front = await startFront();
+    const m = await machineFor(front);
+    expect((await install(front, m)).code).toBe(0);
+    clearLog(m);
+    // a listener of another uid on the new port; the stub appends it to every table it writes
+    writeFileSync(join(m.env.HOOK_PROC_NET_DIR!, "extra"), `   1: 0100007F:${NEW_PORT.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 12345        0 1 1 0 100 0 0 10 0\n`);
+    writeFileSync(clientEnvFile(m), read(clientEnvFile(m)).replace(`HOOK_RELAY_PORT=${PORT}`, `HOOK_RELAY_PORT=${NEW_PORT}`));
+    expect((await refresh(m)).code).toBe(0);
+    expect(mutating(m)).toContain(`systemctl --user disable --now ${RELAY_SOCKET}`);
+    expect(existsSync(join(unitDir(m), RELAY_SOCKET))).toBe(false);
+    expect(existsSync(join(unitDir(m), WARM_SERVICE))).toBe(true);
+    expect(mutating(m)).not.toContain(`systemctl --user disable --now ${WARM_SERVICE}`);
+  }, 90_000);
+});
+
 describe("e2e: install.sh --uninstall (C10)", () => {
   async function installed(front: Front): Promise<{ m: Machine; claudeDir: string; settings: string }> {
     const m = await machineFor(front);
@@ -288,12 +305,19 @@ describe("e2e: install.sh --uninstall (C10)", () => {
   test("--apply removes the units, what install.sh wrote and the state, is idempotent, and needs no root", async () => {
     const front = await startFront();
     const { m, settings } = await installed(front);
+    // what the agent and the start-up unit leave in the state directory
+    const stateDir = join(m.env.XDG_STATE_HOME ?? join(m.home, ".local", "state"), "harness-hooks");
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    for (const name of ["last-hook", "login-needed"]) writeFileSync(join(stateDir, name), "1797552000\n", { mode: FILE_MODE });
     clearLog(m);
     const r = await uninstall(m, ["--apply"]);
+    expect(existsSync(stateDir)).toBe(false);
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
     expect(calls(m).filter((c) => c.startsWith("systemctl"))).toEqual([
       "systemctl --user show-environment",
-      `systemctl --user disable --now ${AGENT_SOCKET} ${RELAY_SOCKET} ${WARM_SERVICE}`,
+      `systemctl --user disable --now ${AGENT_SOCKET}`,
+      `systemctl --user disable --now ${RELAY_SOCKET}`,
+      `systemctl --user disable --now ${WARM_SERVICE}`,
       `systemctl --user stop ${AGENT_SERVICE}`,
       "systemctl --user daemon-reload",
       `systemctl --user reset-failed ${AGENT_SOCKET} ${RELAY_SOCKET} ${AGENT_SERVICE} ${WARM_SERVICE}`,

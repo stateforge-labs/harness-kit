@@ -482,10 +482,11 @@ relay_state_clear() {
   rm -f "${rs_file:?}" "$(dirname "$rs_file")"/relay-seen-none
 }
 
-# Whether this client fails closed (HOOK_SHIM_FAIL=closed in the environment or client.env): an `http` hook cannot, because Claude Code does
-# not block on a refused connection or a 403, so the server is told and no event gets `http`.
+# Whether this client fails closed (HOOK_SHIM_FAIL=closed): an `http` hook cannot, because Claude Code does not block on a refused connection
+# or a 403, so the server is told and no event gets `http`. The rule is the clients': a value in the process environment wins over client.env.
+# A closed value seen in the environment is written to client.env (write_client_env), so a later run and a process without it agree.
 fail_closed() {
-  [ "${HOOK_SHIM_FAIL:-}" = closed ] && return 0
+  [ -z "${HOOK_SHIM_FAIL:-}" ] || { [ "$HOOK_SHIM_FAIL" = closed ]; return; }
   safe_env_file "$CLIENT_ENV" || return 1
   [ "$(env_file_get HOOK_SHIM_FAIL "$CLIENT_ENV")" = closed ]
 }
@@ -627,6 +628,30 @@ login_headers_sh() { # <login file>
   (umask 077; printf 'authorization: Bearer %s\n' "$lh_token" >"$TMP/headers")
 }
 
+# An install of the first release has no helper but a running login agent that holds the login: ask it for the token (the runtime that
+# release runs on is on PATH). Writes $TMP/headers; fails when there is no such agent, no runtime or no login. Never prints a token.
+legacy_agent_headers() {
+  [ -f "$STATE/current/agent/harness-hooks.mjs" ] || return 1
+  [ -n "$RT" ] || find_runtime || return 1
+  "$RT" -e 'const [dir, out] = process.argv.slice(1);
+const c = require("node:net").createConnection(require("node:path").join(dir, "agent.sock"));
+let buf = "";
+const give = (code) => process.exit(code);
+setTimeout(() => give(1), 10000).unref();
+c.on("connect", () => c.write("{\"op\":\"token\"}\n"));
+c.on("data", (d) => {
+  buf += d;
+  if (!buf.includes("\n")) return;
+  try {
+    const r = JSON.parse(buf.split("\n")[0]);
+    if (r.ok !== true || typeof r.authorization !== "string" || !/^Bearer [A-Za-z0-9._~+\/=-]+$/.test(r.authorization)) give(3);
+    require("node:fs").writeFileSync(out, "authorization: " + r.authorization + "\n", { mode: 0o600 });
+    give(0);
+  } catch { give(1); }
+});
+c.on("error", () => give(1));' "$(agent_dir)" "$TMP/headers" 2>/dev/null
+}
+
 # Writes $TMP/headers (a curl header file, mode 600) from the login file, else from the login agent. Never prints a token.
 get_token() {
   if [ -n "$LOGIN_FILE" ]; then
@@ -638,6 +663,7 @@ get_token() {
     die "the login file $LOGIN_FILE must be a regular file of yours with mode 600, in the one-line form this script reads without node or bun. Nothing was written."
   fi
   have_helper || use_installed_helper || {
+    if legacy_agent_headers; then return 0; fi
     if [ "$REFRESH" = 1 ]; then say "refresh: the installed bundle has no install helper; skipped"; exit 0; fi
     die "not logged in (no login agent is installed yet). Run 'harness-hooks login' once it is, or the bootstrap, or pass --login-file. Nothing was written."
   }
@@ -774,6 +800,15 @@ render_codex() { # -> $TMP/codex-hooks.json
   js codex-render "$STATE/current/codex/hooks.json.tmpl" "$TMP/codex-hooks.json" "$STATE" "$(current_manifest)"
 }
 
+# What the first release wrote to the Codex hooks file: its template with the state path filled in, no record kept. Written to
+# $TMP/legacy-codex.json from the bundle that was installed before (or the current one); fails when there is none.
+legacy_codex_render() {
+  for lc_b in "$STATE/previous" "$STATE/current"; do
+    if [ -f "$lc_b/codex/hooks.json.tmpl" ]; then sed "s|@STATE@|$STATE|g" "$lc_b/codex/hooks.json.tmpl" >"$TMP/legacy-codex.json" && return 0; fi
+  done
+  return 1
+}
+
 wire_codex() {
   render_codex || { warn "codex: cannot render hooks.json from the bundle's template"; return 0; }
   wc_target=$(codex_target)
@@ -781,8 +816,8 @@ wire_codex() {
   if [ -e "$wc_target" ] || [ -L "$wc_target" ]; then
     if [ ! -L "$wc_target" ] && cmp -s "$TMP/codex-hooks.json" "$wc_target"; then
       say "codex: unchanged $wc_target"
-    elif [ ! -L "$wc_target" ] && [ -f "$wc_kept" ] && cmp -s "$wc_kept" "$wc_target"; then
-      # The file is the one an earlier run wrote and nobody edited: it follows the new choice of transports.
+    elif [ ! -L "$wc_target" ] && { { [ -f "$wc_kept" ] && cmp -s "$wc_kept" "$wc_target"; } || { legacy_codex_render && cmp -s "$TMP/legacy-codex.json" "$wc_target"; }; }; then
+      # The file is the one an earlier run (or the first release) wrote and nobody edited: it follows the new choice of transports.
       put_file "$TMP/codex-hooks.json" "$wc_target" 644
       say "codex: updated $wc_target"
     else
@@ -864,10 +899,13 @@ write_client_env() {
     if [ "$M_PLATFORM" != none ]; then printf 'HOOK_BIN=%s\n' "$STATE/current/bin/harness-hooks"; fi
     if [ -n "$RELAY_PORT" ]; then printf 'HOOK_RELAY_PORT=%s\n' "$RELAY_PORT"; fi
     if [ -n "$RELAY_PORT" ] && claude_uses_http; then printf 'HOOK_RELAY_HTTP=1\nHOOK_RELAY_UNIT=%s-relay.socket\n' "$UNIT_PREFIX"; fi
+    we_closed=0
+    if fail_closed; then we_closed=1; printf 'HOOK_SHIM_FAIL=closed\n'; fi
     if [ -f "$CLIENT_ENV" ]; then
       while IFS= read -r we_line || [ -n "$we_line" ]; do
         case $we_line in
           HOOK_URL=* | HOOK_AUTH_ISSUER=* | HOOK_AUTH_CLIENT_ID=* | HOOK_HEADERS_HELPER=* | HOOK_SHIM_ENV_HEADERS=* | HOOK_RUNTIME=* | HOOK_BIN=* | HOOK_RELAY_PORT=* | HOOK_RELAY_HTTP=* | HOOK_RELAY_UNIT=* | '# written by harness-hooks'*) ;;
+          HOOK_SHIM_FAIL=*) [ "$we_closed" = 1 ] || printf '%s\n' "$we_line" ;;
           *) printf '%s\n' "$we_line" ;;
         esac
       done <"$CLIENT_ENV"
@@ -986,8 +1024,10 @@ remove_units() {
   have_unit_files || return 0
   detect_activation
   if [ "$ACT" = systemd ]; then
-    # shellcheck disable=SC2046
-    systemctl --user disable --now $(unit_sockets) "$UNIT_PREFIX-warm.service" >/dev/null 2>&1 || true
+    # One call per unit file that exists: one unknown name must not stop the others from being disabled.
+    for ru_d in $(unit_sockets) "$UNIT_PREFIX-warm.service"; do
+      [ -e "$(systemd_dir)/$ru_d" ] && { systemctl --user disable --now "$ru_d" >/dev/null 2>&1 || true; }
+    done
     systemctl --user stop "$UNIT_PREFIX-agent.service" >/dev/null 2>&1 || true
   elif [ "$ACT" = launchd ]; then
     launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1 || true
@@ -1021,7 +1061,13 @@ apply_units() { # <systemd|launchd>
     mkdir -p "$(systemd_dir)"
     for au_n in $(unit_files); do
       [ "$au_ok" = 1 ] || break
-      if [ -f "$TMP/units/$au_n" ]; then put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0; else rm -f "$(systemd_dir)"/"${au_n:?}"; fi
+      if [ -f "$TMP/units/$au_n" ]; then
+        put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0
+      else
+        # A unit the new bundle does not have (a rollback to an older one) is disabled before its file goes, so no link is left dangling.
+        [ -e "$(systemd_dir)/$au_n" ] && { systemctl --user disable --now "$au_n" >/dev/null 2>&1 || true; }
+        rm -f "$(systemd_dir)"/"${au_n:?}"
+      fi
     done
     if [ "$au_ok" = 1 ]; then systemctl --user daemon-reload >/dev/null 2>&1 || au_ok=0; fi
     if [ "$au_ok" = 1 ]; then
@@ -1591,7 +1637,7 @@ do_uninstall() {
   # 3. the wiring this script wrote; anything else is left
   un_codex=$(codex_target)
   if [ -f "$un_codex" ] && [ ! -L "$un_codex" ]; then
-    if [ -f "$(rendered_dir)/codex-hooks.json" ] && cmp -s "$(rendered_dir)/codex-hooks.json" "$un_codex"; then
+    if { [ -f "$(rendered_dir)/codex-hooks.json" ] && cmp -s "$(rendered_dir)/codex-hooks.json" "$un_codex"; } || { legacy_codex_render && cmp -s "$TMP/legacy-codex.json" "$un_codex"; }; then
       un_any=1
       drop codex "$un_codex"
     else
@@ -1639,6 +1685,14 @@ do_uninstall() {
     un_any=1
     if [ "$APPLY" = 1 ]; then relay_state_clear; say "relay-untrusted: removed"; else say "relay-untrusted: would remove"; fi
   fi
+  un_sd=$(dirname "$(relay_state_file)")
+  for un_f in last-hook login-needed; do
+    if [ -f "$un_sd/$un_f" ] || [ -L "$un_sd/$un_f" ]; then
+      un_any=1
+      if [ "$APPLY" = 1 ]; then rm -f "${un_sd:?}/$un_f"; say "$un_f: removed"; else say "$un_f: would remove"; fi
+    fi
+  done
+  if [ "$APPLY" = 1 ]; then rmdir "$un_sd" 2>/dev/null || true; fi
   if [ "$APPLY" = 1 ]; then rmdir "$CONF" 2>/dev/null || true; fi
 
   if [ "$un_any" = 0 ]; then
