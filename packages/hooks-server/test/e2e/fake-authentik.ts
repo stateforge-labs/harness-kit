@@ -62,6 +62,8 @@ export interface FakeAuthentik {
   tokenRedirectTo: string | undefined;
   /** The discovery document has no `issuer` field. */
   omitIssuer: boolean;
+  /** The access tokens it issues carry no `iat` claim. */
+  omitIat: boolean;
   readonly requests: RecordedRequest[];
   /** Every token it issued, in order. */
   readonly issued: { access: string[]; refresh: string[] };
@@ -129,7 +131,7 @@ export function startFakeAuthentik(options: FakeAuthentikOptions = {}): FakeAuth
         preferred_username: user,
         eng_uid: uid,
         groups,
-        iat: now,
+        ...(fake.omitIat ? {} : { iat: now }),
         exp: now + fake.accessTtlS,
         jti: randomUUID(),
       }),
@@ -271,6 +273,7 @@ export function startFakeAuthentik(options: FakeAuthentikOptions = {}): FakeAuth
     refreshFailures: 0,
     tokenRedirectTo: undefined,
     omitIssuer: false,
+    omitIat: false,
     requests,
     issued,
     grants: (grantType) => requests.filter((r) => r.path === TOKEN_PATH && r.params.grant_type === grantType),

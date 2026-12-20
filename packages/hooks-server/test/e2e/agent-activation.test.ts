@@ -919,6 +919,37 @@ describe("warming: a hook that was not queued", () => {
   });
 });
 
+// A queued hook that is read after the start window has no wait left: it began before the agent existed.
+describe("warming: a queued hook read after the 110 ms start window", () => {
+  const SEAMS = { HOOK_TEST_SEAMS: "1" };
+
+  test("the agent boots for 500 ms before it listens: the hook that activated it is answered {} at once when it is read (it does not wait 110 ms more), not before", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_PRE_LISTEN_DELAY_MS: "500" } });
+    r.fake.refreshDelayMs = 3000;
+    await activator(r, [binary, "agent"]);
+    const t0 = performance.now();
+    const res = await relayPost(r, "late-q-1");
+    expect(await res.json()).toEqual({});
+    const ms = performance.now() - t0;
+    expect(ms).toBeGreaterThan(450);
+    expect(ms).toBeLessThan(610);
+    expect(seen).toHaveLength(0);
+  });
+
+  test("the agent never marks itself ready (a pause there): a hook that arrives at 250 ms is answered {} at once, not after another 110 ms", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_PRE_READY_DELAY_MS: "3000" } });
+    r.fake.refreshDelayMs = 4000;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    await eventually(async () => ((await r.box.ask({ op: "relay" }).catch(() => undefined))?.ok === true ? true : undefined), 10_000);
+    await Bun.sleep(250);
+    const t0 = performance.now();
+    const res = await relayPost(r, "late-q-2");
+    expect(await res.json()).toEqual({});
+    expect(performance.now() - t0).toBeLessThan(80);
+  });
+});
+
 // N8: an agent whose `stop` reply comes late (busy with a refresh) is still waited for, and logout does not clear the store while that agent runs.
 describe("stopping an agent whose stop reply is late (N8)", () => {
   /** Stands in for the agent: answers `stop` after `replyMs` with the pid of a process that lives for `liveS` seconds. */
@@ -1015,6 +1046,39 @@ describe("refresh ahead (R1)", () => {
     expect(at).toBeGreaterThan(3000);
     expect(at).toBeLessThan(5500);
     await Bun.sleep(2000);
+    expect(r.fake.grants("refresh_token")).toHaveLength(2);
+  }, 60_000);
+
+  test("a token without an iat claim is planned from its exp: no loop", async () => {
+    const r = await rig({ env: { ...SEAMS } });
+    r.fake.omitIat = true;
+    r.fake.accessTtlS = 120;
+    await firstToken(r);
+    const base = r.fake.grants("refresh_token").length;
+    await Bun.sleep(8000);
+    expect(r.fake.grants("refresh_token").length - base).toBeLessThanOrEqual(1);
+  }, 60_000);
+
+  test("a provider that issues tokens that are already over: the renewal backs off (5 s, 10 s), it does not run every few seconds", async () => {
+    const r = await rig({ env: { ...SEAMS } });
+    r.fake.accessTtlS = -30;
+    const agent = await r.box.startCli(["agent"]);
+    void agent.result();
+    await eventually(async () => (r.fake.grants("refresh_token").length >= 1 ? true : undefined));
+    await Bun.sleep(12_000);
+    // the start-up try, then the timer at 5 s and at 15 s: at most 3 in 12 s (a 5 s floor alone would give 3, a 0.5 s one gives 20)
+    expect(r.fake.grants("refresh_token").length).toBeLessThanOrEqual(3);
+  }, 60_000);
+
+  test("a hook that arrives while the timer's renewal is in flight shares it: one grant, and the next one is planned from the new token", async () => {
+    const r = await rig({ env: { ...SEAMS, HOOK_AGENT_AHEAD_MARGIN_S: "6" } });
+    r.fake.accessTtlS = 12;
+    await firstToken(r);
+    r.fake.refreshDelayMs = 1500;
+    // the timer fires at about 6 s; a hook comes in 400 ms after it
+    await eventually(async () => (r.fake.grants("refresh_token").length === 2 ? true : undefined), 12_000);
+    expect((await relayPost(r, "share-1")).status).toBe(200);
+    await Bun.sleep(3500);
     expect(r.fake.grants("refresh_token")).toHaveLength(2);
   }, 60_000);
 
