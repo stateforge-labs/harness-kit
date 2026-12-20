@@ -147,6 +147,14 @@ an older one is checked.
 - Records `$STATE/negotiated` (the query string sent). `--refresh` detects versions again; a changed query or a new serial applies.
 - After a swap the agent is stopped (as today), so the next hook starts the new binary's agent. The shim and the OpenCode plugin start
   the agent by running `bin/harness-hooks agent` directly when that file is the compiled binary (ELF or Mach-O magic), else with `sh`.
+- The old registered path serves the rendered hooks (measured, Claude Code 2.1.353, capture 2026-12-20): after the marketplace path in settings.json changes, the next
+  session start still loads the plugin in place from the location Claude recorded before (`known_marketplaces.json`), and only the start after that uses the new one. A
+  pre-G13 install registered `$STATE/current/claude-marketplace`, which after the swap holds the new bundle's template (shim hooks). So on every render the two files that
+  the render changes (`harness-hooks/hooks/hooks.json`, then `.claude-plugin/plugin.json`) are copied there, each by a temp file and a rename in its own directory
+  (`install-helper claude-serve-old <rendered> <old dir>`): real files, never a missing path, never a half-written file. The bundle's pristine template is kept as
+  `versions/<serial>/claude-template/` (copied once, before the first render) and is what renders read and what the manifest hashes of those two files are checked against
+  (`tree_matches`, `--check`). `--check` also compares the old path's hooks.json with the rendered one. Claude's own files (`known_marketplaces.json`,
+  `installed_plugins.json`) are never edited. The released client's own refresh (before G13's install.sh runs) leaves the template's shim hooks at that path, as before.
 - A Claude settings entry that is exactly what a pre-G13 install wrote (`$STATE/current/claude-marketplace`) is moved to the rendered
   marketplace; any other `harness-hooks` entry is left alone and the block is printed, as before.
 - The bootstrap hands install.sh the login as one line `{"access_token":"..","refresh_token":"..","expires_in":N}` (mode 0600), which

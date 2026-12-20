@@ -165,6 +165,8 @@ re-negotiates: a changed harness version, a new matrix or a new serial gives new
 - In `client.env`, `HOOK_BIN` (the installed binary).
 - `$CODEX_HOME/hooks.json` for Codex, and the unchanged OpenCode plugin.
 
+The first release's registered path, `$STATE/current/claude-marketplace`, keeps being loaded by Claude Code for one more session start after the settings change (measured), so the two files that the render changes are also written there (build beside, rename in place): that start runs the same prebuilt commands, and the path is never missing. The bundle's own template is kept as `claude-template/` next to it.
+
 A Claude settings entry that points at `$STATE/current/claude-marketplace` (what an install before G13 wrote) is moved to the rendered marketplace on the next
 install or refresh. Any other `harness-hooks` entry is left alone and the block is printed.
 

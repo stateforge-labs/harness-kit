@@ -4,6 +4,7 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { CLAUDE_VERSION, CODEX_VERSION, PLATFORM, bundleWithBinary, prepareBinary, setVersion } from "./installer-binary-kit.ts";
+import { startClaude } from "./claude-session-kit.ts";
 import { INSTALL_SH, cleanupAll, install, makeMachine, sh, startFront, temp, workingUserManager, type Front, type Machine } from "./installer-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
 
@@ -214,10 +215,36 @@ function expectOnlyPrebuiltCommands(m: Machine, claudeDir: string, userKept: boo
   else if (userKept) expect(w.userEntries.sort()).toEqual(Object.entries(USER_HOOKS).flatMap(([event, groups]) => groups.flatMap((g) => g.hooks.map((h) => `${event}: ${JSON.stringify(h)}`))).sort());
 }
 
+/**
+ * The first two Claude Code session starts after the upgrade, by the measured model (claude-session-kit.ts): the first still loads the plugin from the
+ * location it recorded before (the first release's `current/claude-marketplace`), the second from the rendered marketplace. Both must run only the
+ * prebuilt command, once per eng event, and neither may load nothing.
+ */
+function expectStartsRunOnlyPrebuilt(m: Machine, claudeDir: string): void {
+  const binary = `${m.stateDir}/current/bin/harness-hooks`;
+  const oldPath = join(m.stateDir, "current", "claude-marketplace");
+  const rendered = join(m.stateDir, "rendered", "claude-marketplace");
+  const first = startClaude(claudeDir);
+  const second = startClaude(claudeDir);
+  const third = startClaude(claudeDir);
+  expect([first.loadedFrom, second.loadedFrom, third.loadedFrom]).toEqual([oldPath, rendered, rendered]);
+  for (const start of [first, second, third]) {
+    const counts: Record<string, number> = {};
+    for (const { event, handler } of start.hooks) {
+      counts[event] = (counts[event] ?? 0) + 1;
+      expect({ from: start.loadedFrom, event, type: handler.type }).toEqual({ from: start.loadedFrom, event, type: "command" });
+      const text = [handler.command, ...((handler.args as string[] | undefined) ?? [])].join(" ");
+      expect({ from: start.loadedFrom, event, prebuilt: text.startsWith(binary) && !/run-shim|hook-shim/.test(text) }).toEqual({ from: start.loadedFrom, event, prebuilt: true });
+    }
+    expect({ from: start.loadedFrom, counts }).toEqual({ from: start.loadedFrom, counts: Object.fromEntries(ENG_EVENTS.map((e) => [e, 1])) });
+  }
+}
+
 describe("e2e: upgrade from the released installer, with its login agent running", () => {
   test("the G13 install over a G12 install keeps the login, replaces the agent, re-renders the hooks; --uninstall leaves nothing of either", async () => {
     const { front, m, claudeDir, empty, socket, agent, g12Pid } = await g12Setup();
     addUserHooks(claudeDir);
+    startClaude(claudeDir); // a Claude Code session of the released install: it records the marketplace path it loads
     const g12Files = listAll(m);
     expect(g12Files.some((f) => f.includes("/harness-hooks/current/")) || existsSync(join(m.stateDir, "current"))).toBe(true);
     expect(existsSync(join(m.home, ".config", "systemd"))).toBe(false);
@@ -261,12 +288,14 @@ describe("e2e: upgrade from the released installer, with its login agent running
     expect(readFileSync(join(m.confDir, "client.env"), "utf8")).toContain("HOOK_BIN=");
     // every place a hook can be wired: only the prebuilt command, once per event; the user's own entries stay
     expectOnlyPrebuiltCommands(m, claudeDir, true);
+    expectStartsRunOnlyPrebuilt(m, claudeDir);
 
     // --- --uninstall of G13 removes what both versions wrote
     const gone = await sh([join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], m.env);
     expect({ code: gone.code, stderr: gone.stderr }).toEqual({ code: 0, stderr: "" });
     await Bun.sleep(300);
-    const left = listAll(m).filter((f) => !empty.includes(f));
+    // known_marketplaces.json is the model of Claude's own file (claude-session-kit.ts), not the installer's
+    const left = listAll(m).filter((f) => !empty.includes(f) && !f.endsWith("/plugins/known_marketplaces.json"));
     expect(left).toEqual([]);
     expect(JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8"))).toEqual({ theme: "dark", hooks: USER_HOOKS });
   }, 300_000);
@@ -420,6 +449,7 @@ describe("e2e: the released client's own daily refresh meets a G13 server", () =
   test("day one: the released client refreshes against the G13 bundle, lands on a working install, and the next refresh converges to G13 and is then stable", async () => {
     const { front, m, claudeDir, socket, agent, g12Pid } = await g12Setup();
     addUserHooks(claudeDir);
+    startClaude(claudeDir); // a session of the released install
     const authentik = m.authentik;
     await front.plug(realBundle(2));
     const claudeFile = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
@@ -473,6 +503,7 @@ describe("e2e: the released client's own daily refresh meets a G13 server", () =
     expect(readFileSync(codexFile, "utf8")).toBe(readFileSync(join(rendered, "codex-hooks.json"), "utf8"));
     // every place a hook can be wired: only the prebuilt command, once per event and harness; the user's own entries stay
     expectOnlyPrebuiltCommands(m, claudeDir, true);
+    expectStartsRunOnlyPrebuilt(m, claudeDir);
     expect(realAnswer(await answerOf(m, sessionStartCommand(g13Claude, join(rendered, "claude-marketplace", "harness-hooks")), "day-one-4"))).toBe(true);
     expect(realAnswer(await answerOf(m, sessionStartCommand(codexFile), "day-one-codex-2"))).toBe(true);
     expect(authentik.grants("urn:ietf:params:oauth:grant-type:device_code")).toHaveLength(0);
@@ -493,7 +524,8 @@ describe("e2e: the released client's own daily refresh meets a G13 server", () =
   }, 400_000);
 
   test("day one, a closed client: after the G13 refresh and the one after it, the first release's cached commands still deny with a dead server and with no runtime; --uninstall removes the line", async () => {
-    const { front, m } = await g12Setup();
+    const { front, m, claudeDir } = await g12Setup();
+    startClaude(claudeDir); // a session of the released install
     appendFileSync(join(m.confDir, "client.env"), "HOOK_SHIM_FAIL=closed\n");
     await front.plug(realBundle(2));
     const claudeFile = join(m.stateDir, "current", "claude-marketplace", "harness-hooks", "hooks", "hooks.json");
@@ -505,6 +537,8 @@ describe("e2e: the released client's own daily refresh meets a G13 server", () =
     await trigger(m, claudeCmd, "closed-1"); // the first release's refresh: the shim install of the new bundle
     await trigger(m, claudeCmd, "closed-2"); // the next one: G13's own install.sh
     expect(readFileSync(join(m.confDir, "client.env"), "utf8")).toContain("HOOK_BIN=");
+    // a closed client never gets a session without hooks: the first start (old registered path) and the next ones run the prebuilt command
+    expectStartsRunOnlyPrebuilt(m, claudeDir);
     const tool = JSON.stringify({ hook_event_name: "PreToolUse", session_id: "closed-3", tool_name: "Bash", tool_input: { command: "ls" } });
     const DEAD = { ...m.env, HOOK_URL: "http://127.0.0.1:9" };
     const run = async (cmd: string, env: Record<string, string>): Promise<string> => {

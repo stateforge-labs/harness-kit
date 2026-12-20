@@ -608,6 +608,30 @@ function claudeDropHttp(file: string, mode: string, bases: string[]): void {
   out("removed");
 }
 
+// claude-serve-old <rendered marketplace> <old marketplace dir>: synced | unchanged | missing. The path that an earlier install registered with Claude Code
+// ($STATE/current/claude-marketplace) keeps being loaded for one more session start after settings.json names the rendered marketplace (measured, Claude
+// Code 2.1.353), so it must serve the same hooks. The two files the render changes (hooks.json, then plugin.json) are replaced one by one, each by a temp
+// file and a rename in its own directory: the old path is never missing and a reader never sees a half-written file. Nothing else under it is touched.
+const SERVED_FILES = [join(PLUGIN_DIR, "hooks", "hooks.json"), join(PLUGIN_DIR, ".claude-plugin", "plugin.json")];
+function claudeServeOld(rendered: string, old: string): void {
+  if (!rendered || !old) fail("claude-serve-old needs 2 arguments");
+  if (!existsSync(join(old, PLUGIN_DIR)) || !existsSync(join(rendered, PLUGIN_DIR))) return out("missing");
+  let changed = false;
+  for (const rel of SERVED_FILES) {
+    const from = join(rendered, rel);
+    const to = join(old, rel);
+    const text = readFileSync(from);
+    if (existsSync(to) && readFileSync(to).equals(text)) continue;
+    const mode = existsSync(to) ? lstatSync(to).mode & 0o777 : FILE_MODE;
+    const tmp = join(dirname(to), `.${basename(to)}.tmp.${process.pid}`);
+    writeFileSync(tmp, text, { mode });
+    chmodSync(tmp, mode);
+    renameSync(tmp, to);
+    changed = true;
+  }
+  out(changed ? "synced" : "unchanged");
+}
+
 export async function runInstallHelper(argv: string[]): Promise<number> {
   const [cmd, ...a] = argv;
   try {
@@ -623,6 +647,7 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "codex-render": codexRender(a); break;
       case "units-render": unitsRender(a); break;
       case "launchd-render": launchdRender(a); break;
+      case "claude-serve-old": claudeServeOld(a[0] ?? "", a[1] ?? ""); break;
       case "claude-drop-http": claudeDropHttp(a[0] ?? "", a[1] ?? "check", a.slice(2)); break;
       case "claude-unmerge": claudeUnmerge(a[0] ?? "", a[1] ?? "", a[2] === "-" ? undefined : a[2], a[3] === "check"); break;
       default: fail("unknown install-helper command");

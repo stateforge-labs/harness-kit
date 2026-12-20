@@ -340,8 +340,15 @@ installed_serial() {
 # the manifest bytes.
 tree_matches() { # <dir> <tree list> [<manifest>]
   while read -r tm_sha _ tm_path; do
-    [ -f "$1/$tm_path" ] && [ ! -L "$1/$tm_path" ] || return 1
-    [ "$(sha256_of "$1/$tm_path")" = "$tm_sha" ] || return 1
+    tm_at=$tm_path
+    # The bundle's claude-marketplace/ is the template; once it is rendered, the two files that render changes hold the rendered hooks (claude_template),
+    # and the pristine copy in claude-template/ is what the manifest describes.
+    case $tm_path in
+      claude-marketplace/harness-hooks/hooks/hooks.json | claude-marketplace/harness-hooks/.claude-plugin/plugin.json)
+        if [ -d "$1/claude-template" ]; then tm_at=claude-template/${tm_path#claude-marketplace/}; fi ;;
+    esac
+    [ -f "$1/$tm_at" ] && [ ! -L "$1/$tm_at" ] || return 1
+    [ "$(sha256_of "$1/$tm_at")" = "$tm_sha" ] || return 1
   done <"$2"
   if [ -n "${3:-}" ]; then
     cmp -s "$3" "$1/manifest.txt" || return 1
@@ -903,10 +910,30 @@ plugin_version_of() { # <marketplace dir> -> the version of its plugin.json (a f
   sed -n 's/^  "version": "\([^"]*\)",\{0,1\}$/\1/p' "$1/harness-hooks/.claude-plugin/plugin.json" | head -n 1
 }
 
+# The bundle's own marketplace (the template) is kept pristine as claude-template/ the first time this version is rendered, because the next step puts the
+# rendered hooks at the old path. A bundle from the first release has only claude-marketplace/, which is its template until then.
+claude_template() {
+  if [ ! -d "$STATE/current/claude-template" ] && [ -d "$STATE/current/claude-marketplace" ]; then
+    ct_new=$(readlink "$STATE/current")/claude-template.new.$$
+    rm -rf "${STATE:?}/${ct_new:?}"
+    if cp -R "$STATE/current/claude-marketplace" "$STATE/$ct_new"; then
+      mv "$STATE/$ct_new" "$STATE/current/claude-template" || { rm -rf "${STATE:?}/${ct_new:?}"; return 1; }
+    else
+      rm -rf "${STATE:?}/${ct_new:?}"
+      return 1
+    fi
+  fi
+  if [ -d "$STATE/current/claude-template" ]; then printf '%s' "$STATE/current/claude-template"; else printf '%s' "$STATE/current/claude-marketplace"; fi
+}
+
 render_claude() { # -> CLAUDE_CHANGED
   mkdir -p "$(rendered_dir)" && chmod 700 "$(rendered_dir)"
   rc_old=$(plugin_version_of "$(claude_marketplace)")
-  rc_new=$(js claude-render "$STATE/current/claude-marketplace" "$(claude_marketplace)" "$STATE" "$M_VERSION" "$(current_manifest)") || die "cannot render the Claude marketplace"
+  rc_tmpl=$(claude_template) || die "cannot keep the Claude marketplace template"
+  rc_new=$(js claude-render "$rc_tmpl" "$(claude_marketplace)" "$STATE" "$M_VERSION" "$(current_manifest)") || die "cannot render the Claude marketplace"
+  # Claude Code loads the plugin from the location it recorded at its last start for one more start after settings.json changes (measured): the
+  # path an earlier install registered, $STATE/current/claude-marketplace, serves the same rendered hooks. It is never removed or emptied.
+  if [ -d "$STATE/current/claude-marketplace/harness-hooks" ]; then js claude-serve-old "$(claude_marketplace)" "$STATE/current/claude-marketplace" >/dev/null || warn "claude: cannot put the rendered hooks at $STATE/current/claude-marketplace"; fi
   CLAUDE_CHANGED=0
   [ "$rc_old" = "$rc_new" ] || CLAUDE_CHANGED=1
 }
@@ -1354,15 +1381,32 @@ STAGED=1
 sync_tree() { # <from> <to>
   (cd "$1" && find . -type f | sed 's|^\./||' | sort) >"$TMP/sync.new"
   (cd "$2" && find . -type f | sed 's|^\./||' | sort) >"$TMP/sync.old"
+  sy_tpl=0
+  if [ -d "$2/claude-template" ]; then sy_tpl=1; fi
   while IFS= read -r sy_p; do
+    if [ -x "$1/$sy_p" ]; then sy_mode=755; else sy_mode=644; fi
+    # Once the template is kept in claude-template/ (claude_template), claude-marketplace/ is the old registered path: it holds the rendered hooks.json and
+    # plugin.json. The new template goes into claude-template/, and those two files are left for the render that follows (never written back to the template).
+    if [ "$sy_tpl" = 1 ]; then
+      case $sy_p in
+        claude-marketplace/*)
+          sy_m=$2/claude-template/${sy_p#claude-marketplace/}
+          mkdir -p "$(dirname "$sy_m")"
+          if ! { [ -f "$sy_m" ] && cmp -s "$1/$sy_p" "$sy_m"; }; then put_file "$1/$sy_p" "$sy_m" "$sy_mode" || return 1; fi
+          case $sy_p in claude-marketplace/harness-hooks/hooks/hooks.json | claude-marketplace/harness-hooks/.claude-plugin/plugin.json) continue ;; esac ;;
+      esac
+    fi
     mkdir -p "$2/$(dirname "$sy_p")"
     if [ -f "$2/$sy_p" ] && [ ! -L "$2/$sy_p" ] && cmp -s "$1/$sy_p" "$2/$sy_p"; then continue; fi
-    if [ -x "$1/$sy_p" ]; then sy_mode=755; else sy_mode=644; fi
     put_file "$1/$sy_p" "$2/$sy_p" "$sy_mode" || return 1
     if [ "$sy_p" = bin/harness-hooks ]; then SYNC_BIN=1; fi
   done <"$TMP/sync.new"
   while IFS= read -r sy_p; do
-    grep -qxF -- "$sy_p" "$TMP/sync.new" || rm -f "${2:?}/$sy_p"
+    case $sy_p in claude-template/*) continue ;; esac
+    if ! grep -qxF -- "$sy_p" "$TMP/sync.new"; then
+      rm -f "${2:?}/$sy_p"
+      case $sy_p in claude-marketplace/*) rm -f "${2:?}/claude-template/${sy_p#claude-marketplace/}" ;; esac
+    fi
   done <"$TMP/sync.old"
   find "$2" -depth -type d -empty -exec rmdir {} + 2>/dev/null || true
 }
@@ -1708,6 +1752,9 @@ do_check() {
     [ -n "$CLAUDE_DIR" ] || { [ -f "$STATE/claude-config-dir" ] && CLAUDE_DIR=$(cat "$STATE/claude-config-dir"); } || true
     want_m=$(claude_marketplace)
     want_v=$(plugin_version_of "$want_m")
+    if [ -f "$STATE/current/claude-marketplace/harness-hooks/hooks/hooks.json" ]; then
+      if cmp -s "$STATE/current/claude-marketplace/harness-hooks/hooks/hooks.json" "$want_m/harness-hooks/hooks/hooks.json"; then ok "the first release's marketplace path serves the rendered hooks"; else bad "claude: $STATE/current/claude-marketplace has hooks that differ from the rendered ones (run: sh $STATE/current/install.sh --refresh --apply)"; fi
+    fi
     if [ -n "$want_v" ]; then ok "rendered Claude marketplace $want_v"; else bad "claude: the rendered marketplace $want_m is missing (run: sh $STATE/current/install.sh --refresh --apply)"; fi
     if [ -n "$CLAUDE_DIR" ]; then
       if grep -q "\"$PLUGIN_KEY\"" "$CLAUDE_DIR/settings.json" 2>/dev/null && grep -q "$want_m" "$CLAUDE_DIR/settings.json" 2>/dev/null; then ok "claude settings"; else bad "claude: $CLAUDE_DIR/settings.json does not enable $PLUGIN_KEY from $want_m"; fi
