@@ -92,9 +92,9 @@ the OS keyring when one works, and otherwise in a file that only you can read (`
 The token is sent only to an `https` gateway URL (or `http` on `127.0.0.1`, `localhost` or `[::1]`); any other `HOOK_URL` gets no token.
 
 **Environment.** The clients read the process environment, and `client.env` only for `HOOK_URL`, `HOOK_AUTH_ISSUER`, `HOOK_AUTH_CLIENT_ID`,
-`HOOK_AUTH_SCOPE`, `HOOK_RUNTIME` (shim path only), `HOOK_BIN` and `HOOK_RELAY_PORT` (binary path only), `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS` and `HOOK_PLUGIN_TIMEOUT_MS`. The process environment wins, so do not
+`HOOK_AUTH_SCOPE`, `HOOK_RUNTIME` (shim path only), `HOOK_BIN` (binary path only), `HOOK_SHIM_ENV_HEADERS`, `HOOK_SHIM_TIMEOUT_MS` and `HOOK_PLUGIN_TIMEOUT_MS`. The process environment wins, so do not
 set client variables in a project-level settings `env` block. `HOOK_AGENT_ENTRY`, `HOOK_AUTH_POLL_SCALE`, `HOOK_KEYRING_TOOL`,
-`HOOK_RELAY_KEY_FILE`, `HOOK_RELAY_PEER_CHECK` and `HOOK_RELAY_HEAD_DEADLINE_MS` (the 10 s limit for a request head to arrive) are test seams and do nothing unless `HOOK_TEST_SEAMS=1` is set too; never set any of them, or `HOOK_HEADERS_HELPER`, in a shared file
+`HOOK_REPORT_LOGIN_WAIT` (the binary prints how long the agent made the hook wait for the login) are test seams and do nothing unless `HOOK_TEST_SEAMS=1` is set too; never set any of them, or `HOOK_HEADERS_HELPER`, in a shared file
 ([ADR 0007](docs/decisions/0007-one-authentik-login-per-person-a-local-agent-holds-the-token.md#environment-what-the-clients-read-and-the-test-seams)).
 A relative `XDG_RUNTIME_DIR` is ignored.
 
@@ -128,7 +128,7 @@ After the first install, `install.sh` is also at `~/.local/share/harness-hooks/c
 | `--login-file <file>` | Store a login from a 0600 file with `{"access_token","refresh_token","expires_in"}`, then delete the file (the bootstrap uses this). |
 | `--harness claude,codex,opencode` | Wire only these harnesses. Default: the ones found on `PATH`. |
 | `--apply` | Do it. Without it the script checks the manifest and prints what it would do. |
-| `--check` | Compare the installed files with the manifest, report a missing binary or runtime, the relay key and port, and Claude's plugin version. Exits non-zero on a difference. |
+| `--check` | Compare the installed files with the manifest, report a missing binary or runtime, and Claude's plugin version. Exits non-zero on a difference. |
 | `--refresh` | Fetch, check and install a newer bundle (`--apply --quiet` is what the daily refresh runs). Reads `HOOK_URL` and `HOOK_AUTH_ISSUER` from `client.env`, and gets its token from the agent. |
 | `--rollback` | Point `current` back at the previous version (checked against its manifest first). Add `--apply` to do it. |
 | `--allow-downgrade` | Accept a manifest with a lower serial than the installed one. Command line only; a refresh never does. |
@@ -148,8 +148,8 @@ the files this client needs, each with sha256 and size (the binary is gzip, with
 
 | Harness | Events | Transport | Warm p50 / p95 |
 | --- | --- | --- | --- |
-| Claude Code | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `http`: Claude posts to the agent's loopback listener, only when a systemd user manager holds the port; else `aot` | ~5 / ~12 ms, `aot` ~15 / ~21 ms (derived) |
-| Claude Code | `SessionStart` | `aot`: the compiled client as a command (http hooks do not run at `SessionStart`) | ~16 / ~22 ms (derived) |
+| Claude Code | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `aot`: the compiled client as a command | ~15 / ~21 ms (derived) |
+| Claude Code | `SessionStart` | `aot`: the compiled client as a command | ~16 / ~22 ms (derived) |
 | Codex | every event | `aot` | ~15 / ~21 ms (derived) |
 | OpenCode | its plugin hooks | `plugin`: the in-process plugin, unchanged | ~4 / ~8 ms (derived) |
 | any | any event, when there is no binary for the platform or the harness is older than the row | `shim`: `run-shim.sh` and a runtime (last resort) | 61-64 / 70-86 ms (measured) |
@@ -160,23 +160,19 @@ re-negotiates: a changed harness version, a new matrix or a new serial gives new
 **What `install.sh` writes** (`$STATE` is `~/.local/share/harness-hooks`, `$CONF` is `${XDG_CONFIG_HOME:-~/.config}/harness-hooks`):
 
 - `$STATE/versions/<serial>/`, with `bin/harness-hooks` (the compiled client, also linked as `~/.local/bin/harness-hooks`), and the `current` and `previous` links.
-- `$STATE/rendered/claude-marketplace/` (directory 0700, files 0600): the Claude plugin, built per user for the transports chosen. It holds the relay key, so it
+- `$STATE/rendered/claude-marketplace/` (directory 0700, files 0600): the Claude plugin, built per user for the transports chosen. It is per user (it names the binary's path), so it
   is not part of the bundle. Its version is `<bundle version>-<12 hex of the hooks file's sha256>`, so Claude reloads it when the hooks change.
-- `$CONF/relay.key` (0600, made once, never printed), and in `client.env` `HOOK_BIN` (the installed binary) and `HOOK_RELAY_PORT`. The port is the first free
-  one from `20000 + (uid % 1000) * 8` upward (at most 8 ports, always below 28000), kept on later runs.
+- In `client.env`, `HOOK_BIN` (the installed binary).
 - `$CODEX_HOME/hooks.json` for Codex, and the unchanged OpenCode plugin.
 
 A Claude settings entry that points at `$STATE/current/claude-marketplace` (what an install before G13 wrote) is moved to the rendered marketplace on the next
 install or refresh. Any other `harness-hooks` entry is left alone and the block is printed.
 
-**The relay.** The agent (`harness-hooks agent`, started by the first hook that finds it down) holds the token and one kept-alive connection to the
-gateway. Claude Code's http hooks reach it on `127.0.0.1:<HOOK_RELAY_PORT>`; the `aot` client reaches it over the agent's unix socket (op `hook`). The loopback
-listener answers `POST /hook/<harness>` only, and refuses with 403 unless: the header `x-harness-hooks-key` holds the relay key, `Host` is exactly
-`127.0.0.1:<port>`, and there is no `Origin` header. `OPTIONS` and CORS are not served. On Linux the peer's uid is also read from `/proc/net/tcp` and must be
-the agent's; macOS relies on the key. The token never leaves the agent: the hook file holds the relay key, not the token, and only the agent sends the
-token, to an https gateway or loopback. `harness-hooks status` shows the relay line (listening, port in use, or key file missing or unsafe).
+**The agent.** The agent (`harness-hooks agent`, started by the OS on the first connection, or by the first hook that finds it down) holds the token and one kept-alive connection to the
+gateway. Every Claude Code and Codex hook is the compiled client as a command; it reaches the agent over the agent's 0600 unix socket (op `hook`). The agent opens no TCP port (ADR 0008).
+The token never leaves the agent, and only the agent sends it, to an https gateway or loopback. A cold first hook (the agent was stopped) may wait up to 1 s, counted from the agent's start, for the login; if the token is not there by then the hook answers `{}`, as a hook of a client that fails open does. A client that fails closed waits up to the hook timeout and then denies.
 
-**Fail open.** `http`: a refused or unreachable hook is non-blocking in Claude Code, and the relay answers 200 `{}` for any upstream failure. `aot`: the client
+**Fail open.** `aot`: the client
 always exits 0 with `{}` (or the fail-closed answer with `HOOK_SHIM_FAIL=closed`), and prints the once-per-session "not logged in" notice. If the agent is
 down it starts it, and if that fails it makes one direct call itself with the stored login. `shim`: as before. Every hook answer from the server carries
 `Server-Timing: total;dur=<ms>`, plus `policy;desc="hit"|"miss";dur=<ms>` when a policy was looked up.

@@ -81,7 +81,8 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const bin = join(stateOf(m), "current", "bin", "harness-hooks");
     const p = Bun.spawn([bin, "hook", "claude", "PreToolUse"], { env: m.env, stdin: new Blob([JSON.stringify({ hook_event_name: "PreToolUse", session_id: "no-tcp", tool_name: "Bash", tool_input: { command: "ls" } })]), stdout: "pipe", stderr: "pipe" });
     await Promise.all([new Response(p.stdout).text(), p.exited]);
-    const pids = Bun.spawnSync(["pgrep", "-f", `${bin} agent`]).stdout.toString().split("\n").filter(Boolean).map(Number);
+    // this machine's agent: its state directory is unique to the machine
+    const pids = Bun.spawnSync(["pgrep", "-f", `${stateOf(m)}/versions/[0-9]+/bin/harness-hooks agent`]).stdout.toString().split("\n").filter(Boolean).map(Number);
     expect(pids.length).toBeGreaterThan(0);
     expect(tcpListenersOf(pids.flatMap(processTree))).toEqual([]);
     expect(existsSync(join(m.runtime, "harness-hooks", "agent.sock"))).toBe(true);
