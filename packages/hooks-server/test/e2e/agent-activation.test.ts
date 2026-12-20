@@ -149,7 +149,7 @@ describe("the agent under socket activation (C8)", () => {
     // a hook through the inherited socket reaches the real server with the agent's token
     const ok = await hookPost(r, "act-1");
     expect(ok).toMatchObject({ ok: true, status: 200 });
-    expect(seen.map((x) => x.path)).toEqual(["/hook"]);
+    expect(seen.map((x) => x.path)).toEqual(["/hook/claude"]);
     expect(seen[0]!.authorization).toBe(`Bearer ${r.fake.issued.access.at(-1)}`);
     // the agent opens no TCP port of its own (ADR 0008): of its sockets none is a TCP listener
     expect(tcpListenersOf(processTree(first.proc.pid))).toEqual([]);
