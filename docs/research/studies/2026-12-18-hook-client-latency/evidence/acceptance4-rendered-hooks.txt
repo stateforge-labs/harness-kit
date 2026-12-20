@@ -1,0 +1,201 @@
+## http: PreToolUse/PostToolUse/other hooks as rendered (key masked)
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks",
+            "args": [
+              "hook",
+              "claude",
+              "SessionStart"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:20001/hook/claude",
+            "timeout": 5,
+            "headers": {
+              "x-harness-hooks-key": "<masked>",
+              "x-hook-project": "$ENG_PROJECT",
+              "x-hook-role": "$ENG_AGENT_ROLE"
+            },
+            "allowedEnvVars": [
+              "ENG_PROJECT",
+              "ENG_AGENT_ROLE"
+            ]
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Bash",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:20001/hook/claude",
+            "timeout": 5,
+            "headers": {
+              "x-harness-hooks-key": "<masked>",
+              "x-hook-project": "$ENG_PROJECT",
+              "x-hook-role": "$ENG_AGENT_ROLE"
+            },
+            "allowedEnvVars": [
+              "ENG_PROJECT",
+              "ENG_AGENT_ROLE"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Agent|Bash",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:20001/hook/claude",
+            "timeout": 5,
+            "headers": {
+              "x-harness-hooks-key": "<masked>",
+              "x-hook-project": "$ENG_PROJECT",
+              "x-hook-role": "$ENG_AGENT_ROLE"
+            },
+            "allowedEnvVars": [
+              "ENG_PROJECT",
+              "ENG_AGENT_ROLE"
+            ]
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:20001/hook/claude",
+            "timeout": 5,
+            "headers": {
+              "x-harness-hooks-key": "<masked>",
+              "x-hook-project": "$ENG_PROJECT",
+              "x-hook-role": "$ENG_AGENT_ROLE"
+            },
+            "allowedEnvVars": [
+              "ENG_PROJECT",
+              "ENG_AGENT_ROLE"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}## binary: PreToolUse/PostToolUse/other hooks as rendered (key masked)
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks",
+            "args": [
+              "hook",
+              "claude",
+              "SessionStart"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks",
+            "args": [
+              "hook",
+              "claude",
+              "SubagentStart"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks",
+            "args": [
+              "hook",
+              "claude",
+              "PreToolUse"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Agent|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks",
+            "args": [
+              "hook",
+              "claude",
+              "PostToolUse"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks",
+            "args": [
+              "hook",
+              "claude",
+              "SubagentStop"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}## client.env
+# written by harness-hooks install.sh. No token or secret belongs here.
+HOOK_URL=http://127.0.0.1:32905/hooks
+HOOK_AUTH_ISSUER=http://127.0.0.1:37469/application/o/mcp-gateway/
+HOOK_AUTH_CLIENT_ID=mcp-gateway
+HOOK_SHIM_ENV_HEADERS=ENG_PROJECT=project,ENG_AGENT_ROLE=role
+HOOK_BIN=<work>/sb-s<home>/share/harness-hooks/current/bin/harness-hooks
+## manifest choices
+choice claude SessionStart aot claude-sessionstart-aot
+choice claude SubagentStart http claude-tools-http
+choice claude PreToolUse http claude-tools-http
+choice claude PostToolUse http claude-tools-http
+choice claude SubagentStop http claude-tools-http

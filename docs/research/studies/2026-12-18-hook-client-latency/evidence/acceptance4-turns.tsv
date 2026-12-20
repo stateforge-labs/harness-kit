@@ -1,0 +1,145 @@
+event	variant	session	segment	verdict	slowest_B_ms	slowest_A_ms	slowest_C_ms	load1_after
+PreToolUse	binary	1	1	kept	16	16		1.13
+PostToolUse	binary	1	1	kept	18	18	20	1.13
+PreToolUse	binary	4	1	kept	17	17		1.35
+PostToolUse	binary	4	1	kept	20	20	23	1.35
+PreToolUse	binary	5	1	kept	16	16		1.32
+PostToolUse	binary	5	1	kept	17	17	18	1.32
+PreToolUse	binary	8	1	kept	17	17		1.35
+PostToolUse	binary	8	1	kept	22	22	23	1.35
+PreToolUse	binary	9	1	kept	16	16		1.35
+PostToolUse	binary	9	1	kept	19	19	20	1.35
+PreToolUse	binary	12	1	kept	17	17		2.62
+PostToolUse	binary	12	1	kept	18	18	20	2.62
+PreToolUse	binary	13	1	kept	19	19		2.49
+PostToolUse	binary	13	1	kept	28	28	30	2.49
+PreToolUse	binary	16	1	kept	16	16		2.34
+PostToolUse	binary	16	1	kept	15	15	16	2.34
+PreToolUse	binary	17	1	kept	20	20		2.34
+PostToolUse	binary	17	1	kept	20	20	21	2.34
+PreToolUse	binary	20	1	kept	19	19		2.28
+PostToolUse	binary	20	1	kept	28	28	30	2.28
+PreToolUse	binary	21	1	kept	17	17		2.26
+PostToolUse	binary	21	1	kept	16	16	18	2.26
+PreToolUse	binary	24	1	kept	18	18		2.21
+PostToolUse	binary	24	1	kept	16	16	18	2.21
+PreToolUse	binary	25	1	kept	16	16		2.21
+PostToolUse	binary	25	1	kept	22	22	23	2.21
+PreToolUse	binary	28	1	kept	17	17		2.1
+PostToolUse	binary	28	1	kept	20	20	22	2.1
+PreToolUse	binary	29	1	kept	23	23		2.01
+PostToolUse	binary	29	1	kept	18	18	20	2.01
+PreToolUse	binary	32	1	kept	15	15		1.86
+PostToolUse	binary	32	1	kept	16	16	18	1.86
+PreToolUse	binary	33	1	kept	15	15		1.95
+PostToolUse	binary	33	1	kept	15	15	17	1.95
+PreToolUse	binary	36	1	kept	18	18		1.8
+PostToolUse	binary	36	1	kept	18	18	20	1.8
+PreToolUse	binary	37	1	kept	20	19		1.74
+PostToolUse	binary	37	1	kept	26	26	28	1.74
+PreToolUse	binary	40	1	kept	18	18		1.54
+PostToolUse	binary	40	1	kept	19	19	21	1.54
+PreToolUse	binary	41	1	kept	16	16		1.54
+PostToolUse	binary	41	1	kept	17	17	19	1.54
+PreToolUse	binary	44	1	kept	19	19		1.98
+PostToolUse	binary	44	1	kept	20	20	22	1.98
+PreToolUse	binary	45	1	kept	16	16		1.98
+PostToolUse	binary	45	1	kept	18	18	19	1.98
+PreToolUse	binary	48	1	kept	15	15		1.83
+PostToolUse	binary	48	1	kept	14	14	15	1.83
+PreToolUse	binary	49	1	kept	18	18		2.89
+PostToolUse	binary	49	1	kept	27	27	29	2.89
+PreToolUse	binary	52	1	kept	15	15		3.27
+PostToolUse	binary	52	1	kept	14	14	16	3.27
+PreToolUse	binary	53	1	kept	19	18		3.27
+PostToolUse	binary	53	1	kept	15	15	18	3.27
+PreToolUse	binary	56	1	kept	19	19		3.3
+PostToolUse	binary	56	1	kept	18	18	20	3.3
+PreToolUse	binary	57	1	kept	15	15		3.03
+PostToolUse	binary	57	1	kept	17	17	18	3.03
+PreToolUse	binary	60	1	kept	16	16		2.95
+PostToolUse	binary	60	1	kept	14	14	15	2.95
+PreToolUse	binary	61	1	kept	18	17		2.95
+PostToolUse	binary	61	1	kept	23	23	24	2.95
+PreToolUse	binary	64	1	kept	18	17		2.88
+PostToolUse	binary	64	1	kept	17	17	19	2.88
+PreToolUse	binary	65	1	kept	18	18		2.81
+PostToolUse	binary	65	1	kept	19	19	21	2.81
+PreToolUse	binary	68	1	kept	15	15		2.92
+PostToolUse	binary	68	1	kept	14	14	16	2.92
+PreToolUse	binary	69	1	kept	25	25		2.92
+PostToolUse	binary	69	1	kept	33	33	35	2.92
+PreToolUse	binary	72	1	kept	15	15		3.08
+PostToolUse	binary	72	1	kept	14	14	15	3.08
+PreToolUse	http	2	1	kept	19	19		1.12
+PostToolUse	http	2	1	kept	19	19	21	1.12
+PreToolUse	http	3	1	kept	10	10		1.12
+PostToolUse	http	3	1	kept	11	11	13	1.12
+PreToolUse	http	6	1	kept	12	11		1.32
+PostToolUse	http	6	1	kept	10	10	13	1.32
+PreToolUse	http	7	1	kept	12	12		1.38
+PostToolUse	http	7	1	kept	17	17	19	1.38
+PreToolUse	http	10	1	kept	12	12		1.72
+PostToolUse	http	10	1	kept	3	2	5	1.72
+PreToolUse	http	11	1	kept	12	12		1.72
+PostToolUse	http	11	1	kept	12	12	15	1.72
+PreToolUse	http	14	1	kept	19	19		2.49
+PostToolUse	http	14	1	kept	11	10	13	2.49
+PreToolUse	http	15	1	kept	10	9		2.45
+PostToolUse	http	15	1	kept	11	10	14	2.45
+PreToolUse	http	18	1	kept	12	12		2.31
+PostToolUse	http	18	1	kept	10	10	13	2.31
+PreToolUse	http	19	1	kept	14	14		2.28
+PostToolUse	http	19	1	kept	16	16	18	2.28
+PreToolUse	http	22	1	kept	15	15		2.26
+PostToolUse	http	22	1	kept	17	17	20	2.26
+PreToolUse	http	23	1	kept	10	10		2.32
+PostToolUse	http	23	1	kept	12	12	14	2.32
+PreToolUse	http	26	1	kept	11	10		2.2
+PostToolUse	http	26	1	kept	3	3	6	2.2
+PreToolUse	http	27	1	kept	14	13		2.1
+PostToolUse	http	27	1	kept	11	11	13	2.1
+PreToolUse	http	30	1	kept	11	11		2.01
+PostToolUse	http	30	1	kept	14	14	16	2.01
+PreToolUse	http	31	1	kept	11	11		1.93
+PostToolUse	http	31	1	kept	12	12	22	1.93
+PreToolUse	http	34	1	kept	13	13		1.87
+PostToolUse	http	34	1	kept	11	11	14	1.87
+PreToolUse	http	35	1	kept	11	11		1.87
+PostToolUse	http	35	1	kept	4	3	6	1.87
+PreToolUse	http	38	1	kept	14	14		1.74
+PostToolUse	http	38	1	kept	2	2	6	1.74
+PreToolUse	http	39	1	kept	19	19		1.68
+PostToolUse	http	39	1	kept	17	17	19	1.68
+PreToolUse	http	42	1	kept	12	12		1.98
+PostToolUse	http	42	1	kept	5	5	7	1.98
+PreToolUse	http	43	1	kept	11	10		1.98
+PostToolUse	http	43	1	kept	9	9	11	1.98
+PreToolUse	http	46	1	kept	13	13		1.9
+PostToolUse	http	46	1	kept	13	13	15	1.9
+PreToolUse	http	47	1	kept	18	18		1.83
+PostToolUse	http	47	1	kept	18	18	21	1.83
+PreToolUse	http	50	1	kept	14	14		2.89
+PostToolUse	http	50	1	kept	11	11	14	2.89
+PreToolUse	http	51	1	kept	18	17		3.38
+PostToolUse	http	51	1	kept	9	9	11	3.38
+PreToolUse	http	54	1	kept	12	12		3.33
+PostToolUse	http	54	1	kept	14	14	16	3.33
+PreToolUse	http	55	1	kept	13	13		3.3
+PostToolUse	http	55	1	kept	3	3	5	3.3
+PreToolUse	http	58	1	kept	12	11		3.03
+PostToolUse	http	58	1	kept	18	18	20	3.03
+PreToolUse	http	59	1	kept	12	11		3.03
+PostToolUse	http	59	1	kept	9	9	11	3.03
+PreToolUse	http	62	1	kept	11	10		2.95
+PostToolUse	http	62	1	kept	10	10	13	2.95
+PreToolUse	http	63	1	kept	11	11		2.88
+PostToolUse	http	63	1	kept	10	10	13	2.88
+PreToolUse	http	66	1	kept	12	12		2.82
+PostToolUse	http	66	1	kept	15	15	17	2.82
+PreToolUse	http	67	1	kept	11	11		2.82
+PostToolUse	http	67	1	kept	10	10	11	2.82
+PreToolUse	http	70	1	kept	11	11		3.08
+PostToolUse	http	70	1	kept	16	16	18	3.08
+PreToolUse	http	71	1	kept	15	15		3.08
+PostToolUse	http	71	1	kept	14	14	16	3.08
