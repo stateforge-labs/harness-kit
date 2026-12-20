@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, readdirSync, statSync, writeFileSy
 import { join } from "node:path";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion, sha } from "./installer-binary-kit.ts";
 import { BOOTSTRAP_SH, cleanupAll, filesUnder, serialOf, sh, startFront } from "./installer-kit.ts";
-import { install, machineFor, stateOf, read, clientEnv, keyFile, claudeHooks, handler, modeOf } from "./installer-g13-kit.ts";
+import { install, machineFor, stateOf, read, clientEnv, claudeHooks, handler, modeOf, aotTools } from "./installer-g13-kit.ts";
 
 // G13 (contract C4, C6): install.sh negotiates with the server, installs the platform binary and renders the hook files per transport.
 // The binary is the real one (contract C3), compiled here with the build's flags for this machine's platform.
@@ -12,7 +12,7 @@ afterAll(cleanupAll);
 beforeAll(prepareBinary, 120_000);
 
 describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () => {
-  test("with no node or bun on PATH: the binary is installed, client.env has HOOK_BIN and HOOK_RELAY_PORT and no HOOK_RUNTIME", async () => {
+  test("with no node or bun on PATH: the binary is installed, client.env has HOOK_BIN and no HOOK_RUNTIME", async () => {
     const front = await startFront();
     const m = await machineFor(front, 1, noRuntime);
     expect(Bun.which("node", { PATH: m.env.PATH })).toBeNull();
@@ -25,29 +25,27 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(existsSync(join(stateOf(m), "current", "bin", PLATFORM))).toBe(false);
     const env = clientEnv(m);
     expect(env).toContain(`HOOK_BIN=${bin}\n`);
-    expect(env).toMatch(/^HOOK_RELAY_PORT=2[0-7][0-9]{3}$/m);
     expect(env).not.toContain("HOOK_RUNTIME");
+    expect(env).not.toContain("HOOK_RELAY");
     expect(read(join(stateOf(m), "negotiated"))).toContain(`os=${PLATFORM.split("-")[0]}&arch=${PLATFORM.split("-")[1]}&claude=${CLAUDE_VERSION}&codex=${CODEX_VERSION}`);
     expect(m.logged).toBe(true);
   });
 
-  test("Claude hooks per transport: http with the key header and allowedEnvVars, SessionStart as the binary, never the shim", async () => {
+  test("Claude hooks: the binary as a command for every event (ADR 0008), never the shim, never an http hook", async () => {
     const front = await startFront();
     const m = await machineFor(front);
     expect((await install(front, m)).code).toBe(0);
-    const port = clientEnv(m).match(/^HOOK_RELAY_PORT=(\d+)$/m)![1];
-    const key = read(keyFile(m)).trim();
-    for (const event of ["SubagentStart", "PreToolUse", "PostToolUse", "SubagentStop"]) {
-      expect(handler(m, event)).toEqual({
-        type: "http",
-        url: `http://127.0.0.1:${port}/hook/claude`,
-        timeout: 5,
-        headers: { "x-harness-hooks-key": key, "x-hook-project": "$ENG_PROJECT", "x-hook-role": "$ENG_AGENT_ROLE" },
-        allowedEnvVars: ["ENG_PROJECT", "ENG_AGENT_ROLE"],
-      });
-    }
+    aotTools(m);
     expect(handler(m, "SessionStart")).toEqual({ type: "command", command: `${stateOf(m)}/current/bin/harness-hooks`, args: ["hook", "claude", "SessionStart"], timeout: 10 });
     expect(claudeHooks(m).PreToolUse![0]!.matcher).toBe("Agent|Bash");
+    // ADR 0008: the rendered file has only `command` hooks, one per event, and nothing of ours is an http hook.
+    const rendered = claudeHooks(m);
+    expect(Object.keys(rendered).sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart", "SubagentStart", "SubagentStop"]);
+    for (const [event, groups] of Object.entries(rendered)) {
+      const handlers = groups.flatMap((g) => g.hooks);
+      expect({ event, types: handlers.map((h) => h.type) }).toEqual({ event, types: ["command"] });
+      expect(handlers[0]!.command).toBe(`${stateOf(m)}/current/bin/harness-hooks`);
+    }
     const plugin = JSON.parse(read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", ".claude-plugin", "plugin.json"))) as { version: string };
     const hooksText = read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json"));
     expect(plugin.version).toBe(`0.4.0-${sha(hooksText).slice(0, 12)}`);
@@ -66,33 +64,11 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     for (const event of events) expect(hooks[event]![0]!.hooks[0]!.command).toBe(`${stateOf(m)}/current/bin/harness-hooks hook codex ${event}`);
   });
 
-  test("the relay key is made once with mode 0600 and never printed; the port is kept across a refresh", async () => {
-    const front = await startFront();
-    const m = await machineFor(front);
-    const r = await install(front, m);
-    expect(r.code).toBe(0);
-    const key = read(keyFile(m));
-    expect(key).toMatch(/^[0-9a-f]{64}\n$/);
-    expect(modeOf(keyFile(m))).toBe(0o600);
-    expect(r.stdout + r.stderr).not.toContain(key.trim());
-    const port = clientEnv(m).match(/^HOOK_RELAY_PORT=(\d+)$/m)![1];
-    const again = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
-    expect(again.code).toBe(0);
-    expect(again.stdout + again.stderr).not.toContain(key.trim());
-    expect(read(keyFile(m))).toBe(key);
-    expect(clientEnv(m)).toContain(`HOOK_RELAY_PORT=${port}\n`);
-    // the key is in no other file than the key file and the rendered hooks
-    for (const file of filesUnder(m.home)) {
-      if (file === keyFile(m) || file.startsWith(join(stateOf(m), "rendered", "claude-marketplace"))) continue;
-      expect({ file, found: readFileSync(file).toString("latin1").includes(key.trim()) }).toEqual({ file, found: false });
-    }
-  });
-
   test("--refresh negotiates again when a harness reports a new version: Claude on an old version falls back to the shim", async () => {
     const front = await startFront();
     const m = await machineFor(front);
     expect((await install(front, m)).code).toBe(0);
-    expect(handler(m, "PreToolUse").type).toBe("http");
+    aotTools(m);
     const before = JSON.parse(read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", ".claude-plugin", "plugin.json"))).version as string;
     setVersion(m, "claude", OLD_CLAUDE_VERSION);
     const r = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
@@ -108,7 +84,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const front = await startFront();
     const m = await machineFor(front);
     expect((await install(front, m)).code).toBe(0);
-    expect(handler(m, "PreToolUse").type).toBe("http");
+    aotTools(m);
     setVersion(m, "claude", OLD_CLAUDE_VERSION);
     const bin = join(stateOf(m), "current", "bin", "harness-hooks");
     const run = (event: string) => {
@@ -122,7 +98,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const negotiated = join(stateOf(m), "negotiated");
     for (let i = 0; i < 300 && !read(negotiated).includes(`claude=${OLD_CLAUDE_VERSION}`); i++) await Bun.sleep(100);
     expect(read(negotiated)).toContain(`claude=${OLD_CLAUDE_VERSION}`);
-    for (let i = 0; i < 100 && handler(m, "PreToolUse").type !== "command"; i++) await Bun.sleep(100);
+    for (let i = 0; i < 100 && handler(m, "PreToolUse").command !== "sh"; i++) await Bun.sleep(100);
     expect(handler(m, "PreToolUse")).toMatchObject({ type: "command", command: "sh" });
   }, 60_000);
 
@@ -137,8 +113,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const env = clientEnv(m);
     expect(env).toMatch(/^HOOK_RUNTIME=\//m);
     expect(env).not.toContain("HOOK_BIN");
-    expect(env).not.toContain("HOOK_RELAY_PORT");
-    expect(existsSync(keyFile(m))).toBe(false);
+    expect(env).not.toContain("HOOK_RELAY");
     expect(handler(m, "PreToolUse")).toMatchObject({ type: "command", command: "sh" });
     const codex = read(join(m.home, ".codex", "hooks.json"));
     expect(codex).toContain(`sh ${stateOf(m)}/current/shim/run-shim.sh codex SessionStart`);
@@ -153,7 +128,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(serialOf(m)).toBe("2");
     const check = await sh([join(stateOf(m), "current", "install.sh"), "--check"], m.env);
     expect({ code: check.code, out: check.stdout }).toMatchObject({ code: 0 });
-    expect(check.stdout).toContain("relay key");
+    expect(check.stdout).not.toContain("relay");
     const back = await sh([join(stateOf(m), "current", "install.sh"), "--rollback", "--apply"], m.env);
     expect({ code: back.code, stderr: back.stderr }).toEqual({ code: 0, stderr: "" });
     expect(serialOf(m)).toBe("1");

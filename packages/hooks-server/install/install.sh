@@ -1206,13 +1206,7 @@ apply_units() { # <systemd|launchd>
     mkdir -p "$(systemd_dir)"
     for au_n in $(unit_files); do
       [ "$au_ok" = 1 ] || break
-      if [ -f "$TMP/units/$au_n" ]; then
-        put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0
-      else
-        # A unit the new bundle does not have (a rollback to an older one) is disabled before its file goes, so no link is left dangling.
-        if unit_present "$au_n"; then systemctl --user disable --now "$au_n" >/dev/null 2>&1 || true; fi
-        rm -f "$(systemd_dir)"/"${au_n:?}"
-      fi
+      put_file "$TMP/units/$au_n" "$(systemd_dir)/$au_n" 600 || au_ok=0
     done
     if [ "$au_ok" = 1 ]; then systemctl --user daemon-reload >/dev/null 2>&1 || au_ok=0; fi
     if [ "$au_ok" = 1 ]; then

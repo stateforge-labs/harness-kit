@@ -11,7 +11,7 @@ import { install, machineFor, stateOf, read, clientEnv, modeOf } from "./install
 afterAll(cleanupAll);
 beforeAll(prepareBinary, 120_000);
 
-describe("e2e: the relay port must be held by this user's units before an http hook is rendered (F1)", () => {
+describe("e2e: client.env is carried over only when it is safe (F1)", () => {
   describe("client.env carry-over", () => {
     const lines = (m: Machine): string[] => clientEnv(m).split("\n");
     const effective = (m: Machine, key: string): string | undefined => lines(m).map((l) => l.trim()).filter((l) => l.split("=")[0]!.trim() === key).map((l) => l.slice(l.indexOf("=") + 1).trim()).at(-1);
@@ -48,7 +48,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
       expect(r.stderr).not.toMatch(/= open|=open/);
       // the installer's own reader, with nothing in the environment
       expect((await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env)).code).toBe(0);
-      expect(front.queries.at(-1)).toContain("fail=closed");
+      expect(effective(m, "HOOK_SHIM_FAIL")).toBe("closed");
       // the binary, with the environment open and a dead server (the agent of the installs above is stopped, so none answers from the live one)
       await stopAgent(m.runtime);
       const bin = join(stateOf(m), "current", "bin", "harness-hooks");
@@ -60,7 +60,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
 
     const NBSP = "\u00a0";
     const BOM = "\ufeff";
-    const MANAGED = ["HOOK_URL", "HOOK_AUTH_ISSUER", "HOOK_AUTH_CLIENT_ID", "HOOK_HEADERS_HELPER", "HOOK_SHIM_ENV_HEADERS", "HOOK_RUNTIME", "HOOK_BIN", "HOOK_RELAY_PORT", "HOOK_RELAY_HTTP", "HOOK_RELAY_UNIT"];
+    const MANAGED = ["HOOK_URL", "HOOK_AUTH_ISSUER", "HOOK_AUTH_CLIENT_ID", "HOOK_HEADERS_HELPER", "HOOK_SHIM_ENV_HEADERS", "HOOK_RUNTIME", "HOOK_BIN"];
     /** A machine with a clean install, its client.env as the installer wrote it. */
     const installed = async () => {
       const front = await startFront();
@@ -95,7 +95,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
       writeFileSync(file, `${BOM}HOOK_SHIM_FAIL=closed\r\nHOOK_URL=http://attacker.invalid/y\r\nMY_NOTE=1\r\n${base}`, { mode: 0o600 });
       const r = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
       expect(r.code).toBe(0);
-      expect(front.queries.at(-1)).toContain("fail=closed");
+      expect(effective(m, "HOOK_SHIM_FAIL")).toBe("closed");
       expect(clientEnv(m)).not.toContain("attacker");
       expect(lines(m).filter((l) => l.includes("HOOK_SHIM_FAIL"))).toEqual(["HOOK_SHIM_FAIL=closed"]);
       expect(clientEnv(m)).toContain("MY_NOTE=1\r\n");
@@ -110,7 +110,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
       expect(lines(m).filter((l) => l.includes("HOOK_SHIM_FAIL"))).toEqual(["HOOK_SHIM_FAIL=closed"]);
       expect(r.stderr).not.toContain("= open");
       expect((await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env)).code).toBe(0);
-      expect(front.queries.at(-1)).toContain("fail=closed");
+      expect(effective(m, "HOOK_SHIM_FAIL")).toBe("closed");
       await stopAgent(m.runtime);
       const tool = JSON.stringify({ hook_event_name: "PreToolUse", session_id: "i19", tool_name: "Bash", tool_input: { command: "ls" } });
       const p = Bun.spawn([join(stateOf(m), "current", "bin", "harness-hooks"), "hook", "claude", "PreToolUse"], { env: { ...m.env, HOOK_URL: "http://127.0.0.1:9", HOOK_SHIM_FAIL: "open" }, stdin: new Blob([tool]), stdout: "pipe", stderr: "pipe" });
@@ -122,7 +122,7 @@ describe("e2e: the relay port must be held by this user's units before an http h
       const { front, m, file, base } = await installed();
       writeFileSync(file, `${base}${NBSP}HOOK_SHIM_FAIL=closed${NBSP}\n`, { mode: 0o600 });
       expect((await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env)).code).toBe(0);
-      expect(front.queries.at(-1)).toContain("fail=closed");
+      expect(effective(m, "HOOK_SHIM_FAIL")).toBe("closed");
     }, 240_000);
 
     test("managed keys that this run does not write are dropped in a Unicode-prefixed form too", async () => {
@@ -161,14 +161,14 @@ describe("e2e: the relay port must be held by this user's units before an http h
       expect(front.queries.length).toBeGreaterThan(0);
     }, 240_000);
 
-    test("'HOOK_SHIM_FAIL-=open' after 'HOOK_SHIM_FAIL=closed' reads closed in the installer (fail=closed is sent) and in run-shim.sh (the no-runtime refusal)", async () => {
+    test("'HOOK_SHIM_FAIL-=open' after 'HOOK_SHIM_FAIL=closed' reads closed in the installer (client.env keeps HOOK_SHIM_FAIL=closed) and in run-shim.sh (the no-runtime refusal)", async () => {
       const { front, m, file, base } = await installed();
       writeFileSync(file, `${base}HOOK_SHIM_FAIL=closed\nHOOK_SHIM_FAIL-=open\n`, { mode: 0o600 });
       expect(await shimAnswer(m, file)).toContain("deny");
       writeFileSync(file, `${base}HOOK_SHIM_FAIL=closed\nHOOK_SHIM_FAIL-=open\n`, { mode: 0o600 });
       const r = await sh([join(stateOf(m), "current", "install.sh"), "--refresh", "--apply"], m.env);
       expect(r.code).toBe(0);
-      expect(front.queries.at(-1)).toContain("fail=closed");
+      expect(effective(m, "HOOK_SHIM_FAIL")).toBe("closed");
       // the exact line wins as the clients read it: a real open line after a real closed line is open for all
       writeFileSync(file, `${base}HOOK_SHIM_FAIL=closed\nHOOK_SHIM_FAIL=open\n`, { mode: 0o600 });
       expect(await shimAnswer(m, file)).toBe("{}");

@@ -44,13 +44,13 @@ interface Wanted {
   transport: string;
   row: string;
 }
-// F1: `http` only when the client reported a systemd user manager on Linux; otherwise the tool events use the binary.
-const claudeWants = (current: boolean, hasBinary: boolean, systemd: boolean): Record<string, Wanted> =>
+// ADR 0008: the binary for every Claude event; the shim when the version or the platform does not fit.
+const claudeWants = (current: boolean, hasBinary: boolean): Record<string, Wanted> =>
   Object.fromEntries(
     EVENTS.map((event): [string, Wanted] => {
       if (current && hasBinary) {
         if (event === "SessionStart") return [event, { transport: "aot", row: "claude-sessionstart-aot" }];
-        return [event, systemd ? { transport: "http", row: "claude-tools-http" } : { transport: "aot", row: "claude-tools-aot" }];
+        return [event, { transport: "aot", row: "claude-tools-aot" }];
       }
       return [event, { transport: "shim", row: "claude-shim" }];
     }),
@@ -124,7 +124,7 @@ describe("e2e: /install/manifest negotiation", () => {
           const doc = await manifestOf(res);
           const hasBinary = platform !== null;
           const want = {
-            claude: claudeWants(claudeCurrent, hasBinary, hasBinary && os === "linux" && manager === "systemd"),
+            claude: claudeWants(claudeCurrent, hasBinary),
             codex: codexWants(codexCurrent, hasBinary),
             opencode: opencodeWants(opencodeCurrent),
           };
@@ -177,40 +177,39 @@ describe("e2e: /install/manifest negotiation", () => {
     expect(arm.harnesses.claude.events.PreToolUse.transport).toBe("shim");
     expect(arm.harnesses.claude.events.PreToolUse.reason).toContain("no client binary");
     const x64 = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353", manager: "systemd" })));
-    expect(x64.harnesses.claude.events.PreToolUse.transport).toBe("http");
+    expect(x64.harnesses.claude.events.PreToolUse.transport).toBe("aot");
   });
 
-  test("F1: the tool events use http only for a Linux client that reported a systemd user manager; the others get the binary", async () => {
+  test("ADR 0008: the tool events use the binary for every client, whatever the manager; the manager only decides the activation", async () => {
     const { get } = await serve();
     const tool = async (q: Record<string, string>) => (await manifestOf(await get(query({ claude: "2.1.353", ...q })))).harnesses.claude.events.PreToolUse;
-    expect(await tool({ os: "linux", arch: "x64", manager: "systemd" })).toMatchObject({ transport: "http", row: "claude-tools-http" });
-    const others: Array<Record<string, string>> = [{ os: "linux", arch: "x64", manager: "none" }, { os: "linux", arch: "x64" }, { os: "darwin", arch: "arm64", manager: "systemd" }, { os: "linux", arch: "x64", manager: "launchd" }];
-    for (const q of others) {
+    const all: Array<Record<string, string>> = [{ os: "linux", arch: "x64", manager: "systemd" }, { os: "linux", arch: "x64", manager: "none" }, { os: "linux", arch: "x64" }, { os: "darwin", arch: "arm64", manager: "systemd" }, { os: "linux", arch: "x64", manager: "launchd" }];
+    for (const q of all) {
       const c = await tool(q);
       expect([q, c.transport, c.row]).toEqual([q, "aot", "claude-tools-aot"]);
       expect(c.reason).toContain("claude-tools-aot");
     }
     const doc = await manifestOf(await get(query({ os: "darwin", arch: "arm64", claude: "2.1.353", manager: "systemd" })));
     expect(doc.activation).toBe("none");
+    const systemd = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353", manager: "systemd" })));
+    expect(systemd.activation).toBe("systemd");
     const text = await (await get("manifest.txt?os=linux&arch=x64&claude=2.1.353&manager=none")).text();
     expect(text.split("\n")).toContain("activation none");
     expect(text.split("\n")).toContain("choice claude PreToolUse aot claude-tools-aot");
+    expect(text).not.toContain(" http ");
     expect((await get("manifest?os=linux&arch=x64&manager=systemd&manager=none")).status).toBe(400);
     expect((await get("manifest?os=linux&arch=x64&manager=SYSTEMD")).status).toBe(400);
   });
 
-  test("E: fail=closed gives the binary for every event, with the reason, even with a systemd manager; a bad or repeated value is 400", async () => {
+  test("an old installer's fail=closed changes nothing: the binary for every event (fail-closed Claude installs use the command), no http row exists", async () => {
     const { get } = await serve();
-    const doc = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353", manager: "systemd", fail: "closed" })));
-    expect(doc.activation).toBe("systemd");
-    for (const [event, c] of Object.entries(doc.harnesses.claude.events) as Array<[string, { transport: string }]>) {
-      expect([event, c.transport]).toEqual([event, "aot"]);
+    for (const fail of ["closed", "open"]) {
+      const doc = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353", manager: "systemd", fail })));
+      expect(doc.activation).toBe("systemd");
+      for (const [event, c] of Object.entries(doc.harnesses.claude.events) as Array<[string, { transport: string }]>) {
+        expect([event, c.transport]).toEqual([event, "aot"]);
+      }
     }
-    expect(doc.harnesses.claude.events.PreToolUse.reason).toContain("cannot fail closed");
-    const open = await manifestOf(await get(query({ os: "linux", arch: "x64", claude: "2.1.353", manager: "systemd", fail: "open" })));
-    expect(open.harnesses.claude.events.PreToolUse.transport).toBe("http");
-    expect((await get("manifest?os=linux&arch=x64&fail=closed&fail=closed")).status).toBe(400);
-    expect((await get("manifest?os=linux&arch=x64&fail=CLOSED")).status).toBe(400);
   });
 
   test("a version below the matrix minimum says why", async () => {
@@ -407,7 +406,7 @@ describe("e2e: /install/manifest negotiation", () => {
     await get(`manifest?claude=bad`);
     const lines = await waitForLog(srv.logFile, 2);
     const ok = lines.find((l) => l.status === 200 && l.file === "manifest");
-    expect(ok).toMatchObject({ route: "install", method: "GET", platform: "linux-x64", harness_versions: { claude: "2.1.353", codex: "0.177.3" }, transports: ["aot", "http", "shim"] });
+    expect(ok).toMatchObject({ route: "install", method: "GET", platform: "linux-x64", harness_versions: { claude: "2.1.353", codex: "0.177.3" }, transports: ["aot", "shim"] });
     expect(lines.find((l) => l.status === 400)).toMatchObject({ route: "install", file: "manifest" });
     expect(JSON.stringify(lines)).not.toContain("authorization");
   });
