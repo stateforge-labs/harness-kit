@@ -126,7 +126,7 @@ test:unit:
     # ss and pgrep: the upgrade e2e tests list the agents that listen and run
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd iproute2 procps >/dev/null
     - command -v systemd-socket-activate
-    # the upgrade e2e test (installer-upgrade) builds the released installer and its bundle from this commit; the clone is shallow, so fetch it
+    # the upgrade e2e tests (installer-upgrade*.test.ts) build the released installer and its bundle from this commit; the clone is shallow, so fetch it
     - git fetch --depth=1 origin e2aa051e6deb5daaa8ffebabe6721c4cc1575e20
     - npm install -g bun@1.4.4
     - bun install --frozen-lockfile
