@@ -1,4 +1,5 @@
-import { chmod, lstat, unlink } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { chmod, link, lstat, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createConnection } from "node:net";
 import { parseHookRequest, postHook, type HookConfig, type HookRequest } from "./hook.ts";
@@ -9,7 +10,7 @@ import { clearLoginNeeded, loginNeededFile, recordLoginNeeded } from "./login-ne
 import { accessClaims } from "./jwt.ts";
 import { discover, nowSeconds, refresh, tokenSetFrom, OidcError, type Discovery, type TokenSet } from "./oidc.ts";
 import { releaseLock, takeLock } from "./lock.ts";
-import { LISTEN_LOCK_NAME, prepareSocketDir, socketPath } from "./paths.ts";
+import { LISTEN_LOCK_NAME, OWNER_NAME, prepareSocketDir, socketPath } from "./paths.ts";
 import { touchLastHook } from "./last-hook.ts";
 import { isSecureUrl, type AuthSettings } from "./settings.ts";
 import type { TokenStore } from "./store.ts";
@@ -519,6 +520,52 @@ async function claim(lock: string, path: string): Promise<Claim> {
   }
 }
 
+/**
+ * Proof that the socket at `path` is this agent's: the token this agent wrote beside it (OWNER_NAME) while it held the listen lock, and the inode. An
+ * agent that replaces the socket writes its own token, so a token that is not mine means the socket is not. The inode alone proves nothing: a file system
+ * may give a freed inode number to the next socket (ext4 does, every time), and an agent that was still exiting would then remove its successor's socket.
+ */
+async function writeOwner(file: string, token: string): Promise<void> {
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, `${token}\n`, { mode: 0o600, flag: "w" });
+  await rename(tmp, file);
+}
+
+/**
+ * Closes the listening socket. The runtime removes the socket FILE BY NAME when a listener closes (Bun and Node both do), so this is the one moment this
+ * process can take a path that is not its own. Under the listen lock (no agent is replacing the socket) it checks the proof first:
+ *  - the token and the inode are mine: close, which removes my socket; the token goes too;
+ *  - not provable (a successor's token, another inode, no lock in time): the file at the path is set aside, the listener closes (its removal finds
+ *    nothing), and the file is put back with link(2), which never replaces something that appeared meanwhile.
+ * After this the process never touches the path again.
+ */
+async function stopListening(listener: Listener | undefined, owned: boolean, lock: string, path: string, ownerFile: string, token: string, inode: number): Promise<void> {
+  const deadline = Date.now() + LISTEN_LOCK_WAIT_MS;
+  let locked = await takeLock(lock);
+  while (!locked && Date.now() <= deadline) {
+    await sleep(25);
+    locked = await takeLock(lock);
+  }
+  try {
+    const written = await readFile(ownerFile, "utf8").catch(() => undefined);
+    const st = await lstat(path).catch(() => undefined);
+    if (locked && owned && written?.trim() === token && st?.isSocket() === true && st.ino === inode) {
+      listener?.drain();
+      await unlink(ownerFile).catch(() => undefined);
+      return;
+    }
+    const aside = `${path}.keep-${process.pid}`;
+    const hidden = st !== undefined && (await rename(path, aside).then(() => true, () => false));
+    listener?.drain();
+    if (hidden) {
+      await link(aside, path).catch(() => undefined);
+      await unlink(aside).catch(() => undefined);
+    }
+  } finally {
+    if (locked) await releaseLock(lock);
+  }
+}
+
 /** Runs the agent in the foreground until it is stopped or idle. Resolves with the exit code. Throws `SocketDirError` for an unsafe directory. */
 export async function runAgent(options: AgentOptions): Promise<number> {
   await prepareSocketDir(options.dir);
@@ -536,6 +583,9 @@ export async function runAgent(options: AgentOptions): Promise<number> {
   let exitCode: (code: number) => void = () => undefined;
   const finished = new Promise<number>((resolve) => (exitCode = resolve));
   let shuttingDown = false;
+  const ownerFile = join(options.dir, OWNER_NAME);
+  const token = randomBytes(16).toString("hex");
+  let owned = false;
   let inode = 0;
   let listener: Listener | undefined;
   const shutdown = (): void => {
@@ -545,15 +595,18 @@ export async function runAgent(options: AgentOptions): Promise<number> {
     void (async () => {
       // A refresh that is in flight ends first: its rotated refresh token is stored, and nothing writes the store after the agent is gone.
       await agent.settle();
-      // Stop accepting, let the requests in flight finish (a keep-alive hook that is being answered must not be reset), then close.
-      listener?.drain();
+      // Stop accepting, let the requests in flight finish (a keep-alive hook that is being answered must not be reset), then close. Closing the listener
+      // is what removes the socket file (see stopListening), so it is done there; after it this process does not touch the path.
+      if (!activated) {
+        await testDelay("HOOK_AGENT_PRE_UNLINK_DELAY_MS");
+        await stopListening(listener, owned, lock, path, ownerFile, token, inode);
+      } else {
+        listener?.drain();
+      }
       await agent.quiet(DRAIN_MS);
       await sleep(DRAIN_FLUSH_MS);
       listener?.stop();
-      if (!activated) {
-        const st = await lstat(path).catch(() => undefined);
-        if (st !== undefined && st.ino === inode) await unlink(path).catch(() => undefined);
-      }
+      await testDelay("HOOK_AGENT_AFTER_STOP_DELAY_MS");
       exitCode(0);
     })();
   };
@@ -569,6 +622,7 @@ export async function runAgent(options: AgentOptions): Promise<number> {
         if (!existing.isSocket()) throw new Error(`${path} exists and is not a socket`);
         if (await probe(path)) return 0;
         await unlink(path).catch(() => undefined);
+        await unlink(ownerFile).catch(() => undefined);
       }
     }
     const handler = opHandler(agent);
@@ -583,7 +637,9 @@ export async function runAgent(options: AgentOptions): Promise<number> {
     if (!activated) agent.start(options.refreshAtStart !== false);
     if (!activated) {
       await chmod(path, SOCKET_MODE);
+      // Still under the lock: the proof that this socket is mine. Without it this agent never removes the socket (the next agent replaces a stale one).
       inode = (await lstat(path)).ino;
+      owned = await writeOwner(ownerFile, token).then(() => true, () => false);
     }
   } finally {
     if (!activated) await releaseLock(lock);

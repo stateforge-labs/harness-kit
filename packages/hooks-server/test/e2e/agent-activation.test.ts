@@ -196,6 +196,82 @@ describe("the agent under socket activation (C8)", () => {
   });
 });
 
+// The agent removes its socket only when it can prove the socket is its own, and does it while the socket still answers (so, once it stops answering, the
+// path is free and this process never touches it again). The proof is the token it wrote beside the socket while it held the listen lock (agent.owner;
+// every agent that replaces the socket overwrites it) AND the inode. Never the inode alone: ext4 gives a freed inode number to the next socket every
+// time (measured: 50 of 50 tries), so an agent that was still exiting removed the socket that the next agent, or systemd-socket-activate, had just bound
+// at the same path (CI pipelines 40242 and 40258: ENOENT right after "Listening on"; an agent that never answered).
+describe("an exiting agent never removes a socket that is not its own", () => {
+  const OWNER = "agent.owner";
+  const waitGone = (r: Rig) => eventually(async () => ((await r.box.agentUp()) ? undefined : true));
+  const FOREIGN = "the-token-of-the-agent-that-replaced-this-socket";
+
+  test("the agent writes its token beside the socket (0600) and removes both on a normal exit", async () => {
+    const r = await rig();
+    const agent = await r.box.startCli(["agent"]);
+    await eventually(async () => ((await r.box.agentUp()) ? true : undefined));
+    const owner = join(r.box.socketDir, OWNER);
+    expect((await stat(owner)).mode & 0o777).toBe(0o600);
+    expect((await readFile(owner, "utf8")).trim()).toMatch(/^[0-9a-f]{32}$/);
+    await r.box.ask({ op: "stop" });
+    expect((await agent.result()).code).toBe(0);
+    await expect(stat(r.box.socket)).rejects.toBeDefined();
+    await expect(stat(owner)).rejects.toBeDefined();
+  });
+
+  test("a token that is not the agent's own: its socket stays at exit, on any file system (the inode is the same here)", async () => {
+    const r = await rig();
+    const agent = await r.box.startCli(["agent"], { env: { HOOK_AGENT_PRE_UNLINK_DELAY_MS: "2000" } });
+    await eventually(async () => ((await r.box.agentUp()) ? true : undefined));
+    expect((await r.box.ask({ op: "stop" })).ok).toBe(true);
+    // the agent is on its way out and has not touched the path yet: another agent replaced the socket (its token is the one beside it)
+    const owner = join(r.box.socketDir, OWNER);
+    await writeFile(owner, `${FOREIGN}\n`, { mode: 0o600 });
+    expect((await agent.result()).code).toBe(0);
+    expect(lstatSync(r.box.socket).isSocket()).toBe(true);
+    expect((await readFile(owner, "utf8")).trim()).toBe(FOREIGN);
+  }, 60_000);
+
+  test("a socket that someone else binds at the path once the agent stopped answering is still there when the agent has exited, six times over (on a disk-backed TMPDIR the new socket often gets the agent's inode)", async () => {
+    const r = await rig();
+    let sameInode = 0;
+    for (let round = 0; round < 6; round++) {
+      const agent = await r.box.startCli(["agent"], { env: { HOOK_AGENT_AFTER_STOP_DELAY_MS: "600" } });
+      await eventually(async () => ((await r.box.agentUp()) ? true : undefined));
+      const before = lstatSync(r.box.socket).ino;
+      await r.box.ask({ op: "stop" });
+      await waitGone(r);
+      // what systemd-socket-activate does in activator(), and what the next agent does: bind the path that is free now
+      const other = Bun.listen({ unix: r.box.socket, socket: { open() {}, data() {}, close() {}, error() {} } });
+      try {
+        const bound = lstatSync(r.box.socket).ino;
+        if (bound === before) sameInode++;
+        expect((await agent.result()).code).toBe(0);
+        expect({ round, isSocket: lstatSync(r.box.socket).isSocket(), same: lstatSync(r.box.socket).ino === bound }).toEqual({ round, isSocket: true, same: true });
+      } finally {
+        other.stop(true);
+        rmSync(r.box.socket, { force: true });
+      }
+    }
+    console.log(`the new socket got the agent's inode in ${sameInode} of 6 rounds`);
+  }, 120_000);
+
+  test("the next agent starts at once after a stop and is not disturbed by the one that exits", async () => {
+    const r = await rig();
+    const first = await r.box.startCli(["agent"], { env: { HOOK_AGENT_AFTER_STOP_DELAY_MS: "1500" } });
+    await eventually(async () => ((await r.box.agentUp()) ? true : undefined));
+    await r.box.ask({ op: "stop" });
+    await waitGone(r);
+    const second = await r.box.startCli(["agent"]);
+    await eventually(async () => ((await r.box.agentUp()) ? true : undefined));
+    expect((await first.result()).code).toBe(0);
+    expect((await r.box.ask({ op: "status" })).ok).toBe(true);
+    await r.box.ask({ op: "stop" });
+    expect((await second.result()).code).toBe(0);
+    await expect(stat(r.box.socket)).rejects.toBeDefined();
+  }, 60_000);
+});
+
 describe("the agent's login when the OS starts it (C9)", () => {
   const stateFile = async (r: Rig): Promise<{ reason: string; mode: number } | undefined> => {
     const path = loginNeededPath(r);

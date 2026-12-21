@@ -6,6 +6,8 @@ export const SOCKET_NAME = "agent.sock";
 /** Held by an agent while it replaces a stale socket and listens, so two agents never both do it. */
 export const LISTEN_LOCK_NAME = "listen.lock";
 export const LOCK_NAME = "start.lock";
+/** The token an agent writes beside its socket while it holds the listen lock: it removes the socket at exit only when the token is still its own. */
+export const OWNER_NAME = "agent.owner";
 const DIR_NAME = "harness-hooks";
 const DIR_MODE = 0o700;
 const GROUP_OTHER_BITS = 0o077;
