@@ -80,7 +80,7 @@ describe.skipIf(!LIVE)("e2e live: socket activation with the real systemctl --us
     const runtime = temp("installer-live-run");
     chmodSync(runtime, 0o700);
     mkdirSync(DROP_IN, { recursive: true });
-    const env = { HOME: m.home, XDG_RUNTIME_DIR: runtime, HOOK_CLIENT_ENV: clientEnv, HOOK_TEST_SEAMS: "1", HOOK_TOKEN_STORE: "file", HOOK_AGENT_IDLE_S: "5" };
+    const env = { HOME: m.home, XDG_CONFIG_HOME: join(m.home, ".config"), XDG_RUNTIME_DIR: runtime, HOOK_CLIENT_ENV: clientEnv, HOOK_TEST_SEAMS: "1", HOOK_TOKEN_STORE: "file", HOOK_AGENT_IDLE_S: "5" };
     writeFileSync(join(DROP_IN, "test.conf"), `[Service]\n${Object.entries(env).map(([k, v]) => `Environment=${k}=${v}`).join("\n")}\n`);
     expect(systemctl("daemon-reload").code).toBe(0);
 
@@ -120,8 +120,11 @@ describe.skipIf(!LIVE)("e2e live: socket activation with the real systemctl --us
       if (!started) await Bun.sleep(100);
     }
     expect(started).not.toBe("");
-    // The agent serves the inherited socket: with no login stored it answers the status request with a JSON line.
-    expect(JSON.parse(answer.split("\n")[0]!)).toMatchObject({ ok: false });
+    // The agent serves the inherited socket AND reads the login this machine's install stored in the sandbox (install() passes --login-file; the
+    // drop-in gives the agent HOME=<sandbox>, XDG_CONFIG_HOME=<sandbox>/.config and the file store): the status answer names the fake identity
+    // provider's fixture user (fake-authentik.ts). A "no login stored" answer is not asserted here: that needs a second machine installed without a
+    // login file and its own unit set, which this live test does not make.
+    expect(JSON.parse(answer.split("\n")[0]!)).toMatchObject({ ok: true, user: "alice" });
     expect(systemctl("show", AGENT_SERVICE, "-p", "Result", "--value").out).toBe("success");
 
     rmSync(DROP_IN, { recursive: true, force: true });

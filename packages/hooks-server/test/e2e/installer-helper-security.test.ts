@@ -155,3 +155,95 @@ describe("MINOR-1: claude-serve-old masks group and other write on a target it d
   });
 });
 
+
+describe("batch 10 (b): only the exact group the old script wrote is removed", () => {
+  const URL_BASE = "http://127.0.0.1:8787";
+  const old = (timeout: number) => ({ type: "http", url: `${URL_BASE}/hook`, timeout });
+  const USER_CMD = { type: "command", command: "/usr/bin/true user-own" };
+  /** Runs `claude-drop-http apply` over a settings.json that enables our plugin, with the given hooks; returns the output lines and the hooks left. */
+  function drop(hooks: Record<string, unknown>, mode = "apply") {
+    const dir = temp("helper-b10-drop");
+    const rendered = marketplace(join(dir, "rendered"), { SubagentStart: [{ hooks: [{ type: "command", command: "x" }] }] });
+    const file = join(dir, "settings.json");
+    writeFileSync(file, JSON.stringify({ enabledPlugins: { [KEY]: true }, extraKnownMarketplaces: { "harness-hooks": { source: { source: "directory", path: rendered } } }, hooks }, null, 2) + "\n", { mode: 0o600 });
+    const before = readFileSync(file, "utf8");
+    const r = helper(["claude-drop-http", file, mode, join(rendered, "harness-hooks", "hooks", "hooks.json"), "fresh", URL_BASE]);
+    return { lines: r.stdout.split("\n"), result: r.stdout.split("\n").pop(), hooks: (JSON.parse(readFileSync(file, "utf8")) as { hooks?: Record<string, unknown> }).hooks, before, after: readFileSync(file, "utf8"), r };
+  }
+
+  test("the exact group goes (10 s for an ordinary event, 60 s for the two worktree events)", () => {
+    const d = drop({ SubagentStart: [{ hooks: [old(10)] }], WorktreeCreate: [{ hooks: [old(60)] }], WorktreeRemove: [{ hooks: [old(60)] }] });
+    expect(d.result).toBe("removed");
+    expect(d.hooks).toBeUndefined();
+  });
+
+  test("a handler in a mixed group stays, with a 'left' line", () => {
+    const hooks = { SubagentStart: [{ hooks: [old(10), USER_CMD] }] };
+    const d = drop(hooks);
+    expect(d.result).toBe("unchanged");
+    expect(d.hooks).toEqual(hooks);
+    expect(d.lines.some((l) => l.startsWith("left SubagentStart ") && l.includes("holds other handlers"))).toBe(true);
+  });
+
+  test("a group with a matcher stays, with a 'left' line", () => {
+    const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [old(10)] }] };
+    const d = drop(hooks);
+    expect(d.result).toBe("unchanged");
+    expect(d.hooks).toEqual(hooks);
+    expect(d.lines.some((l) => l.startsWith("left PreToolUse ") && l.includes("has a matcher"))).toBe(true);
+  });
+
+  test("a timeout that is not the one the old script wrote for that event stays (60 on an ordinary event, 10 on a worktree event)", () => {
+    const hooks = { SubagentStart: [{ hooks: [old(60)] }], WorktreeCreate: [{ hooks: [old(10)] }] };
+    const d = drop(hooks);
+    expect(d.result).toBe("unchanged");
+    expect(d.hooks).toEqual(hooks);
+    expect(d.lines.filter((l) => l.startsWith("left ") && l.includes("the old script wrote")).length).toBe(2);
+  });
+
+  test("a mixed file: the exact group goes, the others stay", () => {
+    const d = drop({ SubagentStart: [{ hooks: [old(10)] }, { hooks: [old(10), USER_CMD] }], PreToolUse: [{ matcher: "Bash", hooks: [old(10)] }] });
+    expect(d.result).toBe("removed");
+    expect(d.hooks).toEqual({ SubagentStart: [{ hooks: [old(10), USER_CMD] }], PreToolUse: [{ matcher: "Bash", hooks: [old(10)] }] });
+  });
+
+  test("a check run prints the same lines as an apply run and writes nothing", () => {
+    const hooks = { SubagentStart: [{ hooks: [old(10)] }], PreToolUse: [{ matcher: "Bash", hooks: [old(10)] }] };
+    const c = drop(hooks, "check");
+    expect(c.after).toBe(c.before);
+    expect(c.lines.some((l) => l.startsWith("removed SubagentStart "))).toBe(true);
+    expect(c.lines.some((l) => l.startsWith("left PreToolUse "))).toBe(true);
+    expect(c.lines.some((l) => l.startsWith("backup "))).toBe(false);
+  });
+});
+
+describe("batch 10 (c): the helper fsyncs what it writes and says when it could not confirm a write", () => {
+  const settingsAndRendered = () => {
+    const dir = temp("helper-b10-sync");
+    const rendered = marketplace(join(dir, "rendered"), { SubagentStart: [{ hooks: [{ type: "command", command: "x" }] }] });
+    const file = join(dir, "settings.json");
+    writeFileSync(file, '{ "theme": "dark" }\n', { mode: 0o600 });
+    return { file, rendered };
+  };
+
+  test("a normal write says nothing on stderr", () => {
+    const { file, rendered } = settingsAndRendered();
+    const r = helper(["claude-merge", file, rendered, "-"]);
+    expect({ result: r.stdout.split("\n").pop(), stderr: r.stderr }).toEqual({ result: "wrote", stderr: "" });
+  });
+
+  test("a failing fsync (seam) is reported for the written file and for the backup; the write itself is kept", () => {
+    const { file, rendered } = settingsAndRendered();
+    const r = helper(["claude-merge", file, rendered, "-"], { HOOK_TEST_SEAMS: "1", HOOK_TEST_FSYNC_FAIL: "1" });
+    expect(r.stdout.split("\n").pop()).toBe("wrote");
+    expect(r.stderr).toContain(`could not confirm the write of ${file} to disk`);
+    expect(r.stderr).toContain("settings.json.harness-hooks-backup.");
+    expect(JSON.parse(readFileSync(file, "utf8")).enabledPlugins[KEY]).toBe(true);
+  });
+
+  test("the seam does nothing without HOOK_TEST_SEAMS=1", () => {
+    const { file, rendered } = settingsAndRendered();
+    const r = helper(["claude-merge", file, rendered, "-"], { HOOK_TEST_FSYNC_FAIL: "1" });
+    expect(r.stderr).toBe("");
+  });
+});

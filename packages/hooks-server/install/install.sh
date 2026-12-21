@@ -670,6 +670,15 @@ refresh_pause() { # <point>
   while [ ! -e "$rp_file.go" ] && [ "$rp_i" -lt 300 ]; do sleep 0.2; rp_i=$((rp_i + 1)); done
 }
 
+# Test seam (HOOK_TEST_SEAMS=1 only): an --uninstall stops right after it renamed the state directory away (HOOK_TEST_UNINSTALL_PAUSE=<file>: it writes
+# <file>.reached and waits, at most 60 s, until <file>.go exists).
+uninstall_pause() {
+  [ "${HOOK_TEST_SEAMS:-}" = 1 ] && [ -n "${HOOK_TEST_UNINSTALL_PAUSE:-}" ] || return 0
+  : >"$HOOK_TEST_UNINSTALL_PAUSE.reached"
+  up_i=0
+  while [ ! -e "$HOOK_TEST_UNINSTALL_PAUSE.go" ] && [ "$up_i" -lt 300 ]; do sleep 0.2; up_i=$((up_i + 1)); done
+}
+
 link_swap() { # <name> <relative target>
   ls_new=$STATE/.$1.new.$$
   rm -f "${ls_new:?}"
@@ -1232,6 +1241,17 @@ EOF_DH
   if [ -n "$(find "$dh_file" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]; then
     warn "claude: $dh_file can be written by group or others; an agent reads it as hook configuration. Run: chmod go-w $dh_file"
   fi
+}
+
+# The dry run of an install or a refresh: what --apply would remove of the old http entries, and what it leaves (nothing is written). Only where an
+# install is already there (its rendered hooks say which events the prebuilt command covers).
+dry_old_http() {
+  dd_dir=$CLAUDE_DIR
+  [ -n "$dd_dir" ] || { [ -f "$STATE/claude-config-dir" ] && dd_dir=$(cat "$STATE/claude-config-dir"); } || true
+  [ -n "$dd_dir" ] || return 0
+  use_installed_helper 2>/dev/null || return 0
+  [ -f "$(claude_marketplace)/harness-hooks/hooks/hooks.json" ] || return 0
+  drop_old_http "$dd_dir" check
 }
 
 # Fills URL, ISSUER and CLIENT_ID from client.env when this run was not given them (refresh and rollback).
@@ -1814,6 +1834,7 @@ do_install() {
     say "checked: harness-hooks $M_VERSION serial $M_SERIAL ($M_PLATFORM)"
     say "would install $(wc -l <"$TMP/files.txt" | tr -d ' ') files into $STATE/versions/$M_SERIAL and point $STATE/current at it"
     say "would write $CLIENT_ENV (HOOK_URL, HOOK_AUTH_ISSUER${RT:+, HOOK_RUNTIME=$RT}), link ~/.local/bin/harness-hooks and wire: $SEL"
+    if wants claude; then dry_old_http; fi
     say "re-run with --apply to do it"
     return 0
   fi
@@ -2098,7 +2119,17 @@ do_uninstall() {
   # 4. the state and client.env
   if [ -d "$STATE" ] || [ -L "$STATE" ]; then
     un_any=1
-    if [ "$APPLY" = 1 ]; then rm -rf "${STATE:?}"; say "state: removed $STATE"; else say "state: would remove $STATE"; fi
+    if [ "$APPLY" = 1 ]; then
+      # The state directory is renamed away first (still under the lock, which goes with it): from that instant no refresh finds an install or a
+      # lock to take, so none can write inside the tree that is being removed.
+      un_aside=$(mktemp -u "$(dirname "$STATE")/.harness-hooks.removing.XXXXXX")
+      if mv "$STATE" "$un_aside" 2>/dev/null; then un_rm=$un_aside; else un_rm=$STATE; fi
+      uninstall_pause
+      rm -rf "${un_rm:?}"
+      say "state: removed $STATE"
+    else
+      say "state: would remove $STATE"
+    fi
   fi
   if [ -f "$CLIENT_ENV" ] || [ -L "$CLIENT_ENV" ]; then un_any=1; drop client.env "$CLIENT_ENV"; fi
   un_sd=$(state_home)/harness-hooks

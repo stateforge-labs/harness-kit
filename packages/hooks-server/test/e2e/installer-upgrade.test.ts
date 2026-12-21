@@ -734,12 +734,39 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
       { type: "http", url },
       { type: "http", url: `${url}/other`, timeout: 10 },
     ];
-    const t = await installOver({ hooks: { SubagentStart: [{ hooks: [...keep, { type: "http", url, timeout: 10 }] }] } });
+    // the exact entry sits in its own group (it goes) and in a group with the user's entries (it stays: not the group the old script wrote)
+    const exact = { type: "http", url, timeout: 10 };
+    const t = await installOver({ hooks: { SubagentStart: [{ hooks: [...keep, exact] }, { hooks: [exact] }] } });
     const up = await t.run();
     expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
     const after = JSON.parse(readFileSync(t.file, "utf8")) as { hooks: { SubagentStart: Array<{ hooks: unknown[] }> } };
-    expect(after.hooks.SubagentStart).toEqual([{ hooks: keep }]);
+    expect(after.hooks.SubagentStart).toEqual([{ hooks: [...keep, exact] }]);
     expect(up.stdout.match(/removed the old http hook/g)).toHaveLength(1);
+  }, 300_000);
+
+  test("(a) a dry run (install and refresh without --apply) lists what --apply would remove and what it leaves, and writes nothing", async () => {
+    const t = await installOver({ theme: "dark" });
+    const first = await t.run();
+    expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: "" });
+    const url = `${t.front.hooksUrl}/hook`;
+    const old = { type: "http", url, timeout: 10 };
+    const doc = JSON.parse(readFileSync(t.file, "utf8")) as { hooks?: Record<string, unknown> };
+    doc.hooks = { SubagentStart: [{ hooks: [old] }], Stop: [{ matcher: "x", hooks: [old] }] };
+    writeFileSync(t.file, `${JSON.stringify(doc, null, 2)}\n`);
+    const before = readFileSync(t.file, "utf8");
+    const backupsBefore = backupsOf(t.claudeDir);
+    const dry = await install(t.front, t.m, ["--claude-config-dir", t.claudeDir], INSTALL_SH);
+    expect({ code: dry.code, stderr: dry.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(dry.stdout).toContain(`would remove the old http hook (SubagentStart ${url} => replaced by the prebuilt command)`);
+    expect(dry.stdout).toContain(`left the old http hook (Stop ${url} => left: the group has a matcher`);
+    const dryRefresh = await sh([join(t.m.stateDir, "current", "install.sh"), "--refresh"], { ...t.m.env, HOOK_URL: t.front.hooksUrl });
+    expect(dryRefresh.stdout).toContain("would remove the old http hook (SubagentStart");
+    // nothing was written: the bytes are the same and no backup was made
+    expect(readFileSync(t.file, "utf8")).toBe(before);
+    expect(backupsOf(t.claudeDir)).toEqual(backupsBefore);
+    // --apply then does what the dry run said
+    const real = await t.run();
+    expect(real.stdout).toContain(`removed the old http hook (SubagentStart ${url} => replaced by the prebuilt command)`);
   }, 300_000);
 
   test("M2a: nothing is removed from a settings file that does not enable the plugin after the merge (it was left alone)", async () => {
@@ -761,7 +788,8 @@ describe("e2e: the old checkout installer's http hooks are replaced by the prebu
     expect({ code: up.code, stderr: up.stderr }).toEqual({ code: 0, stderr: "" });
     expect(up.stdout).toContain("old http hook (SubagentStart http://127.0.0.1:8787/hook => replaced by the prebuilt command)");
     expect(up.stdout).toContain("old http hook (PreToolUse http://127.0.0.1:8787/hook => removed; PreToolUse (tools other than Agent|Bash) is not covered by the eng hook set)");
-    expect(up.stdout).toContain("old http hook (PreToolUse http://127.0.0.1:8787/hook => replaced by the prebuilt command)");
+    // a group with a matcher is not the group the old script wrote: it stays, and the line says so
+    expect(up.stdout).toContain("left the old http hook (PreToolUse http://127.0.0.1:8787/hook => left: the group has a matcher");
     expect(up.stdout).toContain("old http hook (Stop http://127.0.0.1:8787/hook => removed, not covered by the eng hook set: Stop)");
     const backups = backupsOf(t.claudeDir);
     expect(backups).toHaveLength(1);
@@ -1582,5 +1610,33 @@ describe("e2e: a refresh that began before an --uninstall writes nothing after i
     expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
     expect(existsSync(join(m.stateDir, "refresh.stamp"))).toBe(false);
     expect(existsSync(join(m.stateDir, "current"))).toBe(false);
+  }, 300_000);
+
+  test("(e) --uninstall renames the state directory away before it removes it: a refresh started during the removal finds no install and writes nothing", async () => {
+    const { front, m, claudeDir, clean } = await installed();
+    await front.plug(bundleOf(2));
+    // a refresh that began before the removal (it waits before the lock) ...
+    const refresh = pausedRefresh(m, front, "before-lock");
+    await refresh.reached();
+    // ... and an uninstall that is stopped right after the rename, before it deletes anything
+    const file = join(temp("uninstall-pause"), "p");
+    const gone = Bun.spawn(["sh", join(m.stateDir, "current", "install.sh"), "--uninstall", "--apply"], {
+      env: { ...m.env, HOOK_TEST_SEAMS: "1", HOOK_TEST_UNINSTALL_PAUSE: file }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    });
+    const goneDone = Promise.all([new Response(gone.stdout).text(), new Response(gone.stderr).text(), gone.exited]).then(([stdout, stderr, code]) => ({ stdout, stderr, code }));
+    await waitFor(`${file}.reached`, "the uninstall after the rename");
+    // the removal is under way: the install is already not at its name
+    expect(existsSync(m.stateDir)).toBe(false);
+    refresh.release();
+    const r = await refresh.done;
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+    // it found no install (it did not meet the uninstall's lock inside the tree that is being removed) and wrote nothing
+    expect(r.stdout).toContain("nothing is installed");
+    expect(existsSync(m.stateDir)).toBe(false);
+    writeFileSync(`${file}.go`, "");
+    const u = await goneDone;
+    expect({ code: u.code, stderr: u.stderr }).toEqual({ code: 0, stderr: "" });
+    await Bun.sleep(300);
+    expectNothingLeft(m, clean, claudeDir);
   }, 300_000);
 });

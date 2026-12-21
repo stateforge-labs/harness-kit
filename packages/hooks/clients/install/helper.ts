@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, cpSync, fchmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, fchmodSync, fsyncSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -285,6 +285,31 @@ async function agentStop(dir: string): Promise<void> {
  * Copies `file` to `<file>.harness-hooks-backup.<epoch ms>` before the installer changes it (the original bytes and mode, a name that is never reused: O_EXCL),
  * says so on stdout (`backup <path>`) and returns the path.
  */
+// Durability: a file this helper writes is fsynced before the close (or the rename) and its directory after the rename. A sync that fails is said,
+// never passed over: the write may still be in the page cache only. HOOK_TEST_SEAMS=1 and HOOK_TEST_FSYNC_FAIL=1 make every sync fail (a test seam).
+const unconfirmed = (file: string): void => void process.stderr.write(`harness-hooks: could not confirm the write of ${file} to disk\n`);
+function syncFile(fd: number, file: string): void {
+  try {
+    if (process.env.HOOK_TEST_SEAMS === "1" && process.env.HOOK_TEST_FSYNC_FAIL === "1") throw new Error("seam: fsync fails");
+    fsyncSync(fd);
+  } catch {
+    unconfirmed(file);
+  }
+}
+function syncDirectory(dir: string, file: string): void {
+  try {
+    if (process.env.HOOK_TEST_SEAMS === "1" && process.env.HOOK_TEST_FSYNC_FAIL === "1") throw new Error("seam: fsync fails");
+    const fd = openSync(dir, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    unconfirmed(file);
+  }
+}
+
 function backupBeforeChange(file: string): string {
   const mode = statSync(file).mode & 0o777;
   const backup = `${file}.harness-hooks-backup.${Date.now()}.${randomBytes(3).toString("hex")}`;
@@ -292,9 +317,11 @@ function backupBeforeChange(file: string): string {
   try {
     writeFileSync(fd, readFileSync(file));
     fchmodSync(fd, mode);
+    syncFile(fd, backup);
   } finally {
     closeSync(fd);
   }
+  syncDirectory(dirname(backup), backup);
   out(`backup ${backup}`);
   return backup;
 }
@@ -311,6 +338,7 @@ function writeReplacing(target: string, content: string | Uint8Array, mode: numb
   try {
     writeFileSync(fd, content);
     fchmodSync(fd, mode);
+    syncFile(fd, target);
   } finally {
     closeSync(fd);
   }
@@ -320,6 +348,7 @@ function writeReplacing(target: string, content: string | Uint8Array, mode: numb
     rmSync(tmp, { force: true });
     throw error;
   }
+  syncDirectory(dirname(target), target);
 }
 
 // claude-merge <settings.json> <marketplace path> [<earlier marketplace path>]: wrote | unchanged | differs. An entry that is exactly what an
@@ -634,6 +663,9 @@ function claudeUnmerge(file: string, marketplace: string, earlier: string | unde
 // the same directory (never over an earlier one), then the file is rewritten (same mode, a new temp file and a rename). A symlink is never touched.
 const OLD_HTTP_KEYS = ["timeout", "type", "url"];
 const OLD_HTTP_TIMEOUTS = [10, 60];
+// The checkout installer wrote `hooks[event] = [{ hooks: [handler] }]` (no matcher, one handler) with timeout 60 for the two worktree events and 10 for the rest.
+const OLD_HTTP_WORKTREE_EVENTS = ["WorktreeCreate", "WorktreeRemove"];
+const oldHttpTimeout = (event: string): number => (OLD_HTTP_WORKTREE_EVENTS.includes(event) ? 60 : 10);
 const printable = (text: string): string => text.replace(/[^\x20-\x7e]/g, "?");
 function claudeDropHttp(file: string, mode: string, renderedHooks: string, backed: string, bases: string[]): void {
   if (!existsSync(file) || lstatSync(file).isSymbolicLink()) return out("unchanged");
@@ -677,6 +709,17 @@ function claudeDropHttp(file: string, mode: string, renderedHooks: string, backe
       }
       const kept = group.hooks.filter((h: unknown) => {
         if (!isOldForm(h)) return true;
+        // only the exact group the old script wrote goes: no matcher, nothing else in the group, the timeout it wrote for this event
+        const notExact =
+          (group.hooks as unknown[]).length !== 1 ? "the group holds other handlers, so it is not the group the old script wrote"
+          : Object.hasOwn(group, "matcher") ? "the group has a matcher, so it is not the group the old script wrote"
+          : JSON.stringify(Object.keys(group)) !== JSON.stringify(["hooks"]) ? "the group has other keys, so it is not the group the old script wrote"
+          : h.timeout !== oldHttpTimeout(event) ? `the timeout ${String(h.timeout)} is not the ${oldHttpTimeout(event)} the old script wrote for ${printable(event)}`
+          : "";
+        if (notExact !== "") {
+          left.push(`left ${printable(event)} ${printable(h.url as string)} => left: ${notExact}`);
+          return true;
+        }
         if (why !== "") {
           left.push(`left ${printable(event)} ${printable(h.url as string)} => ${why}`);
           return true;

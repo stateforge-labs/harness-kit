@@ -27,6 +27,16 @@ the default `~/.local/share/harness-hooks`) for your dotfiles, or for
 - `install.sh ... --claude-config-dir <dir>` merges the same two keys into `<dir>/settings.json` (temp file plus
   rename), only when the file is absent or a regular file without those keys. Use it for a test agent's config
   directory, not for your own.
+- Old `http` entries. The checkout installer's old Claude target wrote `{ "type": "http", "url": "<url>/hook", "timeout": 10 }` (60 for `WorktreeCreate`
+  and `WorktreeRemove`) as the only handler of a group with no matcher. `install.sh` removes such an entry from the `settings.json` it was given with
+  `--claude-config-dir` (an install, and every refresh) only when all of this holds: the file enables `harness-hooks@harness-hooks` and registers the rendered
+  marketplace for it (so the prebuilt command replaces the entry); the handler has exactly the keys `type`, `url` and `timeout`; the url is `<base>/hook` or
+  `<base>/hook/<harness>` for this server's url (or the old default); the timeout is the one above for that event; and the group has no matcher and no other
+  handler. It prints one line per entry (`removed the old http hook (<Event> <url> => <what replaces it>)`), and one `left the old http hook ... => left: <why>`
+  line for an entry that looks old but fails a condition. `--apply` first copies the file to `settings.json.harness-hooks-backup.<time>.<random>` in the same
+  directory (never over an earlier backup); a run without `--apply` prints the same lines as `would remove` and writes nothing. To get an entry back, copy it
+  from the backup into `settings.json`; to keep one, give it any extra key (for example `headers`) or another url, or the next refresh removes it again.
+  `--uninstall` does not touch them.
 - After a refresh swaps `current`, it runs `claude plugin update harness-hooks@harness-hooks` when `claude` is
   on `PATH` (with `CLAUDE_CONFIG_DIR` set when `--claude-config-dir` was used). Run the same command by hand after
   `install.sh --apply` or `--rollback`.
