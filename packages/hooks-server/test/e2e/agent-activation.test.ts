@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { packageVersion } from "@stateforge-labs/harness-hooks";
@@ -210,11 +210,23 @@ describe("the agent's login when the OS starts it (C9)", () => {
     const t0 = performance.now();
     const proc = Bun.spawn([binary, "agent"], { env: r.box.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
     procs.push(proc);
+    let output = "";
+    const pump = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+      const decoder = new TextDecoder();
+      for await (const chunk of stream) output += decoder.decode(chunk, { stream: true });
+    };
+    void pump(proc.stdout as ReadableStream<Uint8Array>);
+    void pump(proc.stderr as ReadableStream<Uint8Array>);
     // Connect only: a `status` request would wait for the refresh that this test wants to leave running.
-    await eventually(async () => {
-      const up = await Bun.connect({ unix: r.box.socket, socket: { data() {}, open(c) { c.end(); }, close() {}, error() {} } }).then(() => true, () => false);
-      return up ? true : undefined;
-    }, 10_000);
+    try {
+      await eventually(async () => {
+        const up = await Bun.connect({ unix: r.box.socket, socket: { data() {}, open(c) { c.end(); }, close() {}, error() {} } }).then(() => true, () => false);
+        return up ? true : undefined;
+      }, 10_000);
+    } catch (error) {
+      const socket = await lstat(r.box.socket).then((st) => `exists, ino ${st.ino}`, () => "missing");
+      throw new Error(`the agent did not listen in 10 s: exit code ${proc.exitCode ?? "none (still running)"}, signal ${proc.signalCode ?? "none"}, socket ${socket}, output ${JSON.stringify(output)}`, { cause: error });
+    }
     return t0;
   }
 
