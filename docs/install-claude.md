@@ -28,13 +28,13 @@ the default `~/.local/share/harness-hooks`) for your dotfiles, or for
   rename), only when the file is absent or a regular file without those keys. Use it for a test agent's config
   directory, not for your own.
 - Old `http` entries. The checkout installer's old Claude target wrote `{ "type": "http", "url": "<url>/hook", "timeout": 10 }` (60 for `WorktreeCreate`
-  and `WorktreeRemove`) as the only handler of a group with no matcher. `install.sh` removes such an entry from the `settings.json` it was given with
-  `--claude-config-dir` (an install, and every refresh) only when all of this holds: the file enables `harness-hooks@harness-hooks` and registers the rendered
+  and `WorktreeRemove`) as the only handler of a group with no matcher. `install.sh` removes such an entry from the `settings.json` of the Claude config directory it knows (given with
+  `--claude-config-dir`, or the one recorded by an earlier install; on an install and on every refresh) only when all of this holds: the file enables `harness-hooks@harness-hooks` and registers the rendered
   marketplace for it (so the prebuilt command replaces the entry); the handler has exactly the keys `type`, `url` and `timeout`; the url is `<base>/hook` or
-  `<base>/hook/<harness>` for this server's url (or the old default); the timeout is the one above for that event; and the group has no matcher and no other
-  handler. It prints one line per entry (`removed the old http hook (<Event> <url> => <what replaces it>)`), and one `left the old http hook ... => left: <why>`
+  `<base>/hook/<harness>` for this server's url (or the old default); the timeout is the one above for that event; and the group has no matcher, no other key and no other
+  handler. It prints one line per entry (`removed the old http hook (<Event> <url> => <what happens>)`, where `<what happens>` is either `replaced by the prebuilt command` or names the event or tools that the prebuilt hooks do not cover), and one `left the old http hook ... => left: <why>`
   line for an entry that looks old but fails a condition. `--apply` first copies the file to `settings.json.harness-hooks-backup.<time>.<random>` in the same
-  directory (never over an earlier backup); a run without `--apply` prints the same lines as `would remove` and writes nothing. To get an entry back, copy it
+  directory (never over an earlier backup); a run without `--apply` writes nothing; where an install already exists, it prints `would remove` and `left` lines for the file as it is now. It does not know about a merge that `--apply` would do first, so it can say `left` for an entry that `--apply` then removes, and a first install prints none of these lines. To get an entry back, copy it
   from the backup into `settings.json`; to keep one, give it any extra key (for example `headers`) or another url, or the next refresh removes it again.
   `--uninstall` does not touch them.
 - After a refresh swaps `current`, it runs `claude plugin update harness-hooks@harness-hooks` when `claude` is
