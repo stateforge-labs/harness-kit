@@ -115,11 +115,12 @@ test:unit:
     - kubernetes
   needs: []
   parallel: 4
-  # From the measured use of a shard: about one core on average, 3.4 GB at the peak (cgroup memory.peak, page cache included). The runner
-  # allows up to 2 CPU and 4Gi as a request. These are requests, not limits; no time bound is changed.
+  # From the measured use of a shard: about one core on average, 3.4 GB at the peak (cgroup memory.peak, page cache included). The runner's
+  # default memory limit is 2Gi, below this request, so the limit is raised too (the runner allows up to 8Gi). No time bound is changed.
   variables:
     KUBERNETES_CPU_REQUEST: "1"
     KUBERNETES_MEMORY_REQUEST: "3Gi"
+    KUBERNETES_MEMORY_LIMIT: "4Gi"
   script:
     # systemd-socket-activate: the agent activation e2e tests hand the agent inherited sockets (G13, contract C8)
     # ss and pgrep: the upgrade e2e tests list the agents that listen and run
