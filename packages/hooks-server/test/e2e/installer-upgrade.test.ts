@@ -21,7 +21,15 @@ beforeAll(prepareBinary, 120_000);
 const RELEASED = "e2aa051";
 const RELEASED_FULL = "e2aa051e6deb5daaa8ffebabe6721c4cc1575e20";
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
-const released = Bun.spawnSync(["git", "-C", REPO, "cat-file", "-e", `${RELEASED}^{commit}`]).exitCode === 0;
+// A missing git (ENOENT only) counts as no released commit (the test listing runs where none is installed); Bun.spawnSync throws on it, and any other error is thrown on.
+const released = (() => {
+  try {
+    return Bun.spawnSync(["git", "-C", REPO, "cat-file", "-e", `${RELEASED}^{commit}`]).exitCode === 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+})();
 // The tests below need the released commit and `ss`; a missing one is a failure (a skipped upgrade test would report green).
 beforeAll(() => {
   if (!released) throw new Error(`the commit ${RELEASED} (the released installer) is not in this clone: fetch it (git fetch --depth=1 origin ${RELEASED_FULL}); this test must not be skipped`);

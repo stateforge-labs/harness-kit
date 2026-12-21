@@ -532,7 +532,15 @@ describe("stopping the agent under socket activation (M1)", () => {
 
 // The same with a real `systemd --user` socket unit (transient, unique name): the next connection after a stop starts a new agent, and after
 // a logout that agent has no refresh token, so it records login-needed and does not resurrect the old login. Skipped where no user manager runs.
-const userManager = Bun.spawnSync(["systemctl", "--user", "show-environment"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+// A missing systemctl (ENOENT only) counts as no user manager (the test listing runs where none is installed); Bun.spawnSync throws on it, and any other error is thrown on.
+const userManager = (() => {
+  try {
+    return Bun.spawnSync(["systemctl", "--user", "show-environment"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+})();
 if (!userManager) console.log("skipped: the real systemd --user checks of agent-activation.test.ts need a running user manager");
 
 describe.skipIf(!userManager)("stopping the agent under a real systemd --user socket unit (M1)", () => {
