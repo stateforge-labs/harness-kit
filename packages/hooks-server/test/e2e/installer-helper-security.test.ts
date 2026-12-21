@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { binary, prepareBinary } from "./installer-binary-kit.ts";
 import { cleanupAll, temp } from "./installer-kit.ts";
@@ -245,5 +245,37 @@ describe("batch 10 (c): the helper fsyncs what it writes and says when it could 
     const { file, rendered } = settingsAndRendered();
     const r = helper(["claude-merge", file, rendered, "-"], { HOOK_TEST_FSYNC_FAIL: "1" });
     expect(r.stderr).toBe("");
+  });
+});
+
+describe("FU-2: claude-merge and claude-unmerge refuse a symlinked settings.json themselves", () => {
+  test("merge and unmerge (apply) on a link, and on a dangling link: the answer is `differs`, the link stays a link, the target's bytes stay", () => {
+    const dir = temp("helper-fu2");
+    const rendered = marketplace(join(dir, "rendered"), { SubagentStart: [{ hooks: [{ type: "command", command: "x" }] }] });
+    const target = join(dir, "dotfiles-settings.json");
+    // a settings file that unmerge would change if it were followed: it holds exactly our entry
+    const ours = { extraKnownMarketplaces: { "harness-hooks": { source: { source: "directory", path: rendered } } }, enabledPlugins: { [KEY]: true } };
+    for (const text of ['{ "theme": "dark" }\n', `${JSON.stringify(ours)}\n`]) {
+      writeFileSync(target, text, { mode: 0o600 });
+      const link = join(dir, "settings.json");
+      rmSync(link, { force: true });
+      symlinkSync(target, link);
+      for (const args of [["claude-merge", link, rendered, "-"], ["claude-unmerge", link, rendered, "-", "apply"]]) {
+        const r = helper(args);
+        expect({ cmd: args[0], answer: r.stdout.split("\n").pop() }).toEqual({ cmd: args[0], answer: "differs" });
+        expect(lstatSync(link).isSymbolicLink()).toBe(true);
+        expect(readlinkSync(link)).toBe(target);
+        expect(readFileSync(target, "utf8")).toBe(text);
+        expect(readdirSync(dir).filter((f) => f.includes("harness-hooks-backup") || f.includes(".tmp."))).toEqual([]);
+      }
+    }
+    // a dangling link: nothing is created through it
+    const dangling = join(dir, "dangling.json");
+    symlinkSync(join(dir, "nowhere.json"), dangling);
+    for (const args of [["claude-merge", dangling, rendered, "-"], ["claude-unmerge", dangling, rendered, "-", "apply"]]) {
+      expect(helper(args).stdout.split("\n").pop()).toBe("differs");
+      expect(lstatSync(dangling).isSymbolicLink()).toBe(true);
+      expect(existsSync(join(dir, "nowhere.json"))).toBe(false);
+    }
   });
 });

@@ -351,9 +351,19 @@ function writeReplacing(target: string, content: string | Uint8Array, mode: numb
   syncDirectory(dirname(target), target);
 }
 
+/** A symlink (a dangling one too) is never written through or over: the callers' answer for it is `differs`, "left alone", the same as the shell's own check. */
+const isLink = (file: string): boolean => {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 // claude-merge <settings.json> <marketplace path> [<earlier marketplace path>]: wrote | unchanged | differs. An entry that is exactly what an
 // earlier install wrote for <earlier marketplace path> (before G13: the bundle's own marketplace) is moved to the new path.
 function claudeMerge(file: string, marketplace: string, earlier?: string): void {
+  if (isLink(file)) return out("differs");
   const want = desired(marketplace);
   let cur: Json = {};
   let mode = FILE_MODE;
@@ -627,6 +637,7 @@ function launchdRender(a: string[]): void {
 // claude-unmerge <settings.json> <marketplace path> <earlier marketplace path|-> [check]: removed | unchanged | differs. Removes the two keys only
 // when they are exactly what claude-merge wrote (for either path); anything else is left. With `check` nothing is written.
 function claudeUnmerge(file: string, marketplace: string, earlier: string | undefined, dry: boolean): void {
+  if (isLink(file)) return out("differs");
   if (!existsSync(file)) return out("unchanged");
   let cur: unknown;
   try {
