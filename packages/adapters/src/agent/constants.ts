@@ -41,6 +41,7 @@ export const AgentMessage = {
   OlderHooks: "the hook pipeline cannot report layer faults: use the harness-hooks version that this package pins",
   ServerClash: "two MCP servers would share a tool name",
   AllowClash: "two entries of one MCP allow list would be the same tool",
+  ServerUnreadable: "the harness would read the name of this MCP server as a shorter one: rename it or list its tools",
   DenyClash: "a denied MCP tool would be the same tool as an allowed one",
   BadMcpLimit: "the MCP output limit must be a positive integer",
   BadBudget: "the spending budget must be a positive number of US dollars",

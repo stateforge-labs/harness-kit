@@ -13,7 +13,7 @@ const endpoint = (name: string) => ({ name, url: `http://127.0.0.1:1/${name.leng
 const OPTIONS: AgentOptions = {
   credential: { mode: "api-key", key: secret("sk-placeholder"), baseUrl: "http://127.0.0.1:1" },
   dirs: { cwd: "/w", home: "/w/h", configDir: "/w/c", tmpDir: "/w/t" },
-  tools: { builtins: "off", mcp: [endpoint("docs"), endpoint("my.docs x"), endpoint("old__docs")], settings: "none" },
+  tools: { builtins: "off", mcp: [endpoint("docs"), endpoint("my.docs x"), { ...endpoint("old__docs"), allow: ["read"] }], settings: "none" },
   env: { kind: "closed", set: { PATH: "/usr/bin" } },
 };
 

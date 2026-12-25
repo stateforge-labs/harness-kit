@@ -44,10 +44,20 @@ export interface NamedServer {
   readonly allow: readonly string[];
 }
 
+function readsShorter(server: string, naming: ToolNaming): boolean {
+  const word = naming.toolWord(server);
+  return `${word}${naming.serverSeparator}`.indexOf(naming.serverSeparator) < word.length;
+}
+
+const isAllowedByName = ({ allow }: NamedServer): boolean => allow.length === 0;
+
 /** Why the tools of these servers could not be told apart, or null when they can. */
 export function toolNameClash(servers: readonly NamedServer[], naming: ToolNaming): string | null {
   if (prefixesClash(servers.map(({ name }) => serverPrefixOf(name, naming)))) {
     return AgentMessage.ServerClash;
+  }
+  if (servers.filter(isAllowedByName).some(({ name }) => readsShorter(name, naming))) {
+    return AgentMessage.ServerUnreadable;
   }
   return servers.some(({ allow }) => entriesClash(allow, naming.toolWord)) ? AgentMessage.AllowClash : null;
 }

@@ -31,10 +31,13 @@ const REFUSED: readonly (readonly [string, readonly Server[]])[] = [
   ["a name whose prefix starts with the prefix of another", [{ name: "a" }, { name: "a__b" }]],
   ["the same pair in the other order", [{ name: "a__b" }, { name: "a" }]],
   ["the same name twice", [{ name: "a" }, { name: "a" }]],
+  ["a name that holds the separator, with no allow list", [{ name: "a__b" }]],
+  ["a name whose end runs into the separator, with no allow list", [{ name: "a_" }]],
   ["two entries of one allow list that become the same word", [{ name: "a", allow: ["a.b", "a b"] }]],
 ];
 
 const ACCEPTED: readonly (readonly [string, readonly Server[]])[] = [
+  ["a name that holds the separator, with its tools listed", [{ name: "a__b", allow: ["x"] }]],
   ["a and ab", [{ name: "a" }, { name: "ab" }]],
   ["the same tool word on two servers", [{ name: "a", allow: ["x.y"] }, { name: "b", allow: ["x y"] }]],
   ["one entry of an allow list twice", [{ name: "a", allow: ["x", "x"] }]],
