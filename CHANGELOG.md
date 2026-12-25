@@ -44,6 +44,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added `AgentStart.limits.maxBudgetUsd` and the cell `max-budget` (`options.max_budget` in the declaration). `Capabilities` has a new required member.
 - Fixed: two MCP servers whose tools would share a name (`a b` and `a.b`, or `a` and `a__b`), and two entries of one `allow` list that are one word, are refused with `invalid-config` before a run starts.
 - Fixed (security): the command line engine wrote its deny list with raw names, so a denied tool of a server or tool name with a space, dot or other such character could be called when the user's own settings allowed the server. The lists now carry the names as Claude Code writes them.
+- Changed (security): a text or pattern entry of `toolAllowlist` fits only a tool with `server: null`, so `"Read"` no longer lets a server tool of that name through; name it as `{ server, tool }`. A function form gets the server as second argument. Events decoded from a hook payload are not affected.
 - Added: a `compacted` event when the harness reports that it compacted the session.
 - Added `AgentStart.harnessOptions`, read by the strict schema of the driver before anything starts. Claude takes `compact_at_tokens`.
 - Added `HarnessDriver.word`, `also`, `harnessOptions` and `agentFacts`, and the driver contract check `harness-options`, which refuses a schema that could carry an address, a key, tools, hooks or settings.

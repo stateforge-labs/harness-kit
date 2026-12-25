@@ -140,8 +140,9 @@ refused before it starts.
 
 A tool of a server in `tools.mcp` is named without the server: the pipeline sees `tool.name` `search` and `tool.server` `docs`, not the raw
 `mcp__docs__search`, and `tool` and `refused` events carry the same name and a `server` member. `tool.input` holds the arguments. A tool of no
-given server keeps its name, `server` is `null` in the pipeline and absent in events. A layer that decides by name alone therefore sees a
-server tool that is called `Read` as `Read`: test `tool.server` too. `ctx.raw` is the payload as the program sent it, with the raw names.
+given server keeps its name, `server` is `null` in the pipeline and absent in events. `toolAllowlist` lets a text or pattern entry fit only
+a tool of no server, and takes `{ server, tool }` for a server's tool. A layer of your own that decides by name alone sees a server tool
+that is called `Read` as `Read`: test `tool.server` too. `ctx.raw` is the payload as the program sent it, with the raw names.
 
 The program writes every other character of a server or tool name as `_`, so two servers can end up with one prefix. A run is refused with
 `invalid-config` (field `tools.mcp`) before anything starts when the prefix of a server equals the prefix of another or is the start of it

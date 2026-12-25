@@ -127,6 +127,11 @@ const pipeline = new Pipeline()
   .use(policyLayer);
 ```
 
+A text or pattern entry of `toolAllowlist` fits only a tool of no MCP server (`tool.server` is `null`), by its name. Where the caller knows
+the servers of a run, as an agent run of the adapters package does, name a server's tool as `{ server: "docs", tool: "search" }`. A function
+given as `allow` receives the name and the server. A decoded hook payload has no server and keeps the raw name, so entries written as
+`mcp__docs__search` still fit there.
+
 A layer passes a changed context down with `next(ctx)`; `stripToolPrefix` does this with the stripped name.
 
 ### Curl shim
