@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ChildProcess } from "node:child_process";
-import { defaultTreeDeps, processTree } from "../../../src/claude/engines/sdk-process.ts";
+import { defaultTreeDeps, processTree } from "../../../src/engine/process-tree.ts";
 import { nodeClock } from "../../../src/driver/node-defaults.ts";
 import { fakeClock } from "../../../src/testing/fake-clock.ts";
 

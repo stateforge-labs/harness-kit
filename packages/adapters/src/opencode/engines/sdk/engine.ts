@@ -1,0 +1,123 @@
+import { Harness } from "@stateforge-labs/harness-hooks";
+import { AgentTree } from "../../../agent/constants.ts";
+import type { AgentEnd, AgentEngineImpl, AgentEngineRun, AgentRunInput } from "../../../agent/engine.ts";
+import { channel } from "../../../agent/fold.ts";
+import type { AgentEvent } from "../../../agent/types.ts";
+import { Engine } from "../../../core/capability.ts";
+import { UnavailableReason, type RunFailure } from "../../../core/failure.ts";
+import { fail, ok, type Result } from "../../../core/result.ts";
+import type { SdkPlan } from "../../../core/run.ts";
+import type { SpawnRequest } from "../../../engine/process-tree.ts";
+import { cancelled, unavailable } from "./failures.ts";
+import { findOpenCode, type OpenCodeInstall } from "./install.ts";
+import { childEnvOf, childProgramFile, nodeProgram } from "./launch.ts";
+import { PlanFacts, RunMessage } from "./parent-constants.ts";
+import { refusedRun } from "./refusals.ts";
+import { runSession } from "./run.ts";
+import { launchChild, type ChildLauncher } from "./session.ts";
+import { openNoTools, type OpenTools } from "./tool-host.ts";
+
+/** What a consumer says about the OpenCode it installed. It is no dependency of this package. */
+export interface OpenCodeSdkOptions {
+  readonly installDir?: string;
+}
+
+/** Injection points for tests and wiring: with a launcher no installation is looked for. */
+export interface OpenCodeSdkSeam extends OpenCodeSdkOptions {
+  readonly launch?: ChildLauncher;
+  readonly tools?: OpenTools;
+}
+
+const NOT_LOADED: OpenCodeInstall = { entry: "" };
+
+function spawnRequest(input: AgentRunInput, abort: AbortSignal): Result<SpawnRequest, RunFailure> {
+  const node = nodeProgram(input.options.binary, { execPath: process.execPath, bun: Reflect.has(process.versions, "bun") });
+  if (!node.ok) {
+    return fail(node.failure);
+  }
+  const env = childEnvOf(input.env, input.secrets);
+  return ok({ command: node.value, args: [childProgramFile(import.meta.url)], cwd: input.options.dirs.cwd, env, signal: abort });
+}
+
+interface Progress {
+  tree: AgentTree;
+}
+
+async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: AbortSignal, emit: (event: AgentEvent) => void, progress: Progress): Promise<Result<AgentEnd, RunFailure>> {
+  emit({ kind: "started", engine: Engine.Sdk });
+  if (abort.aborted) {
+    return fail(cancelled());
+  }
+  const refused = refusedRun(input);
+  if (refused !== null) {
+    return fail(refused);
+  }
+  const request = spawnRequest(input, new AbortController().signal);
+  if (!request.ok) {
+    return fail(request.failure);
+  }
+  const install = seam.launch === undefined ? await findOpenCode(seam.installDir ?? null) : ok(NOT_LOADED);
+  if (!install.ok) {
+    return fail(install.failure);
+  }
+  const tools = await (seam.tools ?? openNoTools)(input);
+  if (!tools.ok) {
+    return fail(tools.failure);
+  }
+  const launcher = seam.launch ?? launchChild;
+  const launch = () => launcher(request.value, input.clock);
+  const parts = { input, entry: install.value.entry, tools: tools.value, launch, signal: abort, emit };
+  const ran = abort.aborted ? { result: fail(cancelled()), tree: AgentTree.Gone } : await runSession(parts);
+  progress.tree = ran.tree;
+  await tools.value.close().then(undefined, () => undefined);
+  return ran.result;
+}
+
+function plan(input: AgentRunInput): Result<SdkPlan, RunFailure> {
+  const refused = refusedRun(input);
+  if (refused !== null) {
+    return fail(refused);
+  }
+  const request = spawnRequest(input, new AbortController().signal);
+  if (!request.ok) {
+    return fail(request.failure);
+  }
+  const set = Object.keys(request.value.env);
+  return ok({
+    harness: Harness.OpenCode,
+    engine: Engine.Sdk,
+    entry: PlanFacts.Entry,
+    options: { model: true, instructions: true, cwd: true },
+    env: { kind: "closed", inject: [], strip: Object.keys(input.env).filter((name) => !set.includes(name)), set },
+    cwd: { kind: "given", retain: null },
+    confinement: input.confinement,
+    notes: [PlanFacts.Note],
+  });
+}
+
+/** The OpenCode engine for agent runs: OpenCode in a Node child, the tools and the hooks in this process. */
+export function openCodeSdkEngine(seam: OpenCodeSdkSeam = {}): AgentEngineImpl<"opencode"> {
+  return {
+    harness: Harness.OpenCode,
+    describe: plan,
+    start(input): AgentEngineRun {
+      const events = channel<AgentEvent>();
+      const abort = new AbortController();
+      const link = (): void => abort.abort();
+      if (input.signal.aborted) {
+        abort.abort();
+      } else {
+        input.signal.addEventListener("abort", link, { once: true });
+      }
+      const progress: Progress = { tree: AgentTree.Gone };
+      const done = execute(seam, input, abort.signal, events.push, progress)
+        .then(undefined, () => fail(unavailable(RunMessage.RunFailed, UnavailableReason.InternalError)))
+        .then((result) => {
+          input.signal.removeEventListener("abort", link);
+          events.close();
+          return result;
+        });
+      return { events: events.iterable, cancel: link, done, tree: () => progress.tree };
+    },
+  };
+}

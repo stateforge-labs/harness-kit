@@ -1,12 +1,20 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { AgentTree } from "../../agent/constants.ts";
-import type { Clock } from "../../core/io.ts";
-import { tailBytes } from "../../core/limits.ts";
-import type { ClaudeSpawnRequest } from "./sdk-options.ts";
-import { SdkProcess } from "./sdk-constants.ts";
+import { AgentTree } from "../agent/constants.ts";
+import type { Clock } from "../core/io.ts";
+import { tailBytes } from "../core/limits.ts";
+import { TreeProcess } from "./process-constants.ts";
+
+/** What an engine asks to be started: the program, its arguments and the whole environment. */
+export interface SpawnRequest {
+  readonly command: string;
+  readonly args: string[];
+  readonly cwd?: string;
+  readonly env: { [name: string]: string | undefined };
+  readonly signal: AbortSignal;
+}
 
 export interface ProcessTree {
-  readonly spawn: (request: ClaudeSpawnRequest) => ChildProcess;
+  readonly spawn: (request: SpawnRequest) => ChildProcess;
   kill(): Promise<void>;
   reap(): Promise<AgentTree>;
   stderrTail(): string;
@@ -21,7 +29,7 @@ export interface ProcessTreeDeps {
 
 function alive(pid: number): Promise<boolean> {
   return Promise.resolve()
-    .then(() => process.kill(-pid, SdkProcess.Signal.Probe))
+    .then(() => process.kill(-pid, TreeProcess.Signal.Probe))
     .then(
       () => true,
       () => false,
@@ -43,18 +51,18 @@ function pause(clock: Clock, ms: number): Promise<void> {
 }
 
 export function defaultTreeDeps(clock: Clock): ProcessTreeDeps {
-  return { platform: process.platform, clock, killAfterMs: SdkProcess.KillAfterMs, giveUpMs: SdkProcess.GiveUpMs };
+  return { platform: process.platform, clock, killAfterMs: TreeProcess.KillAfterMs, giveUpMs: TreeProcess.GiveUpMs };
 }
 
 export function processTree(deps: ProcessTreeDeps): ProcessTree {
   let leader: ChildProcess | null = null;
   let tail = "";
   let killed = false;
-  const grouped = deps.platform !== SdkProcess.WindowsPlatform;
+  const grouped = deps.platform !== TreeProcess.WindowsPlatform;
   const kill = async (pid: number): Promise<void> => {
     if (!killed) {
       killed = true;
-      await signal(pid, SdkProcess.Signal.Kill);
+      await signal(pid, TreeProcess.Signal.Kill);
     }
   };
   return {
@@ -62,14 +70,14 @@ export function processTree(deps: ProcessTreeDeps): ProcessTree {
       const child = spawn(request.command, request.args, {
         cwd: request.cwd,
         env: request.env,
-        stdio: [...SdkProcess.Stdio],
+        stdio: [...TreeProcess.Stdio],
         detached: grouped,
         signal: request.signal,
         windowsHide: true,
       });
       leader = child;
-      child.stderr?.on(SdkProcess.DataEvent, (chunk: Buffer) => {
-        tail = tailBytes(tail + chunk.toString("utf8"), SdkProcess.StderrBytes);
+      child.stderr?.on(TreeProcess.DataEvent, (chunk: Buffer) => {
+        tail = tailBytes(tail + chunk.toString("utf8"), TreeProcess.StderrBytes);
       });
       return child;
     },
@@ -96,7 +104,7 @@ export function processTree(deps: ProcessTreeDeps): ProcessTree {
         if (waited >= deps.killAfterMs) {
           await kill(pid);
         }
-        await pause(deps.clock, SdkProcess.PollMs);
+        await pause(deps.clock, TreeProcess.PollMs);
       }
       return AgentTree.Gone;
     },

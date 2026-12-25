@@ -3,6 +3,7 @@ import type { AgentRunInput } from "../../agent/engine.ts";
 import type { ClaudeHookOption, HookObserver } from "../hooks/index.ts";
 import type { StoreEntry, StoreKey, TranscriptStore } from "../../agent/types.ts";
 import type { RunFailure } from "../../core/failure.ts";
+import type { SpawnRequest } from "../../engine/process-tree.ts";
 import { measuredValue } from "../../core/evidence.ts";
 import type { JsonObject } from "../../core/json.ts";
 import { neutralOrNative } from "../../core/kit.ts";
@@ -25,13 +26,7 @@ export interface ClaudeMcpServer {
 
 export type { ClaudeHookOption, HookObserver };
 
-export interface ClaudeSpawnRequest {
-  readonly command: string;
-  readonly args: string[];
-  readonly cwd?: string;
-  readonly env: { [name: string]: string | undefined };
-  readonly signal: AbortSignal;
-}
+export type ClaudeSpawnRequest = SpawnRequest;
 
 export interface ClaudeQueryOptions extends ClaudeSpecialOptions {
   readonly tools?: readonly string[];

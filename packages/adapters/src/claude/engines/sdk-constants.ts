@@ -1,3 +1,4 @@
+import { TreeProcess } from "../../engine/process-constants.ts";
 import { CLAUDE_SDK_VERSION } from "../sdk-version.ts";
 import { CLAUDE_TOOL_NAMING } from "../tool-naming.ts";
 
@@ -174,14 +175,7 @@ export const SdkConfigField = {
 export const SdkHooks = { Capability: "hooks", Why: "hook-wiring-not-installed" } as const;
 
 export const SdkProcess = {
-  StderrBytes: 8192,
-  PollMs: 50,
-  KillAfterMs: 2500,
-  GiveUpMs: 6000,
-  Stdio: ["pipe", "pipe", "pipe"],
-  WindowsPlatform: "win32",
-  ExitEvent: "exit",
-  DataEvent: "data",
-  Signal: { Kill: "SIGKILL", Probe: 0 },
+  KillAfterMs: TreeProcess.KillAfterMs,
+  GiveUpMs: TreeProcess.GiveUpMs,
   Expired: "expired",
 } as const;

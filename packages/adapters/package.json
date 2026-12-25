@@ -47,6 +47,11 @@
       "types": "./dist/src/opencode/index.d.ts",
       "default": "./dist/src/opencode/index.js"
     },
+    "./opencode/agent": {
+      "stateforge-source": "./src/opencode/agent.ts",
+      "types": "./dist/src/opencode/agent.d.ts",
+      "default": "./dist/src/opencode/agent.js"
+    },
     "./opencode/store": {
       "stateforge-source": "./src/opencode/store.ts",
       "types": "./dist/src/opencode/store.d.ts",

@@ -43,6 +43,26 @@ function stream() {
   })();
 }
 
+/** Prompts that make the fake do something by itself, for a test that runs it in a child process. */
+export const Script = { Finish: "finish", Wait: "wait", Die: "die" } as const;
+
+const say = (type: string, data: Readonly<Record<string, unknown>>): void => fake.emit({ type, data: { sessionID: SESSION, assistantMessageID: "m1", ...data } });
+
+function scripted(text: string): void {
+  if (text === Script.Finish) {
+    say("session.text.ended", { text: `pid ${process.pid}` });
+    say("session.step.ended", { tokens: { input: 1, output: 2 } });
+    say("session.execution.succeeded", {});
+  }
+  if (text === Script.Wait) {
+    say("session.text.ended", { text: `pid ${process.pid}` });
+  }
+  if (text === Script.Die) {
+    process.stderr.write("dying now");
+    process.exit(3);
+  }
+}
+
 const draft: ToolDraft = {
   list: () => [...fake.tools.keys()].map((id) => ({ id })),
   remove: (id) => void fake.tools.delete(id),
@@ -79,8 +99,16 @@ async function create(options: Readonly<Record<string, unknown>>) {
     agent: { list: async () => ({ data: [{ id: "build", permissions: config.permissions }] }) },
     sessions: {
       create: async () => ({ id: SESSION }),
-      prompt: async ({ text }: { text: string }) => void fake.prompts.push(text),
-      interrupt: async () => void (fake.interrupts += 1),
+      prompt: async ({ text }: { text: string }) => {
+        fake.prompts.push(text);
+        scripted(text);
+      },
+      interrupt: async () => {
+        fake.interrupts += 1;
+        if (fake.prompts.includes(Script.Wait)) {
+          say("session.execution.interrupted", { reason: "user" });
+        }
+      },
     },
     close: async () => void (fake.closed += 1),
   };

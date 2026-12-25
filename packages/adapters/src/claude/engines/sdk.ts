@@ -13,7 +13,7 @@ import { EnvVar } from "../../env.ts";
 import type { RunTools } from "../../agent/tool-names.ts";
 import { createSdkDecoder, errorText } from "./sdk-events.ts";
 import { buildQueryOptions, runToolsOf, sessionStoreAdapter, type ClaudeHookOption, type ClaudeQueryOptions, type HookObserver } from "./sdk-options.ts";
-import { defaultTreeDeps, processTree, type ProcessTree } from "./sdk-process.ts";
+import { defaultTreeDeps, processTree, type ProcessTree } from "../../engine/process-tree.ts";
 import { CLAUDE_SDK_VERSION, SdkHooks, SdkMatch, SdkMcp, SdkMessage, SdkPlanFacts, SdkProcess } from "./sdk-constants.ts";
 
 export { CLAUDE_SDK_VERSION };

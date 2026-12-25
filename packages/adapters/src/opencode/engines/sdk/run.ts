@@ -1,0 +1,118 @@
+import { AgentTree } from "../../../agent/constants.ts";
+import type { AgentEnd, AgentRunInput } from "../../../agent/engine.ts";
+import { channel } from "../../../agent/fold.ts";
+import type { AgentEvent } from "../../../agent/types.ts";
+import type { Clock } from "../../../core/io.ts";
+import type { RunFailure } from "../../../core/failure.ts";
+import { FAILURE_TAIL_BYTES } from "../../../core/engine-constants.ts";
+import { tailBytes } from "../../../core/limits.ts";
+import { fail, ok, type Result } from "../../../core/result.ts";
+import { EnvVar } from "../../../env.ts";
+import { LINE_LIMIT, Message } from "./constants.ts";
+import { conversation, type Ending, type Happening } from "./conversation.ts";
+import { cancelled, unavailable } from "./failures.ts";
+import { childBaseUrl } from "./launch.ts";
+import { lineReader } from "./lines.ts";
+import { RunMessage, RunTiming } from "./parent-constants.ts";
+import { encodeLine, readChildLine } from "./parent-protocol.ts";
+import type { InitMessage } from "./protocol.ts";
+import type { ChildSession } from "./session.ts";
+import type { RunToolHost } from "./tool-host.ts";
+
+export interface RunParts {
+  readonly input: AgentRunInput;
+  readonly entry: string;
+  readonly tools: RunToolHost;
+  launch(): ChildSession;
+  readonly signal: AbortSignal;
+  emit(event: AgentEvent): void;
+}
+
+export interface Ran {
+  readonly result: Result<AgentEnd, RunFailure>;
+  readonly tree: AgentTree;
+}
+
+function initOf(parts: RunParts): InitMessage {
+  const { input, entry, tools } = parts;
+  const { credential, dirs } = input.options;
+  return {
+    type: Message.Init,
+    entry,
+    key: input.env[EnvVar.AnthropicApiKey] ?? "",
+    baseUrl: childBaseUrl(credential.baseUrl),
+    model: input.start.model ?? "",
+    instructions: input.start.instructions,
+    tools: tools.tools,
+    cwd: dirs.cwd,
+    configDir: dirs.configDir,
+  };
+}
+
+function within(work: Promise<void>, clock: Clock, ms: number): Promise<void> {
+  let stopTimer: () => void = () => undefined;
+  const limit = new Promise<void>((resolve) => {
+    stopTimer = clock.after(ms, resolve);
+  });
+  return Promise.race([work, limit]).then(() => stopTimer());
+}
+
+function listen(session: ChildSession, push: (happening: Happening) => void): Promise<void> {
+  const read = (line: string): void => {
+    const message = readChildLine(line);
+    push(message === null ? { kind: "garbled" } : { kind: "said", message });
+  };
+  session.onData(lineReader(LINE_LIMIT, read, () => push({ kind: "garbled" })));
+  return new Promise<void>((resolve) => {
+    session.onExit((code, signal) => {
+      resolve();
+      push({ kind: "exited", code, signal });
+    });
+  });
+}
+
+async function talk(parts: RunParts, session: ChildSession, calls: AbortSignal): Promise<{ readonly ending: Ending; readonly gone: Promise<void> }> {
+  const happenings = channel<Happening>();
+  const gone = listen(session, happenings.push);
+  const stopReady = parts.input.clock.after(RunTiming.ReadyLimitMs, () => happenings.push({ kind: "unready" }));
+  const abort = (): void => happenings.push({ kind: "aborted" });
+  parts.signal.addEventListener("abort", abort, { once: true });
+  const state = conversation({ input: parts.input, session, tools: parts.tools, calls, emit: parts.emit, push: happenings.push, readied: stopReady });
+  session.send(encodeLine(initOf(parts)));
+  let ending: Ending = { result: fail(cancelled()), trusted: false };
+  for await (const happening of happenings.iterable) {
+    const reached = state.hear(happening);
+    if (reached !== null) {
+      ending = reached;
+      break;
+    }
+  }
+  stopReady();
+  state.stop();
+  parts.signal.removeEventListener("abort", abort);
+  happenings.close();
+  return { ending, gone };
+}
+
+/** Starts the child, talks with it until the run has a result, and leaves no process behind that it can reach. */
+export async function runSession(parts: RunParts): Promise<Ran> {
+  const started = await Promise.resolve()
+    .then(() => ok(parts.launch()))
+    .then(undefined, () => fail(unavailable(RunMessage.SpawnFailed)));
+  if (!started.ok) {
+    return { result: fail(started.failure), tree: AgentTree.Gone };
+  }
+  const session = started.value;
+  const calls = new AbortController();
+  const { ending, gone } = await talk(parts, session, calls.signal);
+  calls.abort();
+  if (ending.trusted) {
+    session.send(encodeLine({ type: Message.Close }));
+    await within(gone, parts.input.clock, RunTiming.ExitGraceMs);
+  }
+  await session.kill();
+  const tree = await session.reap();
+  const stderrTail = parts.input.redact(tailBytes(session.stderrTail(), FAILURE_TAIL_BYTES));
+  const result = ending.result;
+  return { result: result.ok ? ok({ output: result.value, stderrTail }) : fail(result.failure), tree };
+}
