@@ -1,25 +1,33 @@
 import { describe, expect, test } from "bun:test";
-import { Harness } from "@stateforge-labs/harness-hooks";
 import { hooksOf } from "../../../src/agent/prepare.ts";
 import { HookPoint } from "../../../src/agent/constants.ts";
+import { builtinDrivers } from "../../../src/drivers.ts";
+import { fakeDriver } from "../../support/fake-driver.ts";
 
 const POINTS = Object.values(HookPoint);
+const { claude, codex, opencode } = builtinDrivers();
 
-describe("the hook support table", () => {
+describe("the hook support a driver declares", () => {
   test("Claude is supported at the measured points and emulated at session start", () => {
-    const hooks = hooksOf(Harness.Claude);
+    const hooks = hooksOf(claude);
     for (const point of POINTS.filter((candidate) => candidate !== HookPoint.SessionStart)) {
       expect(hooks[point].state).toBe("supported");
     }
     expect(hooks[HookPoint.SessionStart].state).toBe("emulated");
   });
 
-  for (const id of [Harness.Codex, Harness.OpenCode, "an-unknown-harness"]) {
+  for (const [id, hooks] of [[codex.id, hooksOf(codex)], [opencode.id, hooksOf(opencode)]] as const) {
     test(`${id} has no measured hook point`, () => {
-      const hooks = hooksOf(id);
       for (const point of POINTS) {
         expect(hooks[point].state).toBe("unmeasured");
       }
     });
   }
+
+  test("a driver that declares no hooks supports none", () => {
+    const hooks = hooksOf(fakeDriver());
+    for (const point of POINTS) {
+      expect(hooks[point].state).toBe("unsupported");
+    }
+  });
 });

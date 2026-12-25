@@ -1,25 +1,11 @@
 import { Harness, type HarnessId } from "@stateforge-labs/harness-hooks";
-import { TuiBox, TuiLine } from "./constants.ts";
+import { CLAUDE_TUI_CHROME } from "../claude/tui.ts";
+import { CODEX_TUI_CHROME } from "../codex/tui.ts";
+import type { TuiChrome } from "../core/harness-facts.ts";
+import { OPENCODE_TUI_CHROME } from "../opencode/tui.ts";
 
-export interface TuiChrome {
-  readonly boxOnly: RegExp;
-  readonly lines: readonly RegExp[];
-}
-
-export const CLAUDE_TUI_CHROME: TuiChrome = {
-  boxOnly: TuiBox.Claude,
-  lines: [TuiLine.Interrupt, TuiLine.CycleMode, TuiLine.Shortcuts, TuiLine.Status, TuiLine.Permissions, TuiLine.CtrlHint, TuiLine.Spinner, TuiLine.EmptyPrompt],
-};
-
-export const CODEX_TUI_CHROME: TuiChrome = {
-  boxOnly: TuiBox.Claude,
-  lines: [TuiLine.CodexHeader, TuiLine.CodexWelcome, TuiLine.CodexPlaceholder, TuiLine.CodexAgents, TuiLine.Shortcuts, TuiLine.CodexModelFooter, TuiLine.CodexWarnings],
-};
-
-export const OPENCODE_TUI_CHROME: TuiChrome = {
-  boxOnly: TuiBox.OpenCode,
-  lines: [TuiLine.OpenCodePlaceholder, TuiLine.OpenCodeMode, TuiLine.OpenCodeKeys, TuiLine.OpenCodeVersion],
-};
+export { CLAUDE_TUI_CHROME, CODEX_TUI_CHROME, OPENCODE_TUI_CHROME };
+export type { TuiChrome };
 
 const CHROME: Readonly<Record<HarnessId, TuiChrome>> = {
   [Harness.Claude]: CLAUDE_TUI_CHROME,

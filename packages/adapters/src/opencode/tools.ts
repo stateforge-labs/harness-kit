@@ -1,5 +1,6 @@
 import { OpenCodeTool } from "@stateforge-labs/harness-hooks";
 import { ToolClass, ToolField } from "../constants.ts";
+import type { ToolFacts } from "../core/harness-facts.ts";
 import type { Row } from "../core/rows.ts";
 import { firstText } from "../core/tools.ts";
 
@@ -39,3 +40,5 @@ export function opencodeToolClass(name: string): ToolClass {
 export function opencodeToolTarget(input: Row): string | null {
   return firstText(input, TARGET_KEYS);
 }
+
+export const OPENCODE_TOOLS: ToolFacts = { classOf: opencodeToolClass, targetOf: opencodeToolTarget };

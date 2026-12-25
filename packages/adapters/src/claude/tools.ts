@@ -1,5 +1,6 @@
 import { ClaudeTool } from "@stateforge-labs/harness-hooks";
 import { ToolClass, ToolField } from "../constants.ts";
+import type { ToolFacts } from "../core/harness-facts.ts";
 import type { Row } from "../core/rows.ts";
 import { firstText } from "../core/tools.ts";
 
@@ -31,3 +32,5 @@ export function claudeToolClass(name: string): ToolClass {
 export function claudeToolTarget(input: Row): string | null {
   return firstText(input, TARGET_KEYS);
 }
+
+export const CLAUDE_TOOLS: ToolFacts = { classOf: claudeToolClass, targetOf: claudeToolTarget };

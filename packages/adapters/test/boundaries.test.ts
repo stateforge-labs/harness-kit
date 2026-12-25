@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Harness } from "@stateforge-labs/harness-hooks";
 import { edgesOf, reachable, sourceFiles } from "./support/module-graph.ts";
 
 const pkg = join(import.meta.dir, "..");
@@ -31,7 +32,10 @@ describe("the exports map", () => {
 const SRC = join(pkg, "src");
 const CATCH = /\bcatch\b|\.catch\(/;
 const SDK = /@anthropic-ai\/|@openai\/codex|@opencode-ai\//;
-const HARNESSES = new Set(["claude", "codex", "opencode", "tui"]);
+const HARNESSES = new Set(["claude", "codex", "opencode"]);
+/** The screen helpers: one table over the harness folders, which no harness folder and no shared layer imports. */
+const SCREEN = "tui";
+const OFF_LIMITS = new Set([...HARNESSES, SCREEN]);
 const ENTRIES = ["index.ts", "claude/index.ts", "codex/index.ts", "opencode/index.ts", "tui/index.ts", "jsonl/index.ts", "text/index.ts", "telemetry/index.ts"];
 const CATCH_FILES = [
   "claude/locate.ts",
@@ -76,12 +80,11 @@ describe("module graph from the public entries", () => {
     expect(reachable(["opencode/store.ts"]).files.has("opencode/store.ts")).toBe(true);
   });
 
-  test("testing does not reach drivers.ts or driver/node-defaults.ts", () => {
+  test("testing does not reach driver/node-defaults.ts", () => {
     const testingFiles = sourceFiles().filter((rel) => rel.startsWith("testing/"));
     expect(testingFiles.length).toBeGreaterThan(0);
     for (const rel of testingFiles) {
       const { files } = reachable([rel]);
-      expect(files.has("drivers.ts")).toBe(false);
       expect(files.has("driver/node-defaults.ts")).toBe(false);
     }
   });
@@ -92,7 +95,7 @@ describe("layering", () => {
   const edges = (dirs: readonly string[]) => files.filter((f) => dirs.includes(topFolder(f))).flatMap(edgesOf);
 
   test("core and driver import no harness folder", () => {
-    const bad = edges(["core", "driver"]).filter((e) => e.to !== null && HARNESSES.has(topFolder(e.to)));
+    const bad = edges(["core", "driver"]).filter((e) => e.to !== null && OFF_LIMITS.has(topFolder(e.to)));
     expect(bad.map((e) => `${e.from} -> ${e.spec}`)).toEqual([]);
   });
 
@@ -105,7 +108,7 @@ describe("layering", () => {
     const bad = files
       .filter((f) => HARNESSES.has(topFolder(f)))
       .flatMap(edgesOf)
-      .filter((e) => e.to !== null && HARNESSES.has(topFolder(e.to)) && topFolder(e.to) !== topFolder(e.from));
+      .filter((e) => e.to !== null && OFF_LIMITS.has(topFolder(e.to)) && topFolder(e.to) !== topFolder(e.from));
     expect(bad.map((e) => `${e.from} -> ${e.spec}`)).toEqual([]);
   });
 
@@ -117,9 +120,9 @@ describe("layering", () => {
     expect(bad.map((e) => `${e.from} -> ${e.spec}`)).toEqual([]);
   });
 
-  test("drivers.ts is imported only by runtime/index.ts", () => {
+  test("drivers.ts is imported only by runtime/index.ts and the fake runtime", () => {
     const importers = files.flatMap(edgesOf).filter((e) => e.to === "drivers.ts").map((e) => e.from);
-    expect(sorted(importers)).toEqual(["runtime/index.ts"]);
+    expect(sorted(importers)).toEqual(["runtime/index.ts", "testing/fake-runtime.ts"]);
   });
 });
 
@@ -132,5 +135,43 @@ describe("try/catch and reveal allowlists", () => {
   test("reveal is called only in driver/env-plan.ts and defined in core/secret.ts", () => {
     const withReveal = sourceFiles().filter((f) => /\breveal\(/.test(readFileSync(join(SRC, f), "utf8")));
     expect(sorted(withReveal)).toEqual(["core/secret.ts", "driver/env-plan.ts"]);
+  });
+});
+
+const HARNESS_FOLDERS: ReadonlySet<string> = new Set(Object.values(Harness));
+const DRIVER_LIST = "drivers.ts";
+const RUN_ENTRY = "runtime/index.ts";
+
+/** Public names of the built-in three that are not behaviour: no file may join this list without a reason here. */
+const MAY_MENTION_A_HARNESS = [
+  "constants.ts", // the public path constants (Dir, TranscriptPath, CodexUse)
+  "core/credential.ts", // the public credential types of the built-in three
+  "env.ts", // the one place every environment variable name is written
+  "runtime/index.ts", // re-exports those public types
+];
+
+const picksByName: readonly string[] = Object.entries(Harness).flatMap(([key, word]) => [`Harness.${key}`, `"${word}"`, `'${word}'`]);
+
+function sharedFilesOfARun(): string[] {
+  return sorted(reachable([RUN_ENTRY]).files).filter((rel) => rel !== DRIVER_LIST && !HARNESS_FOLDERS.has(topFolder(rel)));
+}
+
+const sourceOf = (rel: string): string => readFileSync(join(SRC, rel), "utf8");
+
+describe("a driver is one folder and one line", () => {
+  test("no shared file of a run picks a harness by name", () => {
+    const bad = sharedFilesOfARun().flatMap((rel) => {
+      const source = sourceOf(rel);
+      return picksByName.filter((needle) => source.includes(needle)).map((needle) => `${rel}: ${needle}`);
+    });
+    expect(bad).toEqual([]);
+  });
+
+  test("only the listed files of a run mention a harness at all", () => {
+    const mentioning = sharedFilesOfARun().filter((rel) => {
+      const source = sourceOf(rel).toLowerCase();
+      return [...HARNESS_FOLDERS].some((word) => source.includes(word));
+    });
+    expect(mentioning).toEqual(MAY_MENTION_A_HARNESS);
   });
 });

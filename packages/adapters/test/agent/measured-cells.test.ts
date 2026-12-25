@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Harness } from "@stateforge-labs/harness-hooks";
-import { HOOK_SUPPORT } from "../../src/agent/constants.ts";
 import { CapabilityName, SupportState } from "../../src/core/capability.ts";
 import { builtinDrivers } from "../../src/drivers.ts";
 
@@ -64,8 +63,7 @@ describe("the measured table of docs/agent.md", () => {
 
     test(`${id}: every hook point marked supported has a dated row`, () => {
       const recorded = id === Harness.Claude ? recordedNames() : new Set<string>();
-      const table = Object.hasOwn(HOOK_SUPPORT, id) ? HOOK_SUPPORT[id] : undefined;
-      const unrecorded = Object.entries(table ?? {}).filter(([point, support]) => support.state === SupportState.Supported && !recorded.has(point)).map(([point]) => point);
+      const unrecorded = Object.entries(driver.hooks ?? {}).filter(([point, support]) => support.state === SupportState.Supported && !recorded.has(point)).map(([point]) => point);
       expect(unrecorded).toEqual([]);
     });
   }

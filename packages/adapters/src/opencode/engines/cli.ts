@@ -96,7 +96,7 @@ function opencodeParts(configDir: string | null): CliEngineParts<"opencode"> {
         message: EngineMessage.Unsupported,
         capability: EngineCapability.Standalone,
         engine: Engine.Cli,
-        why: EngineMessage.StandaloneMissing,
+        why: OpenCodeMessage.StandaloneMissing,
       });
     },
   };

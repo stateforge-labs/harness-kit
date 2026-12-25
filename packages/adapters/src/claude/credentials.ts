@@ -6,7 +6,17 @@ import { fail, ok, type Result } from "../core/result.ts";
 import { EnvVar } from "../env.ts";
 import { ClaudeCloudEnv } from "./constants.ts";
 import { claudePolicyNotice } from "./policy-notice.ts";
-import { CLAUDE_CREDENTIAL_VARS } from "../core/credential-vars.ts";
+
+export const CLAUDE_CREDENTIAL_VARS: readonly string[] = [
+  EnvVar.AnthropicApiKey,
+  EnvVar.AnthropicAuthToken,
+  EnvVar.AnthropicBaseUrl,
+  EnvVar.ClaudeCodeOauthToken,
+  EnvVar.ClaudeCodeOauthTokenFd,
+  EnvVar.ClaudeCodeUseBedrock,
+  EnvVar.ClaudeCodeUseVertex,
+  EnvVar.ClaudeCodeUseFoundry,
+];
 
 const CLAUDE_MODES: readonly string[] = [CredentialMode.ApiKey, CredentialMode.LoginStore, CredentialMode.Token, CredentialMode.Cloud];
 
@@ -106,4 +116,3 @@ export function credentialFromClaude(spec: unknown): Result<ClaudeCredential, Ru
   return credentialFromSpec<"claude">(CLAUDE_MODES, claudeCredentialOf, spec);
 }
 
-export { CLAUDE_CREDENTIAL_VARS };

@@ -1,8 +1,7 @@
-import type { HarnessId } from "@stateforge-labs/harness-hooks";
 import type { Measured, Suggested } from "./evidence.ts";
 
 export interface Profile {
-  readonly id: HarnessId;
+  readonly id: string;
   readonly binary: string;
   readonly nestedEnv: Measured<readonly string[]>;
   readonly model: { readonly syntax: Measured<string> };

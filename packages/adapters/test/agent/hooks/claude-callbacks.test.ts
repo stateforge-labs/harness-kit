@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ClaudeHook, FaultSkip, Kind, Pipeline, adapters, handle } from "@stateforge-labs/harness-hooks";
 import { HookPoint } from "../../../src/agent/constants.ts";
-import { claudeHookCallbacks, type ClaudeHookOption, type HookCallbackBody } from "../../../src/agent/hooks/index.ts";
+import { claudeHookCallbacks, type ClaudeHookOption, type HookCallbackBody } from "../../../src/claude/hooks/index.ts";
 import {
   ALLOWED_TOOLS,
   DENY,

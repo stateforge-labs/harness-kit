@@ -3,7 +3,7 @@ import { Pipeline, toolAllowlist } from "@stateforge-labs/harness-hooks";
 import type { AgentRunInput } from "../../../src/agent/engine.ts";
 import type { AgentEngineImpl } from "../../../src/agent/engine.ts";
 import type { AgentOptions } from "../../../src/agent/types.ts";
-import { claudeHookCallbacks } from "../../../src/agent/hooks/index.ts";
+import { claudeHookCallbacks } from "../../../src/claude/hooks/index.ts";
 import { claudeSdkEngine } from "../../../src/claude/engines/sdk.ts";
 import { TOOLS_OFF } from "../../../src/core/policy.ts";
 import { secret } from "../../../src/core/secret.ts";

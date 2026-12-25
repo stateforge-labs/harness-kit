@@ -1,14 +1,11 @@
 import { type Capabilities, Engine } from "../core/capability.ts";
-import { resolveTools } from "../core/policy.ts";
-import type { ResolvedOptions } from "../core/raw-run.ts";
 import { measuredValue } from "../core/evidence.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection } from "../core/inspect.ts";
 import { fail, type Result } from "../core/result.ts";
-import { ambientOf } from "./ambient.ts";
 import type { Availability, ProbeIo } from "./create-runtime.ts";
-import { AvailabilityReason, DirKind, PLACEHOLDER_OUT_FILE, PLACEHOLDER_RUN_ID, PROMPT_PROBE_CWD, PROMPT_PROBE_TEXT, RuntimeLabel } from "./constants.ts";
+import { AvailabilityReason, DirKind, RuntimeLabel } from "./constants.ts";
 import type { RuntimeContext } from "./context.ts";
 import { dropDir } from "./dirs.ts";
 import { probeEnv } from "./env-plan.ts";
@@ -18,6 +15,7 @@ import { sweepDirs } from "./isolation.ts";
 import { versionOf, type ProbeScope } from "./probe.ts";
 import type { Drivers, HarnessDriver } from "./port.ts";
 import { locateBinary } from "./binary.ts";
+import { promptLimitOfDriver } from "./prompt-limit.ts";
 
 const noop = (): void => {};
 
@@ -57,7 +55,7 @@ async function availableOne<H extends string>(ctx: RuntimeContext, drivers: Driv
   if (driver === null) {
     return unlocated(id, AvailabilityReason.UnknownHarness);
   }
-  const env = probeEnv(ctx.source, ambientOf(id), measuredValue(driver.profile.nestedEnv) ?? []);
+  const env = probeEnv(ctx.source, driver.credentials.variables ?? [], measuredValue(driver.profile.nestedEnv) ?? []);
   const located = await settle(() => locateBinary(driver.profile.binary, env, ctx.fs));
   if (!located.ok || located.value === null) {
     return unlocated(id, AvailabilityReason.BinaryMissing);
@@ -135,34 +133,6 @@ export function capabilitiesOf<H extends string>(drivers: Drivers<H>, id: string
   return lookupDriver(drivers, id)?.capabilities ?? null;
 }
 
-const PROBE_OPTIONS: ResolvedOptions = {
-  model: null,
-  effort: null,
-  persist: true,
-  maxArgvBytes: null,
-  cwd: PROMPT_PROBE_CWD,
-  tools: resolveTools(undefined, undefined),
-};
-
 export function promptLimitOf<H extends string>(drivers: Drivers<H>, id: string, engine: Engine): number | null {
-  const driver = lookupDriver(drivers, id);
-  const impl = engine === Engine.Sdk ? driver?.run.sdk : driver?.run.cli;
-  const mode = driver?.credentials.modes[0];
-  if (driver === null || impl === undefined || mode === undefined) {
-    return null;
-  }
-  const described = captureThrow(() =>
-    impl.describe?.({
-      options: PROBE_OPTIONS,
-      credential: { mode } as never,
-      instructions: PROMPT_PROBE_TEXT,
-      input: PROMPT_PROBE_TEXT,
-      outFile: PLACEHOLDER_OUT_FILE,
-      runId: PLACEHOLDER_RUN_ID,
-    }),
-  );
-  if (!described.ok || described.value === undefined || !described.value.ok || described.value.value.engine !== Engine.Cli) {
-    return null;
-  }
-  return described.value.value.args.some((arg) => arg.includes(PROMPT_PROBE_TEXT)) ? measuredValue(driver.profile.limits.maxArgBytes) : null;
+  return promptLimitOfDriver(lookupDriver(drivers, id), engine);
 }

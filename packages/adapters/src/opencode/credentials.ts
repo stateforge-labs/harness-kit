@@ -5,7 +5,15 @@ import { CredentialReason, CredentialUnsupportedReason, type RunFailure } from "
 import { fail, ok, type Result } from "../core/result.ts";
 import { EnvVar } from "../env.ts";
 import { OpenCodeProviderEnv } from "./constants.ts";
-import { OPENCODE_CREDENTIAL_VARS } from "../core/credential-vars.ts";
+
+export const OPENCODE_CREDENTIAL_VARS: readonly string[] = [
+  EnvVar.AnthropicApiKey,
+  EnvVar.OpenAiApiKey,
+  EnvVar.AzureOpenAiApiKey,
+  EnvVar.OpenCodeApiKey,
+  EnvVar.AwsBearerTokenBedrock,
+  EnvVar.OpenCodeConfigContent,
+];
 
 const OPENCODE_MODES: readonly string[] = [CredentialMode.ApiKey, CredentialMode.LoginStore];
 
@@ -85,4 +93,3 @@ export function credentialFromOpencode(spec: unknown): Result<OpenCodeCredential
   return credentialFromSpec<"opencode">(OPENCODE_MODES, openCodeCredentialOf, spec);
 }
 
-export { OPENCODE_CREDENTIAL_VARS };

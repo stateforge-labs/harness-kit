@@ -1,5 +1,5 @@
 import { ClaudeHook, adapters, handle, Harness, mergeReplies, type Handled, type HarnessAdapter } from "@stateforge-labs/harness-hooks";
-import type { HookTarget } from "../types.ts";
+import type { HookTarget } from "../../agent/types.ts";
 import { HookBrokenError } from "./broken.ts";
 import { BLOCKING_EVENTS, BROKEN_DENY, GATE_EVENTS, HookFailureMode } from "./constants.ts";
 import { observe, observeBroken, observeStopCheck, type HookObserver } from "./observer.ts";

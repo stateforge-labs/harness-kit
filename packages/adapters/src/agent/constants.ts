@@ -1,5 +1,4 @@
-import { Harness } from "@stateforge-labs/harness-hooks";
-import { emulated, supported, unmeasuredSupport, type Support } from "../core/capability.ts";
+import { unmeasuredSupport, unsupported, UnsupportedReason, type Support } from "../core/capability.ts";
 
 export const AgentEventKind = { Recovered: "recovered" } as const;
 
@@ -89,9 +88,7 @@ export const AgentLabel = {
   Run: "agent run",
 } as const;
 
-const CLAUDE_SESSION_START_HOW = "the SDK never fires SessionStart; the first prompt-submit carries the session context";
-
-function allPoints(support: Support): Readonly<Record<HookPoint, Support>> {
+export function allHookPoints(support: Support): Readonly<Record<HookPoint, Support>> {
   return {
     [HookPoint.PreTool]: support,
     [HookPoint.PostTool]: support,
@@ -101,12 +98,8 @@ function allPoints(support: Support): Readonly<Record<HookPoint, Support>> {
   };
 }
 
-const HOOKS_UNMEASURED = unmeasuredSupport("have this harness's hook points been measured under its SDK?");
+/** For a harness with hooks that nobody has measured yet. */
+export const HOOK_SUPPORT_UNKNOWN: Readonly<Record<HookPoint, Support>> = allHookPoints(unmeasuredSupport("have this harness's hook points been measured under its SDK?"));
 
-export const HOOK_SUPPORT_UNKNOWN: Readonly<Record<HookPoint, Support>> = allPoints(HOOKS_UNMEASURED);
-
-export const HOOK_SUPPORT: Readonly<Record<string, Readonly<Record<HookPoint, Support>>>> = {
-  [Harness.Claude]: { ...allPoints(supported), [HookPoint.SessionStart]: emulated(CLAUDE_SESSION_START_HOW) },
-  [Harness.Codex]: HOOK_SUPPORT_UNKNOWN,
-  [Harness.OpenCode]: HOOK_SUPPORT_UNKNOWN,
-};
+/** For a driver that declares no hooks: a run that asks for them is refused. */
+export const HOOK_SUPPORT_NONE: Readonly<Record<HookPoint, Support>> = allHookPoints(unsupported(UnsupportedReason.HarnessLimit));

@@ -1,5 +1,6 @@
 import { CodexTool } from "@stateforge-labs/harness-hooks";
 import { CodexUse, ToolClass, ToolField, type CodexUseKind } from "../constants.ts";
+import type { ToolFacts } from "../core/harness-facts.ts";
 import { obj, str } from "../core/rows.ts";
 
 export interface CodexToolUse {
@@ -85,3 +86,5 @@ export function parseCodexToolCall(name: string, rawArgs: unknown): readonly Cod
   }
   return [{ tool: CodexUse.Other }];
 }
+
+export const CODEX_TOOLS: ToolFacts = { classOf: codexToolClass, targetOf: codexToolTarget };

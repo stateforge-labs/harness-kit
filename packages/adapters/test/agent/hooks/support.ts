@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Kind, Pipeline, once, stopGuard, toolAllowlist, type HookContext, type Middleware, type NeutralKind } from "@stateforge-labs/harness-hooks";
 import type { HookPoint } from "../../../src/agent/constants.ts";
-import type { HookObserver } from "../../../src/agent/hooks/index.ts";
+import type { HookObserver } from "../../../src/claude/hooks/index.ts";
 
 export const SESSION_CONTEXT = "session context from the consumer";
 export const DENY = { reason: "tool not allowed", hint: "use Read" };

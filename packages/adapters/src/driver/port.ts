@@ -1,5 +1,5 @@
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
-import type { Capabilities, Engine } from "../core/capability.ts";
+import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
 import type { RunFailure } from "../core/failure.ts";
@@ -12,6 +12,7 @@ import type { JsonValue } from "../core/json.ts";
 import type { SessionId } from "../core/session.ts";
 import type { ArgvCarry } from "../core/engine-constants.ts";
 import type { ResolvedOptions } from "../core/raw-run.ts";
+import type { HookPoint } from "../agent/constants.ts";
 import type { AgentEngineImpl } from "../agent/engine.ts";
 import type { EngineImpl } from "./engine.ts";
 
@@ -87,9 +88,17 @@ export interface RunFacet<I extends string> {
 export interface CredentialFacet<I extends string> {
   readonly modes: readonly string[];
   readonly from: (spec: CredentialSpec) => Result<CredentialOf<I>, RunFailure>;
+  readonly variables?: readonly string[];
   readonly plan: (input: CredentialPlanInput<I>) => Result<CredentialPlan, RunFailure>;
   readonly policyNotice: (mode: string) => PolicyNotice | null;
   readonly inspect: (io: InspectIo) => Promise<Result<CredentialInspection, RunFailure>>;
+}
+
+/** What a harness may say about one planned run, from the facts its credential and tools give. */
+export interface PlanNotesInput {
+  readonly mode: string;
+  readonly settings: string;
+  readonly injected: readonly string[];
 }
 
 export interface HarnessDriver<I extends string = HarnessId> {
@@ -98,4 +107,6 @@ export interface HarnessDriver<I extends string = HarnessId> {
   readonly capabilities: Capabilities;
   readonly credentials: CredentialFacet<I>;
   readonly run: RunFacet<I>;
+  readonly hooks?: Readonly<Record<HookPoint, Support>>;
+  planNotes?(input: PlanNotesInput): readonly string[];
 }

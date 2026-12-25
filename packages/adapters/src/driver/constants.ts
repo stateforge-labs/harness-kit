@@ -68,9 +68,6 @@ export type OpenFlag = (typeof OpenFlag)[keyof typeof OpenFlag];
 
 export const PlanNote = {
   ArgvExposure: "argv-readable-by-same-user",
-  ClaudeSettingsMayOverride: "claude-user-settings-may-override-credentials",
-  ClaudeApiKeyHelperUnmeasured: "claude-apikeyhelper-interaction-unmeasured",
-  OpencodeInjectionUnmeasured: "opencode-credential-injection-unmeasured",
   EnvBytesNotCounted: "environment-bytes-counted-at-run-only",
 } as const;
 

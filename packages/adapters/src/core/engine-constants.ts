@@ -17,7 +17,6 @@ export const EngineMessage = {
   QuietUnmeasured: "the quiet environment of this harness is unmeasured",
   EffortUnmeasured: "effort.accepted is unmeasured for this harness",
   EffortRejected: "the effort value is not in the measured accepted list",
-  StandaloneMissing: "this opencode build does not offer --standalone",
   ArgvTooLarge: "the argument vector exceeds the platform budget",
   ArgTooLarge: "one argument exceeds the platform per-argument limit",
   EnvTooLarge: "the argument vector and environment exceed the platform budget",

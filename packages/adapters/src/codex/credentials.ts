@@ -4,7 +4,8 @@ import { credentialFromSpec, isCredentialSpec, notSpecFailure } from "../core/cr
 import { CredentialUnsupportedReason, type RunFailure } from "../core/failure.ts";
 import { fail, ok, type Result } from "../core/result.ts";
 import { EnvVar } from "../env.ts";
-import { CODEX_CREDENTIAL_VARS } from "../core/credential-vars.ts";
+
+export const CODEX_CREDENTIAL_VARS: readonly string[] = [EnvVar.OpenAiApiKey, EnvVar.CodexApiKey];
 
 const CODEX_MODES: readonly string[] = [CredentialMode.ApiKey, CredentialMode.LoginStore];
 
@@ -49,4 +50,3 @@ export function credentialFromCodex(spec: unknown): Result<CodexCredential, RunF
   return credentialFromSpec<"codex">(CODEX_MODES, codexCredentialOf, spec);
 }
 
-export { CODEX_CREDENTIAL_VARS };

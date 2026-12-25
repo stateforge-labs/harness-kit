@@ -1,5 +1,5 @@
 import { ClaudeHook, Kind, type Deny, type NeutralKind } from "@stateforge-labs/harness-hooks";
-import { HookPoint } from "../constants.ts";
+import { HookPoint } from "../../agent/constants.ts";
 
 export const SESSION_START_SOURCE = "startup";
 

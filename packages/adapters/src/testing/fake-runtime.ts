@@ -1,16 +1,14 @@
-import { Harness, type HarnessId } from "@stateforge-labs/harness-hooks";
-import { CLAUDE_DRIVER } from "../claude/driver.ts";
-import { CODEX_DRIVER } from "../codex/driver.ts";
+import type { HarnessId } from "@stateforge-labs/harness-hooks";
 import { type Capabilities, Engine } from "../core/capability.ts";
 import { type RunFailure, UnavailableReason } from "../core/failure.ts";
 import { NO_USAGE } from "../core/kit.ts";
 import { fail, ok, type Result } from "../core/result.ts";
 import type { CliPlan, HeadlessOptions, Plan, RunEvent, RunOutput, RunRequest } from "../core/run.ts";
 import { closedFailure } from "../driver/finish.ts";
+import { promptLimitOfDriver } from "../driver/prompt-limit.ts";
+import { builtinDrivers } from "../drivers.ts";
 import type { HeadlessHandle } from "../driver/handle.ts";
-import { measuredValue } from "../core/evidence.ts";
-import type { Drivers } from "../driver/port.ts";
-import { OPENCODE_DRIVER } from "../opencode/driver.ts";
+import type { HarnessDriver } from "../driver/port.ts";
 
 /** Scripted outputs or failures per harness id, consumed in order. */
 export interface FakeScripts {
@@ -52,17 +50,7 @@ const FAKE = {
   CredentialMode: "api-key",
 } as const;
 
-const REAL_DRIVERS: Drivers<HarnessId> = {
-  [Harness.Claude]: CLAUDE_DRIVER,
-  [Harness.Codex]: CODEX_DRIVER,
-  [Harness.OpenCode]: OPENCODE_DRIVER,
-};
-
-const ARGV_PROMPT_HARNESSES: readonly string[] = [Harness.Claude];
-
-function realPromptLimit(id: HarnessId, engine: Engine): number | null {
-  return engine === Engine.Cli && ARGV_PROMPT_HARNESSES.includes(id) ? measuredValue(REAL_DRIVERS[id].profile.limits.maxArgBytes) : null;
-}
+const REAL_DRIVERS = builtinDrivers() as unknown as Readonly<Record<string, HarnessDriver<string> | undefined>>;
 
 function isFailure(item: RunOutput | RunFailure): item is RunFailure {
   return Object.hasOwn(item, FAKE.KindField);
@@ -189,7 +177,7 @@ export function fakeRuntime(config: FakeRuntimeOptions): FakeRuntime {
     calls,
     promptLimit: (id, engine = Engine.Cli) => {
       const given = config.promptLimits;
-      return given !== undefined && Object.hasOwn(given, id) ? (given[id] ?? null) : realPromptLimit(id, engine);
+      return given !== undefined && Object.hasOwn(given, id) ? (given[id] ?? null) : promptLimitOfDriver(REAL_DRIVERS[id] ?? null, engine);
     },
     capabilities: (id) => config.capabilities?.[id] ?? (REAL_DRIVERS[id]?.capabilities ?? null),
   };

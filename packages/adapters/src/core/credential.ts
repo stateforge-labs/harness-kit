@@ -36,7 +36,7 @@ export interface PolicyQuote {
 }
 
 export interface PolicyNotice {
-  readonly harness: "claude";
+  readonly harness: string;
   readonly mode: "login-store" | "token";
   readonly quotes: readonly PolicyQuote[];
   readonly retrievedAt: string;

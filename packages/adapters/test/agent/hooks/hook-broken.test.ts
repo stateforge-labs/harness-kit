@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ClaudeHook, FaultSkip, Kind, Pipeline, type Middleware, type NeutralKind, type NeutralReply } from "@stateforge-labs/harness-hooks";
-import { claudeHookCallbacks } from "../../../src/agent/hooks/index.ts";
+import { claudeHookCallbacks } from "../../../src/claude/hooks/index.ts";
 import type { AgentEvent, AgentOptions } from "../../../src/agent/types.ts";
 import { claudeSdkEngine, type ClaudeQueryOptions } from "../../../src/claude/engines/sdk.ts";
 import { RUN_FAILURE_KINDS } from "../../../src/core/failure.ts";

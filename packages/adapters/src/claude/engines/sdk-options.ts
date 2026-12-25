@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import type { AgentRunInput } from "../../agent/engine.ts";
-import type { ClaudeHookOption, HookObserver } from "../../agent/hooks/index.ts";
+import type { ClaudeHookOption, HookObserver } from "../hooks/index.ts";
 import type { StoreEntry, StoreKey, TranscriptStore } from "../../agent/types.ts";
 import type { RunFailure } from "../../core/failure.ts";
 import { measuredValue } from "../../core/evidence.ts";

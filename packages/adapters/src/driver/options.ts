@@ -1,11 +1,10 @@
-import { Harness } from "@stateforge-labs/harness-hooks";
 import { CapabilityName, type Capabilities, ENGINE_CAPABILITY, Engine, isUsable, supportWhy, UnsupportedReason } from "../core/capability.ts";
-import { CredentialMode, presentNames, type CredentialPlan, unsupportedFailure } from "../core/credential-plan.ts";
+import { presentNames, type CredentialPlan, unsupportedFailure } from "../core/credential-plan.ts";
 import { EngineMessage } from "../core/engine-constants.ts";
 import { MeasuredState, measuredValue } from "../core/evidence.ts";
 import { CredentialUnsupportedReason, type RunFailure } from "../core/failure.ts";
 import { gatesFor } from "../core/kit.ts";
-import { type ConfinementCell, confine, EnvKind, ToolSetting } from "../core/policy.ts";
+import { type ConfinementCell, confine, EnvKind } from "../core/policy.ts";
 import { fail, ok, type Result } from "../core/result.ts";
 import type { HeadlessOptions, Limits, Plan, RunRequest } from "../core/run.ts";
 import type { EnvSource } from "../env.ts";
@@ -47,23 +46,9 @@ function byteLength(text: string | null): number {
   return text === null ? 0 : new TextEncoder().encode(text).byteLength;
 }
 
-function userSettingsOpen(harness: string, mode: string, settings: string): boolean {
-  return harness === Harness.Claude && settings !== ToolSetting.None && (mode === CredentialMode.ApiKey || mode === CredentialMode.Cloud);
-}
-
-function planNotes(harness: string, mode: string, settings: string, argvCarries: readonly string[], injected: readonly string[]): string[] {
-  const notes: string[] = [];
-  if (argvCarries.length > 0) {
-    notes.push(PlanNote.ArgvExposure);
-  }
-  if (userSettingsOpen(harness, mode, settings)) {
-    notes.push(PlanNote.ClaudeSettingsMayOverride, PlanNote.ClaudeApiKeyHelperUnmeasured);
-  }
-  if (harness === Harness.OpenCode && injected.length > 0) {
-    notes.push(PlanNote.OpencodeInjectionUnmeasured);
-  }
-  notes.push(PlanNote.EnvBytesNotCounted);
-  return notes;
+function planNotes(argvCarries: readonly string[], harnessNotes: readonly string[]): string[] {
+  const argv = argvCarries.length > 0 ? [PlanNote.ArgvExposure] : [];
+  return [...argv, ...harnessNotes, PlanNote.EnvBytesNotCounted];
 }
 
 function engineFor<I extends string>(driver: HarnessDriver<I>, wanted: Engine): Result<EngineImpl<I>, RunFailure> {
@@ -194,7 +179,7 @@ export function prepare<I extends string>(deps: PrepareDeps<I>): Result<Prepared
     },
     cwd: { kind: m.privateCwd === null ? ("given" as const) : ("private" as const), retain: m.privateCwd },
     confinement: confinement.value,
-    notes: planNotes(driver.id, credentialPlan.value.mode, m.tools.settings, argvCarries, injected),
+    notes: planNotes(argvCarries, driver.planNotes?.({ mode: credentialPlan.value.mode, settings: m.tools.settings, injected }) ?? []),
   };
   const plan: Plan =
     description.engine === Engine.Cli

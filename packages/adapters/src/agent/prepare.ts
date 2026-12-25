@@ -14,7 +14,7 @@ import { captureThrow } from "../driver/execute.ts";
 import type { HarnessDriver } from "../driver/port.ts";
 import { EnvVar } from "../env.ts";
 import type { Secret } from "../core/secret.ts";
-import { AGENT_MODE, BEARER_SLOT, AgentField, AgentMessage, AgentWhy, HOOK_SUPPORT, HOOK_SUPPORT_UNKNOWN, HookPoint, NO_SOURCE } from "./constants.ts";
+import { AGENT_MODE, BEARER_SLOT, AgentField, AgentMessage, AgentWhy, HOOK_SUPPORT_NONE, HookPoint, NO_SOURCE } from "./constants.ts";
 import type { AgentEngineImpl } from "./engine.ts";
 import type { Agent, AgentOptions, AgentStart } from "./types.ts";
 
@@ -157,8 +157,8 @@ export function capabilitiesOf<I extends string>(driver: HarnessDriver<I>): Agen
   return out;
 }
 
-export function hooksOf(id: string): Agent["hooks"] {
-  return Object.hasOwn(HOOK_SUPPORT, id) ? (HOOK_SUPPORT[id] ?? HOOK_SUPPORT_UNKNOWN) : HOOK_SUPPORT_UNKNOWN;
+export function hooksOf<I extends string>(driver: HarnessDriver<I>): Agent["hooks"] {
+  return driver.hooks ?? HOOK_SUPPORT_NONE;
 }
 
 function closedPolicy(options: AgentOptions): EnvPolicy {
@@ -226,7 +226,7 @@ function prepareChecked<I extends string>(deps: PrepareDeps<I>, engine: AgentEng
     redact: redactor(child.value.secrets),
     strict: tools.strict,
     capabilities: capabilitiesOf(driver),
-    hooks: hooksOf(driver.id),
+    hooks: hooksOf(driver),
   });
 }
 

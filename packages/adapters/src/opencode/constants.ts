@@ -203,6 +203,7 @@ export const OpenCodeEnvName = {
 export const OPENCODE_ENV_ON = "1";
 
 export const OpenCodeMessage = {
+  StandaloneMissing: "this opencode build does not offer --standalone",
   Aborted: "the run was aborted",
   ScratchFailed: "a run directory could not be created",
 } as const;
