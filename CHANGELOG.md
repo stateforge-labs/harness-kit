@@ -13,6 +13,8 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added `NeutralReply.ask`: Claude Code `PreToolUse` answers `permissionDecision: "ask"`. Other harnesses ignore it. A deny wins over an ask.
 - Added to the shim: `HOOK_HEADERS_HELPER` runs a command with the contract of Claude Code's MCP `headersHelper`, caches its headers on disk until the token's `exp`, and fails open. `HOOK_SHIM_ENV_HEADERS` sends set env vars as `x-hook-<claim>` headers.
 - **Breaking:** the `Admit` function type now returns `{ refused: Response } | { refused: null; identity? }` instead of `Response | null`.
+- Added `HandleOptions.strict`: a gate event (`pre-tool`, `permission-request`) with no sound answer gets the given deny, also when a layer given no `onFault` of its own fails. `Handled` gains `unanswered` (`UnansweredReason`), which also reports a `Stop` check that broke. Off by default.
+- Added an optional second argument to `Pipeline.run` (`RunOptions`, with a `FaultResolver`).
 
 ### `@stateforge-labs/harness-hooks-server` (private)
 

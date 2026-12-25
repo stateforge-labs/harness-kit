@@ -12,6 +12,8 @@ export {
   onKinds,
   policyLayer,
   type FaultMode,
+  type FaultResolver,
+  type RunOptions,
   type Claims,
   type HookContext,
   type Identity,
@@ -22,6 +24,7 @@ export {
 } from "./core/pipeline.ts";
 export type { Common, Decoded, HarnessAdapter } from "./port.ts";
 export { handle, type HandleOptions, type Handled } from "./handle.ts";
+export { UnansweredReason } from "./core/constants.ts";
 export { adapters } from "./adapters/index.ts";
 export { opencodePluginPath, schemasDir, shimPath } from "./paths.ts";
 export { renderCurlShim, parseCurlVersion, curlSupports, pickCurlTokenSource, renderCurlTokenFile, type CurlShimOptions } from "../clients/shim/curl-shim.ts";

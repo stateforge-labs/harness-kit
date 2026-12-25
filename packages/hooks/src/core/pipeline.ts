@@ -63,11 +63,21 @@ export interface LayerOptions {
   onFault?: FaultMode;
 }
 
+/** Picks what one fault of a layer does. `chosen` is the mode its author gave to `use`, or null when they gave none. */
+export type FaultResolver = (chosen: FaultMode | null) => FaultMode;
+
+export interface RunOptions {
+  /** Without it, a fault does what the author chose, and a layer with no choice is skipped. */
+  resolveFault?: FaultResolver;
+}
+
 interface Layer {
   fn: Middleware;
   timeoutMs: number;
-  onFault: FaultMode;
+  onFault: FaultMode | null;
 }
+
+const asChosen: FaultResolver = (chosen) => chosen ?? FaultSkip;
 
 export class Pipeline {
   readonly #layers: Layer[] = [];
@@ -88,12 +98,12 @@ export class Pipeline {
       if (o.onFault !== undefined && o.onFault !== FaultSkip && !(typeof o.onFault === "object" && typeof o.onFault.deny?.reason === "string")) {
         throw new TypeError(`use(): onFault must be "${FaultSkip}" or { deny: { reason, hint? } }`);
       }
-      this.#layers.push({ fn: args[0] as Middleware, timeoutMs: o.timeoutMs ?? this.#timeoutMs, onFault: o.onFault ?? FaultSkip });
+      this.#layers.push({ fn: args[0] as Middleware, timeoutMs: o.timeoutMs ?? this.#timeoutMs, onFault: o.onFault ?? null });
       return this;
     }
     for (const fn of args) {
       if (typeof fn !== "function") throw new TypeError("use(): a layer must be a function; options go as use(layer, options)");
-      this.#layers.push({ fn: fn as Middleware, timeoutMs: this.#timeoutMs, onFault: FaultSkip });
+      this.#layers.push({ fn: fn as Middleware, timeoutMs: this.#timeoutMs, onFault: null });
     }
     return this;
   }
@@ -103,15 +113,15 @@ export class Pipeline {
   }
 
   get failClosed(): Deny | undefined {
-    for (const l of this.#layers) if (l.onFault !== FaultSkip) return l.onFault.deny;
+    for (const l of this.#layers) if (l.onFault !== null && l.onFault !== FaultSkip) return l.onFault.deny;
     return undefined;
   }
 
-  run(ctx: HookContext): Promise<NeutralReply> {
-    return this.#dispatch(0, ctx);
+  run(ctx: HookContext, options: RunOptions = {}): Promise<NeutralReply> {
+    return this.#dispatch(0, ctx, options.resolveFault ?? asChosen);
   }
 
-  #dispatch(index: number, ctx: HookContext): Promise<NeutralReply> {
+  #dispatch(index: number, ctx: HookContext, resolveFault: FaultResolver): Promise<NeutralReply> {
     const layer = this.#layers[index];
     if (!layer) return Promise.resolve({});
     const name = layer.fn.name || `layer ${index}`;
@@ -135,7 +145,7 @@ export class Pipeline {
       };
       const fault = (message: string) => {
         if (settled) return;
-        const mode = layer.onFault;
+        const mode = resolveFault(layer.onFault);
         this.#fault(`middleware ${name} ${message}; ${mode === FaultSkip ? "skipped" : "denied"}`);
         finish(mode === FaultSkip ? next() : keepDeny({ deny: mode.deny }));
       };
@@ -147,7 +157,7 @@ export class Pipeline {
         if (!below) {
           clearTimeout(timer);
           remaining -= performance.now() - startedAt;
-          below = this.#dispatch(index + 1, override ?? ctx);
+          below = this.#dispatch(index + 1, override ?? ctx, resolveFault);
           void below.then(() => {
             if (!settled) arm();
           });
