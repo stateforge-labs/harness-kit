@@ -27,7 +27,8 @@
     "status": {
       "type": "string",
       "enum": [
-        "completed"
+        "completed",
+        "error"
       ]
     },
     "result": {
@@ -41,8 +42,19 @@
         "metadata": {}
       },
       "required": [
-        "output",
         "content"
+      ],
+      "additionalProperties": {}
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
       ],
       "additionalProperties": {}
     }
@@ -56,8 +68,7 @@
     "messageID",
     "tool",
     "input",
-    "status",
-    "result"
+    "status"
   ],
   "additionalProperties": {}
 }

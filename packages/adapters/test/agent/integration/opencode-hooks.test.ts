@@ -17,8 +17,10 @@ const on =
 
 const pipelineOf = (...layers: readonly Middleware[]): Pipeline => layers.reduce((pipeline, layer) => pipeline.use(layer), new Pipeline());
 
-async function ran(pipeline: Pipeline, scripts = [messagesToolUseStream(TOOL, {}), messagesTextStream("done")]) {
-  const server = await mcpServer({});
+const COUNT_AND_STOP = [messagesToolUseStream(TOOL, {}), messagesTextStream("done")];
+
+async function ran(pipeline: Pipeline, scripts = COUNT_AND_STOP, setup: Parameters<typeof mcpServer>[0] = {}) {
+  const server = await mcpServer(setup);
   servers.push(server);
   const endpoint: McpEndpoint = { name: "counter", url: server.url, bearer: null, allow: [] };
   const run = await started({ scripts, mcp: [endpoint], start: { hooks: { pipeline } } });
@@ -41,6 +43,23 @@ describe.skipIf(!HAS_OPENCODE)("hooks with the real OpenCode library, which AGEN
     expect(said(run, 1)).toContain("not today");
     expect(said(run, 1)).toContain('"is_error":true');
     expect(run.events.filter((event) => event.kind === "refused")).toMatchObject([{ source: "hook", tool: "count", server: "counter" }]);
+  });
+
+  test("a call that the server says failed is heard as a failure with its text, a denied one is not", async () => {
+    const heard: unknown[] = [];
+    const record: Middleware = (ctx, next) => (ctx.event.tool && heard.push([ctx.event.kind, ctx.raw["error"] ?? null]), next());
+    const failing = { result: () => ({ isError: true, content: [{ type: "text", text: "the index is gone" }] }) };
+    const run = await ran(pipelineOf(record, on(Kind.PostToolFailure, () => ({ context: "CTX-FAILED" }))), COUNT_AND_STOP, failing);
+    expect(heard).toEqual([
+      [Kind.PreTool, null],
+      [Kind.PostToolFailure, "the index is gone"],
+    ]);
+    expect(said(run, 1)).toContain("CTX-FAILED");
+    expect(said(run, 1)).toContain('"is_error":true');
+
+    heard.length = 0;
+    await ran(pipelineOf(record, on(Kind.PreTool, () => ({ deny: { reason: "not today" } }))), COUNT_AND_STOP, failing);
+    expect(heard).toEqual([[Kind.PreTool, null]]);
   });
 
   test("the context of the prompt and of a tool reaches the model", async () => {

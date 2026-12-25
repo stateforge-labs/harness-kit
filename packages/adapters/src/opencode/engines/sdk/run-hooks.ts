@@ -5,7 +5,9 @@ import { BROKEN_DENY } from "../../../agent/hook-verdict.ts";
 import { neutralAdapter } from "../../../agent/neutral-adapter.ts";
 import type { RunTools } from "../../../agent/tool-names.ts";
 import { HookEvent, HookValue } from "./hook-constants.ts";
+import { Part } from "./constants.ts";
 import type { AnswerPart } from "./protocol.ts";
+import type { ToolAnswer } from "./tool-host.ts";
 
 export interface HookCall {
   readonly name: string;
@@ -27,7 +29,7 @@ export interface StopVerdict {
 export interface RunHooks {
   opening(prompt: string): Promise<string>;
   beforeTool(call: HookCall): Promise<Gate>;
-  afterTool(call: HookCall, content: readonly AnswerPart[]): Promise<string | null>;
+  afterTool(call: HookCall, answered: ToolAnswer): Promise<string | null>;
   stop(): Promise<StopVerdict>;
 }
 
@@ -44,6 +46,14 @@ export const labelled = (context: string): string => `${HookValue.ContextLabel}$
 function joined(contexts: readonly (string | undefined)[]): string | null {
   const said = contexts.filter((context): context is string => context !== undefined && context !== "");
   return said.length === 0 ? null : said.join(HookValue.ContextGap);
+}
+
+function outcomeOf({ ok, content }: ToolAnswer) {
+  if (ok) {
+    return { status: HookValue.Completed, result: { output: content, content, metadata: {} } };
+  }
+  const message = content.flatMap((part) => (part.type === Part.Text ? [part.text] : [])).join(HookValue.ErrorGap);
+  return { status: HookValue.Failed, error: { message } };
 }
 
 export function runHooks(parts: RunHooksParts): RunHooks {
@@ -82,8 +92,8 @@ export function runHooks(parts: RunHooksParts): RunHooks {
       await observe({ ...handled, reply: { ...handled.reply, ...(deny === undefined ? {} : { deny }) } }, call.callId, parts.observer);
       return { refused: deny === undefined ? null : denyText(deny), context: handled.reply.context ?? null };
     },
-    async afterTool(call, content) {
-      const context = await contextOf(HookEvent.AfterTool, { ...toolPayload(call), status: HookValue.Completed, result: { output: content, content, metadata: {} } });
+    async afterTool(call, answered) {
+      const context = await contextOf(HookEvent.AfterTool, { ...toolPayload(call), ...outcomeOf(answered) });
       return context ?? null;
     },
     async stop() {

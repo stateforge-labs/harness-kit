@@ -20,5 +20,5 @@ and `session_id` (a copy of OpenCode's `sessionID`). The file name is the event 
 | session.execution.succeeded |  |  |
 | session.experimental.idle | `background` |  |
 | session.prompt | `messageID`, `delivery`, `prompt` |  |
-| tool.execute.after | `agent`, `id`, `messageID`, `tool`, `input`, `status`, `result` |  |
+| tool.execute.after | `agent`, `id`, `messageID`, `tool`, `input`, `status` | `result`, `error` |
 | tool.execute.before | `agent`, `id`, `messageID`, `tool`, `input` |  |

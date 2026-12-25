@@ -317,7 +317,7 @@ answer it. As with Claude, a `deny` of the prompt or after a tool is not enforce
 | --- | --- | --- |
 | context of session start and prompt | a block beside the prompt | the text of the prompt message, before the prompt, after the label `Hook additional context:` |
 | context before and after a tool | blocks beside the tool result | further text parts inside the tool result, with the same label |
-| a call that failed | the pipeline hears `post-tool-failure` | the pipeline does not hear it |
+| a call whose input does not fit the tool schema | the server answers with an error; the pipeline hears `pre-tool` and `post-tool-failure` | OpenCode answers it itself where it can check the schema; the pipeline hears nothing of the call |
 | a stop check that says `continue` | its reason comes back as hook feedback | its reason is the next user message |
 
 Turns are model calls: a try of the same message is no new turn, a compaction is none, and what OpenCode sends on its own (after an

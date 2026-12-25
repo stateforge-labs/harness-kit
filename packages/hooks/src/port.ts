@@ -8,6 +8,8 @@ export interface Decoded {
   missing: string[];
   wrong_type: string[];
   meta: Record<string, MetaValue>;
+  /** What the layers read as `raw`, when the adapter has to restate the payload; absent means the payload as it came. */
+  payload?: Record<string, unknown>;
 }
 
 export interface Common {

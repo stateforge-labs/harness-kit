@@ -91,7 +91,7 @@ export function conversation(parts: ConversationParts): Conversation {
       return refusedAnswer(gate.refused);
     }
     const answered = await tools.call(call.name, call.input, signal);
-    const after = hooks === null || !answered.ok || signal.aborted ? null : await hooks.afterTool(call, answered.content);
+    const after = hooks === null || signal.aborted ? null : await hooks.afterTool(call, answered);
     const added = [gate.context, after].flatMap((context): readonly AnswerPart[] => (context === null ? [] : [{ type: Part.Text, text: labelled(context) }]));
     return { ok: answered.ok, content: [...answered.content, ...added] };
   };

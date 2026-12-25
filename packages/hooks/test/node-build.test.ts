@@ -74,7 +74,7 @@ describe("the Node build", () => {
       opencodeSchemas: 15,
       claudePermissionModes: 6,
       codexPermissionModes: 5,
-      opencodeToolStatus: 1,
+      opencodeToolStatus: 2,
       claudeToolInputs: 10,
       anyToolInput: "function",
       checkToolInput: "function",

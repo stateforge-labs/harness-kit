@@ -1,4 +1,4 @@
-import { Harness, type NeutralEvent } from "../../core/event.ts";
+import { Harness, Kind, type NeutralEvent } from "../../core/event.ts";
 import type { OpenCodeAnswer } from "./answer.ts";
 import { OpenCodeHook } from "./names.ts";
 import type { NeutralReply } from "../../core/reply.ts";
@@ -9,6 +9,7 @@ import { handlers } from "./handlers/index.ts";
 import { hasSchema, jsonSchemas, validate } from "./index.ts";
 import { kindOf } from "./neutral.ts";
 import { spawnOf } from "./spawn.ts";
+import { failedPayload } from "./failure.ts";
 import { opencodeRules } from "./rules.ts";
 
 const nameOf = (raw: Record<string, unknown>): string | undefined =>
@@ -32,7 +33,8 @@ export const opencode: HarnessAdapter = {
       const spawn = spawnOf(raw);
       if (spawn) event.spawn = spawn;
     }
-    return { event, known: true, missing: v.missing, wrong_type: v.wrong_type, meta: h.meta(raw) };
+    const decoded = { event, known: true, missing: v.missing, wrong_type: v.wrong_type, meta: h.meta(raw) };
+    return kind === Kind.PostToolFailure ? { ...decoded, payload: failedPayload(raw) } : decoded;
   },
 
   encode(reply: NeutralReply, raw): OpenCodeAnswer {

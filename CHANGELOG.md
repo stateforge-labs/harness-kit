@@ -7,6 +7,8 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 ### `@stateforge-labs/harness-hooks`
 
+- Fixed: a failed OpenCode tool call (`tool.execute.after` with status `error`) is a `post-tool-failure`, no longer a `post-tool`. Its `ctx.raw.error` is the text of the error, as with Claude Code. A status this version does not know is a `post-tool-failure` too and is reported under `wrong_type`. `result.output` is optional, as OpenCode sends it.
+- Added `Decoded.payload`: what the layers read as `raw` when an adapter has to restate the payload.
 - Changed: with `strict`, a deny of a gate event that has no reason of its own (`{ deny: true }`, `{ deny: {} }`) carries the reason of the strict deny.
 - Changed: `ToolRef` also carries `input`, the arguments of the call, and `server`, the MCP server that owns the tool where the caller knows it (`null` from a decoded payload, which keeps the raw name).
 - Changed: `NeutralEvent.harness` also takes the word of an engine written outside the library.

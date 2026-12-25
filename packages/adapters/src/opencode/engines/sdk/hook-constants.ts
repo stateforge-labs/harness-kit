@@ -11,6 +11,8 @@ export const HookValue = {
   Provider: "account",
   Delivery: "steer",
   Completed: "completed",
+  Failed: "error",
+  ErrorGap: "\n",
   MessagePrefix: "prompt-",
   ContextLabel: "Hook additional context: ",
   ContextGap: "\n\n",

@@ -142,11 +142,26 @@ describe("the other hooks, in the parent", () => {
     expect(heard).toEqual(["session-start", "prompt-submit", "pre-tool", "post-tool"]);
   });
 
-  test("a call that failed is not heard after it, as with Claude", async () => {
+  test("a call that failed is heard as a failure with its text, and its context reaches the model", async () => {
+    heard.length = 0;
+    const errors: unknown[] = [];
+    const spy: Middleware = (ctx, next) => (ctx.event.kind === Kind.PostToolFailure && errors.push(ctx.raw["error"]), next());
+    const child = calling();
+    const failed = [
+      { type: "text" as const, text: "failed" },
+      { type: "text" as const, text: "twice" },
+    ];
+    await finished(child, pipelineOf(spy, speaking(Kind.PostTool, "CTX-POST"), speaking(Kind.PostToolFailure, "CTX-FAILED")), countingTools({ ok: false, content: failed }));
+    expect(errors).toEqual(["failed\ntwice"]);
+    expect(heard).toEqual(["post-tool-failure"]);
+    expect(answers(child)).toMatchObject([{ ok: false, content: [{ text: "failed" }, { text: "twice" }, { text: "Hook additional context: CTX-FAILED" }] }]);
+  });
+
+  test("a refused call is not a failed one", async () => {
     heard.length = 0;
     const child = calling();
-    await finished(child, all(), countingTools({ ok: false, content: [{ type: "text", text: "failed" }] }));
-    expect(heard).not.toContain("post-tool");
+    await finished(child, pipelineOf(on(Kind.PreTool, () => ({ deny: { reason: "no" } })), speaking(Kind.PostToolFailure, "CTX-FAILED")), countingTools({ ok: false, content: [] }));
+    expect(heard).toEqual([]);
   });
 
   test("a deny of the prompt is not enforced, as with Claude", async () => {

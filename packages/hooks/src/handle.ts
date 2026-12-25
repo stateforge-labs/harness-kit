@@ -179,7 +179,7 @@ export async function handle(
       const ctx: HookContext = {
         event: decoded.event,
         rules: adapter.rules,
-        raw,
+        raw: decoded.payload ?? raw,
         claims: options.claims ?? {},
         ...(options.identity ? { identity: options.identity } : {}),
       };
