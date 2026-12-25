@@ -5,7 +5,7 @@ import type { Clock } from "../../../src/core/io.ts";
 import { redactor } from "../../../src/core/redact.ts";
 import { ok } from "../../../src/core/result.ts";
 import { secret } from "../../../src/core/secret.ts";
-import type { OpenTools, RunToolHost } from "../../../src/opencode/engines/sdk/tool-host.ts";
+import type { OpenTools, RunToolHost, ToolAnswer } from "../../../src/opencode/engines/sdk/tool-host.ts";
 import { fakeClock } from "../../../src/testing/fake-clock.ts";
 
 export const KEY = `test-key-${randomUUID()}`;
@@ -47,7 +47,7 @@ export interface CountingTools {
 }
 
 /** One tool whose calls are counted, in place of the MCP servers of a run. */
-export function countingTools(answer: { readonly ok: boolean; readonly text: string } = { ok: true, text: "counted" }): CountingTools {
+export function countingTools(answer: ToolAnswer = { ok: true, content: [{ type: "text", text: "counted" }] }): CountingTools {
   const host = (): RunToolHost => ({
     tools: [{ name: TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }],
     runTools: { servers: [{ server: "counter", prefix: "mcp__counter__" }], finishingTool: null },

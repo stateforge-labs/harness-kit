@@ -12,6 +12,7 @@ export const Message = {
   Event: "event",
   Ended: "ended",
   Failed: "failed",
+  CancelCall: "cancel_call",
 } as const;
 
 export const FailedReason = {
@@ -26,6 +27,13 @@ export type FailedReason = (typeof FailedReason)[keyof typeof FailedReason];
 
 /** No line of the protocol is longer than this many characters. */
 export const LINE_LIMIT = 16 * 1024 * 1024;
+
+export const Part = { Text: "text", File: "file" } as const;
+
+/** The only files a tool result may carry to the library; any other kind fails a run and spoils its session. */
+export const IMAGE_MIMES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export const PDF_MIME = "application/pdf";
+export const FILE_MIMES: readonly string[] = [...IMAGE_MIMES, PDF_MIME];
 
 export const TOOL_NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
 
@@ -44,6 +52,7 @@ export const Provider = {
   Package: "@opencode/ai/providers/anthropic",
   ContextTokens: 200_000,
   OutputTokens: 32_000,
+  Capabilities: { tools: true, input: ["text", "image", "pdf"], output: ["text"] },
 } as const;
 
 export const Database = { Memory: ":memory:" } as const;

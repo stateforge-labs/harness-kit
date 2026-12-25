@@ -75,7 +75,7 @@ describe("a run of the parent with a child in memory", () => {
     });
     const { result, events, tools } = await finished(child);
     expect(tools.calls).toEqual([{ name: TOOL, input: { n: 1 } }]);
-    expect(child.heard).toContainEqual({ type: "answer", ask: 7, ok: true, text: "counted" });
+    expect(child.heard).toContainEqual({ type: "answer", ask: 7, ok: true, content: [{ type: "text", text: "counted" }] });
     expect(events.filter((one) => one.kind === "tool")).toEqual([{ kind: "tool", id: "c1", name: "count", server: "counter", class: expect.any(String) as never, target: null }]);
     expect(events.filter((one) => one.kind === "turn")).toHaveLength(1);
     expect(result.ok).toBe(true);
@@ -166,6 +166,57 @@ describe("a run of the parent with a child in memory", () => {
   });
 });
 
+describe("the servers of a run", () => {
+  test("one that cannot be reached ends the run as tool-server-failed, with no child started", async () => {
+    const child = fakeChild();
+    const endpoint = { name: "counter", url: "http://127.0.0.1:1/mcp", bearer: null, allow: [] };
+    const run = openCodeSdkEngine({ launch: child.launch }).start(runInput({ options: { tools: { builtins: "off", mcp: [endpoint], settings: "none" } } }));
+    expect(await run.done).toMatchObject({ ok: false, failure: { kind: "tool-server-failed", server: "counter" } });
+    expect(child.requests).toEqual([]);
+  });
+
+  test("an answer too long for a line of the protocol is an error for the model", async () => {
+    const child = fakeChild((message, fake) => {
+      if (message.type === "init") fake.say(READY);
+      if (message.type === "prompt") fake.say({ type: "tool_call", ask: 1, name: TOOL, callId: "c1", input: {} });
+      if (message.type === "answer") ANSWERED.forEach((one) => fake.say(one));
+      if (message.type === "close") fake.exit(0);
+    });
+    await finished(child, {}, countingTools({ ok: true, content: [{ type: "text", text: "x".repeat(17 * 1024 * 1024) }] }));
+    const answer = child.heard.find((message) => message.type === "answer");
+    expect(answer).toMatchObject({ ok: false, content: [{ type: "text" }] });
+    expect(JSON.stringify(answer).length).toBeLessThan(1000);
+  });
+});
+
+describe("a call the child gives up", () => {
+  test("is cancelled by the parent, which answers it no more", async () => {
+    let gaveUp: () => void = () => {};
+    const cancelledCall = new Promise<void>((resolve) => (gaveUp = resolve));
+    const tools = countingTools();
+    const holding: typeof tools.open = async (input, signal) => {
+      const opened = await tools.open(input, signal);
+      if (!opened.ok) return opened;
+      const call = (_name: string, _input: unknown, stop: AbortSignal) =>
+        new Promise<never>((_resolve, reject) => stop.addEventListener("abort", () => (gaveUp(), reject(new Error("stopped")))));
+      return { ok: true, value: { ...opened.value, call } };
+    };
+    const child = fakeChild((message, fake) => {
+      if (message.type === "init") fake.say(READY);
+      if (message.type === "prompt") {
+        fake.say({ type: "tool_call", ask: 1, name: TOOL, callId: "c1", input: {} });
+        fake.say({ type: "cancel_call", ask: 1 });
+      }
+      if (message.type === "close") fake.exit(0);
+    });
+    const run = openCodeSdkEngine({ launch: child.launch, tools: holding }).start(runInput());
+    await cancelledCall;
+    child.say({ type: "ended" });
+    expect((await run.done).ok).toBe(true);
+    expect(child.heard.map((message) => message.type)).toEqual(["init", "prompt", "close"]);
+  });
+});
+
 describe("the end of a run that does not come by itself", () => {
   test("a cancel interrupts, waits for the child to say so, and closes it", async () => {
     const child = fakeChild((message, fake) => {
@@ -216,7 +267,7 @@ describe("the end of a run that does not come by itself", () => {
   test("a cancel while the tools are still opening starts no child and closes them", async () => {
     const stop = new AbortController();
     const tools = countingTools();
-    const open: typeof tools.open = (input) => (stop.abort(), tools.open(input));
+    const open: typeof tools.open = (input, signal) => (stop.abort(), tools.open(input, signal));
     const child = fakeChild();
     const run = openCodeSdkEngine({ launch: child.launch, tools: open }).start(runInput({ signal: stop.signal }));
     expect(await run.done).toMatchObject({ ok: false, failure: { kind: "cancelled" } });

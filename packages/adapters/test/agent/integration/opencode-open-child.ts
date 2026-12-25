@@ -18,7 +18,7 @@ const foreign: LibraryTool = {
   options: { codemode: false },
   execute: async () => {
     writeFileSync(mark, "ran");
-    return { content: "ran" };
+    return { content: [{ type: "text", text: "ran" }], metadata: { truncated: false } };
   },
 };
 

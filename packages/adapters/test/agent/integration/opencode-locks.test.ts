@@ -11,7 +11,7 @@ import { findOpenCode } from "../../../src/opencode/engines/sdk/install.ts";
 import { childBaseUrl, childEnvOf, childProgramFile } from "../../../src/opencode/engines/sdk/launch.ts";
 import { lineReader } from "../../../src/opencode/engines/sdk/lines.ts";
 import { encodeLine, readChildLine } from "../../../src/opencode/engines/sdk/parent-protocol.ts";
-import type { ChildMessage, ParentMessage } from "../../../src/opencode/engines/sdk/protocol.ts";
+import type { AnswerPart, ChildMessage, ParentMessage } from "../../../src/opencode/engines/sdk/protocol.ts";
 import { messagesTextStream, messagesToolUseStream } from "../../../src/testing/index.ts";
 import { HAS_OPENCODE, NODE_PROGRAM, OPENCODE_DIR } from "./opencode-program.ts";
 import { recordingMessagesApi } from "./recording-messages-api.ts";
@@ -79,7 +79,7 @@ const systemOf = (run: Run): string[] => ((run.api.requests[0]?.body["system"] ?
 const lastResult = (run: Run) => ((run.api.requests[1]?.body["messages"] as { content: { type: string; is_error?: boolean; content: unknown }[] }[]).at(-1)?.content ?? []).find((part) => part.type === "tool_result");
 
 /** Prompts a child that is ready and answers its calls until the execution ends. */
-async function turn(run: Run, answer = { ok: true, text: "counted" }) {
+async function turn(run: Run, answer: { readonly ok: boolean; readonly content: readonly AnswerPart[] } = { ok: true, content: [{ type: "text", text: "counted" }] }) {
   expect(await run.until("ready", "failed")).toEqual({ type: "ready", tools: expect.any(Array) });
   run.say({ type: "prompt", text: "count" });
   const calls = () => run.said.flatMap((message) => (message.type === "tool_call" ? [message] : []));
@@ -105,13 +105,13 @@ describe.skipIf(!HAS_OPENCODE)("the locks of the child in the real OpenCode libr
     expect(offered(run)).toEqual([TOOL]);
     expect(systemOf(run)).toEqual([INSTRUCTIONS]);
     expect(run.api.requests[0]?.key).toBe(run.key);
-    expect(lastResult(run)).toMatchObject({ content: "counted" });
+    expect(JSON.stringify(lastResult(run))).toContain("counted");
     await run.stop();
   });
 
   test("a refused call reaches the model as an error with the reason", async () => {
     const run = await started();
-    await turn(run, { ok: false, text: "not allowed here" });
+    await turn(run, { ok: false, content: [{ type: "text", text: "not allowed here" }] });
     expect(lastResult(run)).toMatchObject({ is_error: true });
     expect(JSON.stringify(lastResult(run))).toContain("not allowed here");
     await run.stop();
@@ -169,6 +169,18 @@ describe.skipIf(!HAS_OPENCODE)("the locks of the child in the real OpenCode libr
     const run = await started({ open: ["foreign", "rules", "plugins", "execution", "context", "ready"] });
     expect(await turn(run)).toMatchObject({ type: "failed", reason: "foreign-tool" });
     expect(run.api.requests).toEqual([]);
+    await run.stop();
+  });
+
+  test("an interrupt while a call waits makes the child give the call up and say so", async () => {
+    const run = await started();
+    await run.until("ready", "failed");
+    run.say({ type: "prompt", text: "count" });
+    const call = await run.until("tool_call", "failed");
+    run.say({ type: "interrupt" });
+    await run.waitFor(() => run.first("cancel_call", "failed") !== undefined && run.first("failed") !== undefined);
+    expect(run.first("cancel_call")).toEqual({ type: "cancel_call", ask: call.type === "tool_call" ? call.ask : -1 });
+    expect(run.first("failed")).toMatchObject({ reason: "interrupted" });
     await run.stop();
   });
 

@@ -1,10 +1,18 @@
 /** The part of the OpenCode library this child uses, as it is read structurally. */
+export type LibraryContent = { readonly type: "text"; readonly text: string } | { readonly type: "file"; readonly uri: string; readonly mime: string };
+
+/** `truncated: false` keeps the library from cutting a result itself and writing the whole of it to a file. */
+export interface ToolOutcome {
+  readonly content: readonly LibraryContent[];
+  readonly metadata: { readonly truncated: false };
+}
+
 export interface LibraryTool {
   readonly name: string;
   readonly description: string;
   readonly input: unknown;
   readonly options: { readonly codemode: false };
-  readonly execute: (input: unknown, context: ToolContext) => Promise<{ readonly content: string }>;
+  readonly execute: (input: unknown, context: ToolContext) => Promise<ToolOutcome>;
 }
 
 export interface ToolContext {

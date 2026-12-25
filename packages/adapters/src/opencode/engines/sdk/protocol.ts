@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from "../../../core/json.ts";
-import type { FailedReason, Message } from "./constants.ts";
+import type { FailedReason, Message, Part } from "./constants.ts";
 
 /** One tool the child registers: the whole name the model sees, what it does and the schema of its input. */
 export interface ChildTool {
@@ -26,11 +26,14 @@ export interface PromptMessage {
   readonly text: string;
 }
 
+/** One part of a tool result: text, or a file of an allowed kind as base64. */
+export type AnswerPart = { readonly type: typeof Part.Text; readonly text: string } | { readonly type: typeof Part.File; readonly mime: string; readonly data: string };
+
 export interface AnswerMessage {
   readonly type: typeof Message.Answer;
   readonly ask: number;
   readonly ok: boolean;
-  readonly text: string;
+  readonly content: readonly AnswerPart[];
 }
 
 export interface InterruptMessage {
@@ -62,6 +65,11 @@ export interface EventMessage {
   readonly data: JsonObject;
 }
 
+export interface CancelCallMessage {
+  readonly type: typeof Message.CancelCall;
+  readonly ask: number;
+}
+
 export interface EndedMessage {
   readonly type: typeof Message.Ended;
 }
@@ -73,4 +81,4 @@ export interface FailedMessage {
   readonly error: JsonObject | null;
 }
 
-export type ChildMessage = ReadyMessage | ToolCallMessage | EventMessage | EndedMessage | FailedMessage;
+export type ChildMessage = ReadyMessage | ToolCallMessage | CancelCallMessage | EventMessage | EndedMessage | FailedMessage;

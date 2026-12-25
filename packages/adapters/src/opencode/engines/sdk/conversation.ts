@@ -4,14 +4,14 @@ import type { RunFailure } from "../../../core/failure.ts";
 import { FAILURE_TAIL_BYTES } from "../../../core/engine-constants.ts";
 import { tailBytes } from "../../../core/limits.ts";
 import { fail, ok, type Result } from "../../../core/result.ts";
-import { Message } from "./constants.ts";
+import { LINE_LIMIT, Message, Part } from "./constants.ts";
 import { decoder } from "./decode.ts";
 import { cancelled, exited, failureOf, unavailable, unparsable } from "./failures.ts";
 import { RunMessage, RunTiming } from "./parent-constants.ts";
 import { encodeLine } from "./parent-protocol.ts";
 import type { ChildMessage, ToolCallMessage } from "./protocol.ts";
 import type { ChildSession } from "./session.ts";
-import type { RunToolHost } from "./tool-host.ts";
+import type { RunToolHost, ToolAnswer } from "./tool-host.ts";
 
 /** What can happen to a run, one at a time. */
 export type Happening =
@@ -55,12 +55,23 @@ export function conversation(parts: ConversationParts): Conversation {
   let aborted = false;
   let stopGrace: () => void = () => undefined;
 
+  const running = new Map<number, AbortController>();
+  parts.calls.addEventListener("abort", () => running.forEach((call) => call.abort()), { once: true });
+
+  const lineOf = (ask: number, answered: ToolAnswer): string => {
+    const line = encodeLine({ type: Message.Answer, ask, ok: answered.ok, content: answered.content });
+    return line.length <= LINE_LIMIT ? line : encodeLine({ type: Message.Answer, ask, ok: false, content: [{ type: Part.Text, text: RunMessage.AnswerTooLarge }] });
+  };
+
   const answer = async (call: ToolCallMessage): Promise<void> => {
+    const stop = new AbortController();
+    running.set(call.ask, stop);
     const answered = await Promise.resolve()
-      .then(() => tools.call(call.name, call.input, parts.calls))
-      .then(undefined, () => ({ ok: false, text: RunMessage.RunFailed }));
-    if (!parts.calls.aborted) {
-      session.send(encodeLine({ type: Message.Answer, ask: call.ask, ok: answered.ok, text: answered.text }));
+      .then(() => tools.call(call.name, call.input, stop.signal))
+      .then(undefined, (): ToolAnswer => ({ ok: false, content: [{ type: Part.Text, text: RunMessage.RunFailed }] }));
+    running.delete(call.ask);
+    if (!stop.signal.aborted) {
+      session.send(lineOf(call.ask, answered));
     }
   };
 
@@ -95,6 +106,10 @@ export function conversation(parts: ConversationParts): Conversation {
       if (!aborted) {
         read.feed(message.event, message.data).forEach(parts.emit);
       }
+      return null;
+    }
+    if (message.type === Message.CancelCall) {
+      running.get(message.ask)?.abort();
       return null;
     }
     if (!own.has(message.name)) {

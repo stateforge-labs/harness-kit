@@ -1,6 +1,6 @@
 import { ChildMessage, NEEDED_PLUGINS, PluginState, PLUGINS_OFF, Rule } from "../constants.ts";
 import type { ChildTool, InitMessage } from "../protocol.ts";
-import type { ContextEvent, ExecutionEvent, LibraryTool, PermissionRule, RequestEvent, ToolContext, ToolDraft } from "./library.ts";
+import type { ContextEvent, ExecutionEvent, LibraryTool, PermissionRule, RequestEvent, ToolContext, ToolDraft, ToolOutcome } from "./library.ts";
 import { localEnd } from "./local-answer.ts";
 import { foreignToolNames } from "./request-tools.ts";
 
@@ -11,7 +11,7 @@ export interface StartView {
   readonly permissions: readonly PermissionRule[];
 }
 
-export type RunTool = (tool: ChildTool, input: unknown, context: ToolContext) => Promise<{ readonly content: string }>;
+export type RunTool = (tool: ChildTool, input: unknown, context: ToolContext) => Promise<ToolOutcome>;
 
 /** Every lock of the child, each on its own, so that a test can open the others and see one hold. */
 export interface Guards {

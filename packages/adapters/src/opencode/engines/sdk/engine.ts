@@ -10,12 +10,13 @@ import type { SdkPlan } from "../../../core/run.ts";
 import type { SpawnRequest } from "../../../engine/process-tree.ts";
 import { cancelled, unavailable } from "./failures.ts";
 import { findOpenCode, type OpenCodeInstall } from "./install.ts";
+import { openMcpTools } from "./mcp-tools.ts";
 import { childEnvOf, childProgramFile, nodeProgram } from "./launch.ts";
 import { PlanFacts, RunMessage } from "./parent-constants.ts";
 import { refusedRun } from "./refusals.ts";
 import { runSession } from "./run.ts";
 import { launchChild, type ChildLauncher } from "./session.ts";
-import { openNoTools, type OpenTools } from "./tool-host.ts";
+import type { OpenTools } from "./tool-host.ts";
 
 /** What a consumer says about the OpenCode it installed. It is no dependency of this package. */
 export interface OpenCodeSdkOptions {
@@ -60,7 +61,7 @@ async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: Abort
   if (!install.ok) {
     return fail(install.failure);
   }
-  const tools = await (seam.tools ?? openNoTools)(input);
+  const tools = await (seam.tools ?? openMcpTools)(input, abort);
   if (!tools.ok) {
     return fail(tools.failure);
   }

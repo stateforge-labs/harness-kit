@@ -41,7 +41,7 @@ export const RunMessage = {
   Exited: "the OpenCode child ended before the run did",
   RunFailed: "the agent run ended with an error",
   Interrupted: "the agent run was interrupted",
-  NoServersYet: "this engine has no MCP servers yet",
+  AnswerTooLarge: "the result of the tool is too large for this harness to carry",
   NeedsModel: "an OpenCode run needs a model: it has no default",
   NeedsKey: "the environment of an OpenCode run carries no api key",
   NoBuiltins: "an OpenCode agent run has no built-in tools: ask for builtins off",
@@ -71,3 +71,31 @@ export const StepEvent = {
 } as const;
 
 export const RefusedReason = { UnknownTool: "tool-not-of-this-run" } as const;
+
+export const McpClient = {
+  Info: { name: "harness-adapters", version: "1.0.0" },
+  Authorization: "authorization",
+  Bearer: "Bearer ",
+  NameLimit: 128,
+  CallTimeoutMs: 2_147_483_647,
+} as const;
+
+export const McpBlock = { Text: "text", Image: "image", Resource: "resource", Link: "resource_link", PlainText: "text/plain" } as const;
+
+export const McpOutput = { CharsPerToken: 4 } as const;
+
+export const McpMessage = {
+  NotInstalled: "an MCP server needs the optional peer dependency @modelcontextprotocol/sdk",
+  HttpOnly: "an OpenCode agent run reaches MCP servers over HTTP only",
+  BearerMissing: "the closed environment carries no value for an endpoint bearer",
+  ServerFailed: "the MCP server could not be used",
+  RepeatedPage: "the server gave the same page of tools twice",
+  NameTooLong: "the name of a tool is longer than",
+  BadCall: "this call names no tool of the run, or its input is not an object",
+  CallFailed: "the tool call failed",
+  CannotCarry: "this harness cannot carry these parts of the result, so they are not shown",
+  NoContent: "(the tool returned no content)",
+  Link: "a link",
+  UnknownFile: "a file of no named kind",
+  UnknownBlock: "a part of no named kind",
+} as const;

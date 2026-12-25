@@ -58,7 +58,8 @@ export function runChild(io: ChildIo, guards: Guards): void {
 
   const runTool: RunTool = (tool, input, context) => {
     const tell = (ask: number): void => send({ type: Message.ToolCall, ask, name: tool.name, callId: context.id, input: (input ?? null) as JsonValue });
-    return pending.wait(context.signal, tell);
+    const give = (ask: number): void => send({ type: Message.CancelCall, ask });
+    return pending.wait(context.signal, tell, give);
   };
 
   const link: HostLink = {

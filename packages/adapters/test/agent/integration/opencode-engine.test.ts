@@ -1,39 +1,11 @@
 // The OpenCode engine from end to end: our parent, our child, the real library and a stand-in model on this machine.
 import { afterAll, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { AgentTree } from "../../../src/agent/constants.ts";
-import { openCodeSdkEngine } from "../../../src/opencode/engines/sdk/engine.ts";
-import { messagesTextStream } from "../../../src/testing/index.ts";
-import { collected, KEY, runInput } from "../../opencode/sdk/run-input.ts";
-import { HAS_OPENCODE, NODE_PROGRAM, OPENCODE_DIR } from "./opencode-program.ts";
-import { recordingMessagesApi } from "./recording-messages-api.ts";
+import { KEY } from "../../opencode/sdk/run-input.ts";
+import { HAS_OPENCODE } from "./opencode-program.ts";
+import { removeRuns, started } from "./opencode-run.ts";
 
-const roots: string[] = [];
-
-const realClock = {
-  now: () => Date.now(),
-  after(ms: number, fn: () => void) {
-    const timer = setTimeout(fn, ms);
-    return () => clearTimeout(timer);
-  },
-};
-
-async function started(asked: () => Promise<void> = () => Promise.resolve()) {
-  const root = await mkdtemp(join(tmpdir(), "opencode-engine-"));
-  roots.push(root);
-  const dirs = { cwd: join(root, "cwd"), home: join(root, "home"), configDir: join(root, "config"), tmpDir: join(root, "tmp") };
-  for (const dir of Object.values(dirs)) await mkdir(dir);
-  const api = await recordingMessagesApi([messagesTextStream("done")], asked);
-  const input = runInput({ options: { dirs, binary: { path: NODE_PROGRAM, runtime: "node" }, credential: { mode: "api-key", key: runInput().options.credential.key, baseUrl: api.baseUrl } } });
-  const engine = openCodeSdkEngine({ installDir: OPENCODE_DIR ?? "" });
-  const run = engine.start({ ...input, env: { HOME: dirs.home, TMPDIR: dirs.tmpDir, ANTHROPIC_API_KEY: KEY }, clock: realClock });
-  return { api, run, events: collected(run.events) };
-}
-
-afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+afterAll(removeRuns);
 
 describe.skipIf(!HAS_OPENCODE)("the OpenCode engine with the real library, which AGENT_TEST_OPENCODE_DIR names", () => {
   test("one prompt is one model call with our instructions, and its answer, usage and an empty tree come back", async () => {
@@ -53,7 +25,7 @@ describe.skipIf(!HAS_OPENCODE)("the OpenCode engine with the real library, which
   test("a cancel while the model call waits ends the run as cancelled with nothing left running", async () => {
     let called: () => void = () => {};
     const call = new Promise<void>((resolve) => (called = resolve));
-    const { api, run } = await started(() => (called(), new Promise<void>(() => {})));
+    const { api, run } = await started({ asked: () => (called(), new Promise<void>(() => {})) });
     await call;
     run.cancel();
     expect(await run.done).toMatchObject({ ok: false, failure: { kind: "cancelled" } });

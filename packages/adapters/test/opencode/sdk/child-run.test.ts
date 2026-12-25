@@ -112,19 +112,23 @@ describe("the loop of the child", () => {
     const run = await ready();
     const answered = fake.tools.get(TOOL)?.execute({ a: 1 }, { id: "c1", signal: new AbortController().signal });
     expect(await run.wrote("tool_call")).toEqual({ type: "tool_call", ask: 1, name: TOOL, callId: "c1", input: { a: 1 } });
-    run.say({ type: "answer", ask: 1, ok: true, text: "counted" });
-    expect(await answered).toEqual({ content: "counted" });
+    run.say({ type: "answer", ask: 1, ok: true, content: [{ type: "text", text: "counted" }, { type: "file", mime: "image/png", data: "AA==" }] });
+    expect(await answered).toEqual({ content: [{ type: "text", text: "counted" }, { type: "file", uri: "data:image/png;base64,AA==", mime: "image/png" }], metadata: { truncated: false } });
     const refused = fake.tools.get(TOOL)?.execute({}, { id: "c2", signal: new AbortController().signal });
-    run.say({ type: "answer", ask: 2, ok: false, text: "not here" });
+    run.say({ type: "answer", ask: 2, ok: false, content: [{ type: "text", text: "not here" }] });
     expect(refused).rejects.toThrow("not here");
+    const empty = fake.tools.get(TOOL)?.execute({}, { id: "c3", signal: new AbortController().signal });
+    run.say({ type: "answer", ask: 3, ok: true, content: [{ type: "text", text: "nothing" }] });
+    expect(await empty).toEqual({ content: [{ type: "text", text: "nothing" }], metadata: { truncated: false } });
   });
 
-  test("a call the user stops is rejected without an answer", async () => {
-    await ready();
+  test("a call the user stops is rejected without an answer, and the parent is told", async () => {
+    const run = await ready();
     const stop = new AbortController();
     const answered = fake.tools.get(TOOL)?.execute({}, { id: "c1", signal: stop.signal });
     stop.abort();
     expect(answered).rejects.toThrow("stopped");
+    expect(await run.wrote("cancel_call")).toEqual({ type: "cancel_call", ask: 1 });
   });
 
   test("an interrupt reaches the library", async () => {

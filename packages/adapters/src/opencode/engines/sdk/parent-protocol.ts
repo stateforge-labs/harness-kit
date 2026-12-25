@@ -9,6 +9,7 @@ const CHILD_MESSAGE = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal(Message.Ready), tools: z.array(z.string()) }),
   z.strictObject({ type: z.literal(Message.ToolCall), ask: z.number().int(), name: z.string(), callId: z.string(), input: z.json() }),
   z.strictObject({ type: z.literal(Message.Event), event: z.string(), data: record }),
+  z.strictObject({ type: z.literal(Message.CancelCall), ask: z.number().int() }),
   z.strictObject({ type: z.literal(Message.Ended) }),
   z.strictObject({ type: z.literal(Message.Failed), reason: z.enum(FailedReason), message: z.string(), error: record.nullable() }),
 ]);

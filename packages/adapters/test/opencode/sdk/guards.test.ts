@@ -47,6 +47,7 @@ describe("the config of the child", () => {
     expect(provider?.settings).toEqual({ baseURL: INIT.baseUrl, apiKey: INIT.key });
     expect(Object.keys(provider?.models ?? {})).toEqual([INIT.model]);
     expect(config.agents.title.disabled).toBe(true);
+    expect(Object.values(provider?.models ?? {})[0]?.capabilities).toEqual({ tools: true, input: ["text", "image", "pdf"], output: ["text"] });
   });
 });
 
