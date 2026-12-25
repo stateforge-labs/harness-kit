@@ -39,6 +39,8 @@ export const AgentMessage = {
   BadStore: "the transcript store needs append, load and listSubkeys",
   BadHooks: "the hook target needs a pipeline",
   OlderHooks: "the hook pipeline cannot report layer faults: use the harness-hooks version that this package pins",
+  ServerClash: "two MCP servers would share a tool name",
+  AllowClash: "two entries of one MCP allow list would be the same tool",
   BadMcpLimit: "the MCP output limit must be a positive integer",
   BadBudget: "the spending budget must be a positive number of US dollars",
   NoHarnessOptions: "this harness takes no special options",

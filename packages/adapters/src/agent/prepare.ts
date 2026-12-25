@@ -16,6 +16,7 @@ import { EnvVar } from "../env.ts";
 import type { Secret } from "../core/secret.ts";
 import { readHarnessOptions } from "./harness-options.ts";
 import { AGENT_MODE, BEARER_SLOT, AgentField, AgentMessage, AgentWhy, HOOK_SUPPORT_NONE, HookPoint, NO_SOURCE } from "./constants.ts";
+import { toolNameClash } from "./tool-names.ts";
 import type { AgentEngineImpl } from "./engine.ts";
 import type { Agent, AgentOptions, AgentStart } from "./types.ts";
 
@@ -194,6 +195,12 @@ function childEnvOf<I extends string>(driver: HarnessDriver<I>, options: AgentOp
   return ok({ env: { ...child.env }, secrets: child.secrets });
 }
 
+function namingGate<I extends string>(driver: HarnessDriver<I>, servers: readonly McpEndpoint[]): RunFailure | null {
+  const naming = driver.agentFacts?.toolNaming;
+  const clash = naming === undefined ? null : toolNameClash(servers, naming);
+  return clash === null ? null : invalid(clash, AgentField.Mcp);
+}
+
 function prepareChecked<I extends string>(deps: PrepareDeps<I>, engine: AgentEngineImpl<I>): Result<AgentPrepared<I>, RunFailure> {
   const { driver, options } = deps;
   const credential = credentialGate(deps);
@@ -212,6 +219,10 @@ function prepareChecked<I extends string>(deps: PrepareDeps<I>, engine: AgentEng
   const confinement = confine(tools, driver.capabilities, Engine.Sdk);
   if (!confinement.ok) {
     return fail(confinement.failure);
+  }
+  const naming = namingGate(driver, tools.mcp as readonly McpEndpoint[]);
+  if (naming !== null) {
+    return fail(naming);
   }
   const child = childEnvOf(driver, options);
   if (!child.ok) {

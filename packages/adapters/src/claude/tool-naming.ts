@@ -1,7 +1,5 @@
-import type { RunTools, ServerPrefix } from "../agent/tool-names.ts";
+import { serverPrefixOf, type RunTools } from "../agent/tool-names.ts";
 import type { ToolNaming } from "../core/declared.ts";
-
-export const CLAUDE_TOOL_NAMING: ToolNaming = Object.freeze({ finishingTool: "StructuredOutput", serverPrefix: "mcp__", serverSeparator: "__" });
 
 const WORD_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
 const OTHER_CHAR = "_";
@@ -14,11 +12,11 @@ export function claudeToolWord(name: string): string {
     .join("");
 }
 
+export const CLAUDE_TOOL_NAMING: ToolNaming = Object.freeze({ finishingTool: "StructuredOutput", serverPrefix: "mcp__", serverSeparator: "__", toolWord: claudeToolWord });
+
 /** The name the program gives a server as a whole, as in its permission lists. */
 export const claudeServerName = (server: string): string => `${CLAUDE_TOOL_NAMING.serverPrefix}${claudeToolWord(server)}`;
 
-const prefixOf = (server: string): ServerPrefix => ({ server, prefix: `${claudeServerName(server)}${CLAUDE_TOOL_NAMING.serverSeparator}` });
-
 export function claudeRunTools(servers: readonly string[]): RunTools {
-  return { servers: servers.map(prefixOf), finishingTool: CLAUDE_TOOL_NAMING.finishingTool };
+  return { servers: servers.map((server) => serverPrefixOf(server, CLAUDE_TOOL_NAMING)), finishingTool: CLAUDE_TOOL_NAMING.finishingTool };
 }

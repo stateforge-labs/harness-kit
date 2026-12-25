@@ -13,7 +13,7 @@ const endpoint = (name: string) => ({ name, url: `http://127.0.0.1:1/${name.leng
 const OPTIONS: AgentOptions = {
   credential: { mode: "api-key", key: secret("sk-placeholder"), baseUrl: "http://127.0.0.1:1" },
   dirs: { cwd: "/w", home: "/w/h", configDir: "/w/c", tmpDir: "/w/t" },
-  tools: { builtins: "off", mcp: [endpoint("docs"), endpoint("my.docs x"), endpoint("docs__old")], settings: "none" },
+  tools: { builtins: "off", mcp: [endpoint("docs"), endpoint("my.docs x"), endpoint("old__docs")], settings: "none" },
   env: { kind: "closed", set: { PATH: "/usr/bin" } },
 };
 
@@ -69,9 +69,9 @@ describe("the tool of a server in an agent run", () => {
     expect(named(out.seen)).toEqual([["PreToolUse", "count", "my.docs x"]]);
   });
 
-  test("goes to the longest server that fits", async () => {
-    const out = await run([preTool("mcp__docs__old__read")]);
-    expect(named(out.seen)).toEqual([["PreToolUse", "read", "docs__old"]]);
+  test("is found when the server name holds the separator", async () => {
+    const out = await run([preTool("mcp__old__docs__read")]);
+    expect(named(out.seen)).toEqual([["PreToolUse", "read", "old__docs"]]);
   });
 
   test("of a server the run was not given keeps its raw name", async () => {

@@ -110,6 +110,7 @@ export interface BrokenHooks {
 }
 /** How a harness names the tools that are not its built-ins: the finishing tool of a structured output, and the tools of a server. */
 export interface ToolNaming {
+    readonly toolWord: (name: string) => string;
     readonly finishingTool: string;
     readonly serverPrefix: string;
     readonly serverSeparator: string;
