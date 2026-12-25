@@ -77,7 +77,12 @@ export const SdkSubtype = {
   MaxTurns: "error_max_turns",
   Execution: "error_during_execution",
   StructuredRetries: "error_max_structured_output_retries",
+  MaxBudget: "error_max_budget_usd",
 } as const;
+
+export const SdkApiError = { Billing: "billing_error", RateLimit: "rate_limit", Overloaded: "overloaded", Unknown: "unknown" } as const;
+
+export const SdkRateStatus = { Rejected: "rejected" } as const;
 
 export const SdkField = {
   Type: "type",
@@ -107,6 +112,8 @@ export const SdkField = {
   PermissionDenials: "permission_denials",
   McpServers: "mcp_servers",
   Status: "status",
+  RateLimitInfo: "rate_limit_info",
+  ResetsAt: "resetsAt",
 } as const;
 
 export const SdkStreamType = { MessageStart: "message_start", MessageDelta: "message_delta" } as const;
@@ -132,7 +139,7 @@ export const SdkMatch = {
   NoSession: /no conversation found/i,
 } as const;
 
-export const SdkStatus = { Unauthorized: 401, Forbidden: 403 } as const;
+export const SdkStatus = { Unauthorized: 401, PaymentRequired: 402, Forbidden: 403, TooManyRequests: 429, Overloaded: 529 } as const;
 
 export const SdkMessage = {
   Cancelled: "the agent run was cancelled",
@@ -151,6 +158,10 @@ export const SdkMessage = {
   McpNotList: "agent runs need an explicit list of MCP endpoints",
   HooksUnavailable: "the hook wiring for the agent SDK is not installed",
   InternalFailure: "the agent engine failed internally",
+  BudgetReached: "the agent run stopped at its budget",
+  NoCredit: "the model account has no credit",
+  LimitReached: "the model account reached a limit",
+  Overloaded: "the model API is overloaded",
   StopHookBroken: "the last Stop hook check of the agent run broke, so the run does not count as done",
 } as const;
 

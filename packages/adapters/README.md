@@ -279,8 +279,12 @@ not recognise.
 | `store-failed` | the transcript store rejected an append; `reason` is the store's redacted message | agent facet |
 | `session-not-found` | the session to resume does not exist and no `recoveryPrompt` was given | agent facet |
 | `hook-broken` | the last `Stop` hook check of an agent run broke, so the run does not count as done; fix the pipeline and run again | agent facet |
+| `no-credit` | the model account has no credit; top it up, do not retry | agent facet |
+| `limit-reached` | the model account reached a limit; wait until `opensAt` when it is set | agent facet |
+| `overloaded` | the model API is overloaded; retry later | agent facet |
+| `budget-reached` | the run stopped at its spending budget; raise it or narrow the task | agent facet |
 
-The CLI engine emits 16 of the 22 kinds. The other six are emitted by the agent facet or the runtime; a consumer of the CLI engine should
+The CLI engine emits 16 of the 26 kinds. The other ten are emitted by the agent facet or the runtime; a consumer of the CLI engine should
 still handle them. The agent facet also emits `invalid-config`, `unsupported`, `credential`, `timeout`, `aborted` and `unavailable`; see
 [docs/agent.md](https://github.com/stateforge-labs/harness-kit/blob/main/packages/adapters/docs/agent.md#failures).
 

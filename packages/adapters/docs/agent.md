@@ -192,7 +192,14 @@ the run keeps a transcript; without one, an agent run leaves no transcript file 
 | `store-failed` | the store rejected an append |
 | `hook-broken` | the last `Stop` hook check broke; `point` is `"stop"`. See Hooks |
 | `session-not-found` | the resumed session does not exist and no `recoveryPrompt` was given |
+| `no-credit` | the model account has no credit: the program's `billing_error`, or HTTP 402 |
+| `limit-reached` | the model account reached a limit: `rate_limit`, HTTP 429, or a rejecting `rate_limit_event`. `opensAt` is the ISO time it opens again when the maker said so (only a plan account does), else `null` |
+| `overloaded` | the model API is overloaded: `overloaded`, or HTTP 529 |
+| `budget-reached` | the program stopped at its spending budget |
 | `auth-rejected`, `exit`, `unparsable`, `unavailable` | the engine or the child failed; `stderrTail` is redacted |
+
+These kinds say what the maker's program says. A proxy between the program and the model API can use the same statuses for its own limits;
+the library reads no word of any proxy, so a consumer that has one names those ends itself.
 
 No secret (the key, a bearer, a `secret(...)` value in `env.set`) reaches an event or a failure: they are redacted
 before they leave the run.

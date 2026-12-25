@@ -58,7 +58,7 @@ describe("constant objects", () => {
     });
   });
 
-  test("RUN_FAILURE_KINDS lists the twenty-two kinds in order", () => {
+  test("RUN_FAILURE_KINDS lists the twenty-six kinds in order", () => {
     expect([...RUN_FAILURE_KINDS]).toEqual([
       "invalid-config",
       "unknown-harness",
@@ -82,6 +82,10 @@ describe("constant objects", () => {
       "session-not-found",
       "tool-server-failed",
       "hook-broken",
+      "budget-reached",
+      "no-credit",
+      "limit-reached",
+      "overloaded",
     ]);
   });
 });

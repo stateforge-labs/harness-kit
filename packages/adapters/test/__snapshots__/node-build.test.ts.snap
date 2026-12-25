@@ -772,8 +772,21 @@ export type RunFailure = {
     readonly kind: "hook-broken";
     readonly message: string;
     readonly point: "stop";
+} | {
+    readonly kind: "budget-reached";
+    readonly message: string;
+} | {
+    readonly kind: "no-credit";
+    readonly message: string;
+} | {
+    readonly kind: "limit-reached";
+    readonly message: string;
+    readonly opensAt: string | null;
+} | {
+    readonly kind: "overloaded";
+    readonly message: string;
 };
-export declare const RUN_FAILURE_KINDS: readonly ["invalid-config", "unknown-harness", "credential", "credential-unsupported", "policy-not-acknowledged", "credential-mismatch", "auth-rejected", "timeout", "aborted", "exit", "unparsable", "unavailable", "too-large", "output-too-large", "unsupported", "cancelled", "max-turns", "no-output", "store-failed", "session-not-found", "tool-server-failed", "hook-broken"];
+export declare const RUN_FAILURE_KINDS: readonly ["invalid-config", "unknown-harness", "credential", "credential-unsupported", "policy-not-acknowledged", "credential-mismatch", "auth-rejected", "timeout", "aborted", "exit", "unparsable", "unavailable", "too-large", "output-too-large", "unsupported", "cancelled", "max-turns", "no-output", "store-failed", "session-not-found", "tool-server-failed", "hook-broken", "budget-reached", "no-credit", "limit-reached", "overloaded"];
 type MissingKinds = Exclude<RunFailure["kind"], (typeof RUN_FAILURE_KINDS)[number]>;
 export declare const RUN_FAILURE_KINDS_COMPLETE: [MissingKinds] extends [never] ? true : never;
 export {};

@@ -9,6 +9,7 @@ import { arr, count, num, obj, str, type Row } from "../../core/rows.ts";
 import { asSessionId, type SessionId } from "../../core/session.ts";
 import { ClaudeBlockType, ClaudeModel } from "../constants.ts";
 import { claudeToolClass, claudeToolTarget } from "../tools.ts";
+import { refusedEnd, rejectionOf, type RefusalSignals, type Rejection } from "./sdk-ends.ts";
 import { SdkField, SdkMatch, SdkMessage, SdkReason, SdkStatus, SdkStreamType, SdkSubtype, SdkType, SdkUsageField } from "./sdk-constants.ts";
 
 export type SdkFinal =
@@ -83,15 +84,19 @@ export function errorText(error: unknown, redact: (text: string) => string): str
   return redact(tailBytes(raw, FAILURE_TAIL_BYTES));
 }
 
-function runFailure(row: Row, message: string, stderrTail: string, redact: (text: string) => string): RunFailure {
+function runFailure(row: Row, message: string, stderrTail: string, redact: (text: string) => string, signals: RefusalSignals): RunFailure {
   const status = num(row[SdkField.ApiErrorStatus]);
   if (status === SdkStatus.Unauthorized || status === SdkStatus.Forbidden) {
     return { kind: "auth-rejected", message: SdkMessage.AuthRejected, stderrTail: redact(tailBytes(message, FAILURE_TAIL_BYTES)) };
   }
+  const refused = refusedEnd(status, signals);
+  if (refused !== null) {
+    return refused;
+  }
   return { kind: "exit", message: SdkMessage.RunFailed, code: null, signal: null, stderrTail: redact(tailBytes(message === "" ? stderrTail : message, FAILURE_TAIL_BYTES)) };
 }
 
-function finalOf(row: Row, input: SdkDecoderInput, seenAssistant: boolean): SdkFinal {
+function finalOf(row: Row, input: SdkDecoderInput, seenAssistant: boolean, signals: RefusalSignals): SdkFinal {
   const subtype = str(row[SdkField.Subtype]);
   const turns = count(row[SdkField.NumTurns]);
   const message = textOf(row, input.redact);
@@ -102,13 +107,16 @@ function finalOf(row: Row, input: SdkDecoderInput, seenAssistant: boolean): SdkF
   if (subtype === SdkSubtype.MaxTurns) {
     return { ok: false, failure: { kind: "max-turns", message: SdkMessage.MaxTurns, turns } };
   }
+  if (subtype === SdkSubtype.MaxBudget) {
+    return { ok: false, failure: { kind: "budget-reached", message: SdkMessage.BudgetReached } };
+  }
   if (subtype === SdkSubtype.StructuredRetries) {
     return { ok: false, failure: { kind: "unparsable", message: SdkMessage.StructuredRetries, reason: SdkReason.StructuredRetries } };
   }
   if (!seenAssistant && input.resumeSessionId !== null && SdkMatch.NoSession.test(message)) {
     return { ok: false, failure: { kind: "session-not-found", message: SdkMessage.SessionNotFound, sessionId: input.resumeSessionId } };
   }
-  return { ok: false, failure: runFailure(row, message, "", input.redact) };
+  return { ok: false, failure: runFailure(row, message, "", input.redact, signals) };
 }
 
 function toolNames(value: unknown): ReadonlySet<string> {
@@ -128,6 +136,8 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
   let streamed: Streamed | null = null;
   let final: SdkFinal | null = null;
   let mirror: string | null = null;
+  let apiError: string | null = null;
+  let rejection: Rejection | null = null;
   const warned = new Set<string>();
   const tools = input.tools ?? NO_RUN_TOOLS;
   const usage: TurnUsage[] = [];
@@ -203,6 +213,10 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
     const events: AgentEvent[] = [];
     seen = true;
     adopt(row);
+    if (top) {
+      apiError = str(row[SdkField.Error]);
+      rejection = apiError === null ? null : rejection;
+    }
     const messageModel = str(message[SdkField.Model]);
     if (top && messageModel !== null && messageModel !== ClaudeModel.Synthetic) {
       model = messageModel;
@@ -274,7 +288,7 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
 
   function result(row: Row): AgentEvent[] {
     const events = flushPending();
-    final = finalOf(row, input, seen);
+    final = finalOf(row, input, seen, { apiError, rejection });
     if (seen || final.ok) {
       adopt(row);
     }
@@ -302,7 +316,11 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
         streamEvent(row);
         return [];
       }
-      if (type === SdkType.User || type === SdkType.RateLimit) {
+      if (type === SdkType.RateLimit) {
+        rejection = rejectionOf(row) ?? rejection;
+        return [];
+      }
+      if (type === SdkType.User) {
         return [];
       }
       return [{ kind: "unrecognised", payload: redactValue(message, input.redact) }];
