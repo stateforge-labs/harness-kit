@@ -197,14 +197,16 @@ function bounded(work: Promise<void>, clock: Clock, ms: number): Promise<void> {
   return Promise.race([work, limit]).then(() => stopTimer());
 }
 
+function hooksUnavailable(): RunFailure {
+  return { kind: "unsupported", message: SdkMessage.HooksUnavailable, capability: SdkHooks.Capability, engine: Engine.Sdk, why: SdkHooks.Why };
+}
+
 function resolveHooks(seam: ClaudeSdkSeam, target: HookTarget | undefined, observer: HookObserver): Result<ClaudeHookOption | null, RunFailure> {
   if (target === undefined) {
     return ok(null);
   }
-  if (seam.hooks === undefined) {
-    return fail({ kind: "unsupported", message: SdkMessage.HooksUnavailable, capability: SdkHooks.Capability, engine: Engine.Sdk, why: SdkHooks.Why });
-  }
-  return ok(seam.hooks(target, observer));
+  const option = seam.hooks?.(target, observer) ?? {};
+  return Object.keys(option).length === 0 ? fail(hooksUnavailable()) : ok(option);
 }
 
 function thrownFailure(input: AgentRunInput, message: string, stderrTail: string, assistantSeen: boolean): RunFailure {

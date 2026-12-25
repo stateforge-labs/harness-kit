@@ -209,6 +209,16 @@ describe("a pipeline of an older harness-hooks is refused before anything starts
   });
 });
 
+describe("no hook adapter, no run", () => {
+  test("callbacks that cannot be built end the run as unsupported and no query is made", async () => {
+    const query = fakeClaudeQuery(fires());
+    const engine = claudeSdkEngine({ query, hooks: (target, heard) => claudeHookCallbacks(target, heard, new Map()) });
+    const out = await collect(engine.start(runInput({ start: { hooks: { pipeline: new Pipeline() } } })));
+    expect(failureOf(out.end)).toMatchObject({ kind: "unsupported", capability: "hooks", engine: "sdk" });
+    expect(query.calls).toHaveLength(0);
+  });
+});
+
 describe("a cancel and a timeout keep their own kind after a broken Stop check", () => {
   const options: AgentOptions = agentOptions({ env: { kind: "closed", set: { PATH: "/usr/bin" } } });
   const held: FakeClaudeQueryBehaviour = { holdOpen: true };

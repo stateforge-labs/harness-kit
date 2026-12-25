@@ -1,4 +1,4 @@
-import { ClaudeHook, adapters, handle, Harness, mergeReplies, type Handled } from "@stateforge-labs/harness-hooks";
+import { ClaudeHook, adapters, handle, Harness, mergeReplies, type Handled, type HarnessAdapter } from "@stateforge-labs/harness-hooks";
 import type { HookTarget } from "../types.ts";
 import { HookBrokenError } from "./broken.ts";
 import { BLOCKING_EVENTS, BROKEN_DENY, GATE_EVENTS, HookFailureMode } from "./constants.ts";
@@ -78,8 +78,8 @@ function matcherOf(event: string, callback: HookCallbackBody): ClaudeHookMatcher
 }
 
 /** One in-process callback per Claude hook event for the SDK hooks option; the first prompt of a run is preceded by an emulated SessionStart. */
-export function claudeHookCallbacks(target: HookTarget, observer: HookObserver): ClaudeHookOption {
-  const adapter = adapters.get(Harness.Claude);
+export function claudeHookCallbacks(target: HookTarget, observer: HookObserver, registry: ReadonlyMap<string, HarnessAdapter> = adapters): ClaudeHookOption {
+  const adapter = registry.get(Harness.Claude);
   if (!adapter) return {};
   const gate = sessionStartGate();
   const out: Record<string, ClaudeHookMatcher[]> = {};
