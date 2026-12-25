@@ -7,6 +7,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 ### `@stateforge-labs/harness-hooks`
 
+- Changed: `NeutralEvent.harness` also takes the word of an engine written outside the library.
 - Added the `trusted-proxy` admission mode (`AdmissionMode.TrustedProxy`): no token or `Host` check, the identity (uid, user, groups, locale) comes from configured headers, and a missing or malformed uid header is `401`.
 - Added `ctx.identity` and `ctx.claims` to the middleware context. Claims are the allow-listed `x-hook-<name>` request headers (`claims` option of `createHookHandler`), with validated values.
 - Added `budgetMs` to `createHookHandler` and `handle()`: when the pipeline runs past it, the answer is `{}` (or the deny of a fail-closed pipeline). Worktree events are exempt. `Handled` gains `budgetExhausted`.

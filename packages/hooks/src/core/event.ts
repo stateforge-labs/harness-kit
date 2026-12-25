@@ -38,7 +38,8 @@ export interface WorktreeRef {
 }
 
 export interface NeutralEvent {
-  harness: HarnessId;
+  /** One of the built-in words, or the word of an engine written outside this library. */
+  harness: HarnessId | (string & {});
   kind: NeutralKind;
   native: string;
   session: string | null;
