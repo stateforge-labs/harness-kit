@@ -15,6 +15,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 - **Breaking:** the `Admit` function type now returns `{ refused: Response } | { refused: null; identity? }` instead of `Response | null`.
 - Added `HandleOptions.strict`: a gate event (`pre-tool`, `permission-request`) with no sound answer gets the given deny, also when a layer given no `onFault` of its own fails. `Handled` gains `unanswered` (`UnansweredReason`), which also reports a `Stop` check that broke. Off by default.
 - Added an optional second argument to `Pipeline.run` (`RunOptions`, with a `FaultResolver`).
+- With `strict`, a layer of a gate or `stop` event that answers with something that is no reply object (a forgotten `return`) is a fault. Without `strict` it is still passed over.
 
 ### `@stateforge-labs/harness-hooks-server` (private)
 

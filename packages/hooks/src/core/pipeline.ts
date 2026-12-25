@@ -67,7 +67,10 @@ export interface LayerOptions {
 export type FaultResolver = (chosen: FaultMode | null) => FaultMode;
 
 export interface RunOptions {
-  /** Without it, a fault does what the author chose, and a layer with no choice is skipped. */
+  /**
+   * Without it, a fault does what the author chose, and a layer with no choice is skipped. With it, a layer that answers with
+   * something that is no reply object is a fault too.
+   */
   resolveFault?: FaultResolver;
 }
 
@@ -75,6 +78,12 @@ interface Layer {
   fn: Middleware;
   timeoutMs: number;
   onFault: FaultMode | null;
+}
+
+/** How one run treats the layers that fail. */
+interface Faults {
+  readonly resolve: FaultResolver;
+  readonly noReplyIsFault: boolean;
 }
 
 const asChosen: FaultResolver = (chosen) => chosen ?? FaultSkip;
@@ -118,10 +127,10 @@ export class Pipeline {
   }
 
   run(ctx: HookContext, options: RunOptions = {}): Promise<NeutralReply> {
-    return this.#dispatch(0, ctx, options.resolveFault ?? asChosen);
+    return this.#dispatch(0, ctx, { resolve: options.resolveFault ?? asChosen, noReplyIsFault: options.resolveFault !== undefined });
   }
 
-  #dispatch(index: number, ctx: HookContext, resolveFault: FaultResolver): Promise<NeutralReply> {
+  #dispatch(index: number, ctx: HookContext, faults: Faults): Promise<NeutralReply> {
     const layer = this.#layers[index];
     if (!layer) return Promise.resolve({});
     const name = layer.fn.name || `layer ${index}`;
@@ -145,7 +154,7 @@ export class Pipeline {
       };
       const fault = (message: string) => {
         if (settled) return;
-        const mode = resolveFault(layer.onFault);
+        const mode = faults.resolve(layer.onFault);
         this.#fault(`middleware ${name} ${message}; ${mode === FaultSkip ? "skipped" : "denied"}`);
         finish(mode === FaultSkip ? next() : keepDeny({ deny: mode.deny }));
       };
@@ -157,7 +166,7 @@ export class Pipeline {
         if (!below) {
           clearTimeout(timer);
           remaining -= performance.now() - startedAt;
-          below = this.#dispatch(index + 1, override ?? ctx, resolveFault);
+          below = this.#dispatch(index + 1, override ?? ctx, faults);
           void below.then(() => {
             if (!settled) arm();
           });
@@ -165,11 +174,17 @@ export class Pipeline {
         return below;
       };
 
+      const answered = (reply: unknown) => {
+        if (isReply(reply)) finish(keepDeny(reply));
+        else if (faults.noReplyIsFault) fault("returned no reply");
+        else finish(next());
+      };
+
       arm();
       Promise.resolve()
         .then(() => layer.fn(ctx, next))
         .then(
-          (reply) => finish(isReply(reply) ? keepDeny(reply) : next()),
+          answered,
           (err) => fault(`failed: ${err instanceof Error ? err.message : String(err)}`),
         );
     });

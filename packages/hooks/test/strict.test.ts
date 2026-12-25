@@ -323,3 +323,85 @@ describe("without strict nothing changes", () => {
   });
 
 });
+
+const answeringRaw = (answer: unknown): Middleware => (() => answer) as unknown as Middleware;
+const forgetsItsReturn = (async (_ctx, next) => {
+  await next();
+}) as Middleware;
+
+const NO_REPLIES: readonly (readonly [string, unknown])[] = [
+  ["nothing", undefined],
+  ["null", null],
+  ["a boolean", true],
+  ["a text", "allow"],
+  ["a list", []],
+];
+
+describe("strict: an answer of a layer that is no reply is a fault", () => {
+  for (const [name, answer] of NO_REPLIES) {
+    test(`a gate layer that answers ${name} is denied`, async () => {
+      const faults: string[] = [];
+      const pipeline = new Pipeline({ onFault: (message) => void faults.push(message) }).use(answeringRaw(answer), contextBelow);
+      const out = await handle(claude, preTool(), pipeline, strict);
+      expect(out.reply).toEqual({ deny: STRICT });
+      expect(faults).toEqual(["middleware layer 0 returned no reply; denied"]);
+    });
+  }
+
+  test("PermissionRequest is denied too", async () => {
+    const out = await handle(claude, permission(), new Pipeline().use(answeringRaw(undefined)), strict);
+    expect(out.reply).toEqual({ deny: STRICT });
+  });
+
+  test("a layer that called next and returned nothing is denied", async () => {
+    const out = await handle(claude, preTool(), new Pipeline().use(forgetsItsReturn, contextBelow), strict);
+    expect(out.reply).toEqual({ deny: STRICT });
+  });
+
+  test("a deny from below wins over a layer that returned nothing", async () => {
+    const out = await handle(claude, preTool(), new Pipeline().use(forgetsItsReturn, denying), strict);
+    expect(out.reply).toEqual({ deny: LAYER_DENY });
+  });
+
+  test("the chosen mode of the layer decides: a deny", async () => {
+    const out = await handle(claude, preTool(), new Pipeline().use(answeringRaw(undefined), { onFault: { deny: LAYER_DENY } }), strict);
+    expect(out.reply).toEqual({ deny: LAYER_DENY });
+  });
+
+  test("the chosen mode of the layer decides: skip goes on", async () => {
+    const pipeline = new Pipeline().use(answeringRaw(undefined), { onFault: FaultSkip }).use(contextBelow);
+    const out = await handle(claude, preTool(), pipeline, strict);
+    expect(out.reply).toEqual({ context: LAYER_CONTEXT });
+  });
+
+  test("a stop check that returned nothing is reported as a layer fault", async () => {
+    const out = await handle(claude, stop(), new Pipeline().use(answeringRaw(undefined)), strict);
+    expect(out.unanswered).toBe(UnansweredReason.LayerFault);
+    expect(out.body).toEqual({});
+  });
+
+  test("a stop check that called next and returned nothing is reported", async () => {
+    const out = await handle(claude, stop(), new Pipeline().use(forgetsItsReturn), strict);
+    expect(out.unanswered).toBe(UnansweredReason.LayerFault);
+  });
+
+  test("an event that is not a gate goes on as before", async () => {
+    const out = await handle(claude, postTool(), new Pipeline().use(answeringRaw(undefined), contextBelow), strict);
+    expect(out.reply).toEqual({ context: LAYER_CONTEXT });
+  });
+
+  test("without strict a layer that answers nothing is passed over", async () => {
+    const faults: string[] = [];
+    const pipeline = new Pipeline({ onFault: (message) => void faults.push(message) }).use(answeringRaw(undefined), contextBelow);
+    const out = await handle(claude, preTool(), pipeline);
+    expect(out.reply).toEqual({ context: LAYER_CONTEXT });
+    expect(faults).toEqual([]);
+  });
+
+  for (const [name, deny] of [["true", true], ["an empty object", {}]] as const) {
+    test(`a layer that answers deny as ${name} still gives Claude a deny`, async () => {
+      const out = await handle(claude, preTool(), new Pipeline().use(answeringRaw({ deny })), strict);
+      expect((out.body as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+  }
+});
