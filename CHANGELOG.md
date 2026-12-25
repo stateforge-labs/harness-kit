@@ -38,6 +38,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 ### `@stateforge-labs/harness-adapters`
 
+- Added to the OpenCode agent engine: `store`, `resume` and `checkpoint`, with `session` events. Only finished messages are stored, without secrets or folders of the run, and every stored entry is checked before a session is taken up again.
 - Added the `./declaration` entry: `harnessDeclarations()`, `declarationOf(word)` and `declarationDigest()`, what each harness with an agent engine can do, as plain data. Loading it loads no maker's package and no engine.
 - Changed: `abilities.hooks` of a declaration holds only what the driver states in `agentFacts.brokenHooks`. `agentContract` has a new check `broken-hook` that breaks a layer and proves each stated point; a subject gives it `driver` and, per stated point, a run in `broken`.
 - Changed (breaking for layers that match raw names): in an agent run the pipeline, `tool` and `refused` events name a tool of a given server without the server and say it in `server`. The finishing tool of a structured output is answered by the library and reaches neither the pipeline nor an event.

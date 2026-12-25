@@ -73,6 +73,7 @@ export interface Setup {
 export interface Seen {
   readonly ok: boolean;
   readonly output: unknown;
+  readonly failure: string | null;
   readonly events: readonly AgentEvent[];
   readonly requests: readonly RecordedRequest[];
   readonly calls: number;
@@ -98,7 +99,7 @@ export async function run(setup: Setup = {}): Promise<Seen> {
   const events: AgentEvent[] = [];
   for await (const event of started.events) events.push(event);
   const result = await started.settled;
-  const seen = { ok: result.ok, output: result.ok ? result.value.output : null, events, requests: api.requests, calls: server.calls(), asked: server.methods.length };
+  const seen = { ok: result.ok, output: result.ok ? result.value.output : null, failure: result.ok ? null : result.failure.kind, events, requests: api.requests, calls: server.calls(), asked: server.methods.length };
   await runtime.close();
   await api.close();
   await server.close();

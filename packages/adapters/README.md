@@ -244,11 +244,11 @@ SDK engine:
 | `mcp-stdio` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
 | `closed-env` | supported | unmeasured: does a closed environment keep a Codex SDK run working? | supported |
 | `base-url` | supported | unsupported: not-implemented | supported |
-| `resume` | supported | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
-| `resume-checkpoint` | supported | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
+| `resume` | supported | unmeasured: has this harness been measured for the agent facet? | supported |
+| `resume-checkpoint` | supported | unmeasured: has this harness been measured for the agent facet? | supported |
 | `per-turn-usage` | supported | unsupported: not-implemented | supported |
 | `unknown-tool-detection` | supported | unmeasured: one exec tool nests the other tools; can an unknown tool be told apart? | supported |
-| `session-store` | supported | unsupported: harness-limit | unsupported: harness-limit |
+| `session-store` | supported | unsupported: harness-limit | supported |
 | `max-budget` | supported | unsupported: not-implemented | unsupported: not-implemented |
 <!-- sdk-cells:end -->
 

@@ -43,11 +43,11 @@ const CLAUDE = {
 const OPENCODE = {
   version: 1,
   harness: { word: "opencode", also: [], program: "2.5.1" },
-  options: { effort: [], max_turns: true, output_schema: true, resume: false, max_budget: false },
+  options: { effort: [], max_turns: true, output_schema: true, resume: true, max_budget: false },
   harness_options: { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object", properties: {}, additionalProperties: false },
   accounts: [{ provider: "anthropic", kind: "key" }],
   protocols: ["anthropic-messages"],
-  abilities: { hooks: { before_tool: "refuses", stop: "run-fails" }, resume: false, usage: true, structured_output: true },
+  abilities: { hooks: { before_tool: "refuses", stop: "run-fails" }, resume: true, usage: true, structured_output: true },
 };
 
 describe("the declaration", () => {

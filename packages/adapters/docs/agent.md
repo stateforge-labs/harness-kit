@@ -343,7 +343,7 @@ The same scripts were run with Claude Code 2.1.358 and a stand-in model. Besides
 | Case | Claude | OpenCode |
 | --- | --- | --- |
 | `max-turns` after one tool call with `maxTurns: 1` | `turns: 2` | `turns: 1`, the calls that were made |
-| events of that run | `started`, `session`, `turn`, `tool`, `session`, `usage` | `started`, `turn`, `tool`, `usage` (no `session` events yet) |
+| events of that run | `started`, `session`, `turn`, `tool`, `session`, `usage` | `started`, `session`, `turn`, `tool`, `usage`, and a `session` more for each save of a run with a store |
 
 ### Account and declaration
 
@@ -351,9 +351,32 @@ OpenCode runs with an API key of one account, `anthropic`; a plan is not offered
 `baseUrl`, which is what an agent run passes, is that account. It has no special options, so a run that sets `harnessOptions` is refused,
 and it has no `maxBudgetUsd`.
 
-The cells and all five hook points are measured with the real library (`scripts/measure-opencode.ts`, each case with a control). Resume,
-session store and effort have no row yet, so a run that asks for them is refused. The exported `agentContract` passes over a child in
-memory except its checks of sessions and resume.
+The cells and all five hook points are measured with the real library (`scripts/measure-opencode.ts`, each case with a control). Effort
+has no row yet, so a run that asks for it is refused. The exported `agentContract` passes over a child in memory.
+
+### Session store and resume
+
+`store`, `resume` and `checkpoint` mean what they mean with Claude, with these differences:
+
+| Where | OpenCode |
+| --- | --- |
+| resume without a `store` | `session-not-found`: nothing of a session is kept on disk |
+| `checkpoint` of a `session` event | the last assistant message that is in the store, `null` without a store; a checkpoint that names no stored message is `invalid-config` on `resume.checkpoint` |
+| the store key | `{ projectKey: "opencode", sessionId }`, no subkeys |
+| the entries | one for each message (`uuid` is the message id) and one head (`uuid` is the session id) with the format number and the order of the messages. A later entry with the same `uuid` replaces the earlier one, so `load` returns entries in the order they were appended, or keeps the latest of each `uuid` |
+| reading | every entry is checked before any model call; a broken or foreign one, or a head of another format number, ends the run as `store-failed` |
+| writing | before each model request and at the end of a turn; after a write that fails no model is called and the run ends `store-failed` |
+
+What is stored holds no key, bearer or instructions (secrets are redacted), no answer body of the model API, and no folder of the run: `cwd`,
+`configDir`, `home` and `tmpDir` are replaced by marks and put back as the folders of the run that resumes. A tool result or a prompt that
+names one of them comes back with the present folder.
+
+Only finished messages are stored, so a stored session never holds a tool call without its result. What a model sees after a run that did
+not end well:
+
+- cancelled during a tool call: the call, with the result `Tool execution interrupted`;
+- the process died during a tool call: neither the call nor its result, only what was stored before that model request. The tool may have
+  run, and the model may call it again.
 
 ## Adding a harness
 
@@ -435,4 +458,4 @@ Not established, and therefore not claimed anywhere in the tables:
 - a cancel with a grandchild that outlives the leader, on a real SDK run (covered by a test with real processes);
 - the platform binary bundled with the SDK package, Windows and macOS (the reap uses a POSIX process group);
 - every hook point of Codex (`unmeasured`);
-- Codex under its SDK, and OpenCode under its library for resume, the session store and effort.
+- Codex under its SDK, and OpenCode under its library for effort.

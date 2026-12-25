@@ -7,7 +7,7 @@ import { Kind, Pipeline, type Middleware, type NeutralKind, type NeutralReply } 
 import { HookPoint } from "../../src/agent/constants.ts";
 import type { AgentEvent } from "../../src/agent/types.ts";
 import { CapabilityName } from "../../src/core/capability.ts";
-import { messagesTextStream, messagesToolUseStream } from "../../src/testing/index.ts";
+import { fakeTranscriptStore, messagesTextStream, messagesToolUseStream, type FakeTranscriptStore } from "../../src/testing/index.ts";
 import { recordingMessagesApi, type RecordedRequest } from "../../test/agent/integration/recording-messages-api.ts";
 import { CANARY, filesWith, GIVEN, INSTRUCTIONS, KEY, makeWorld, PROMPT, run, TOOL, type Seen } from "./opencode-world.ts";
 
@@ -157,6 +157,58 @@ async function ephemeral(): Promise<Checks> {
   };
 }
 
+const storedText = (store: FakeTranscriptStore): string => [...store.entries.values()].flat().map((entry) => entry.json).join();
+
+function sessionOf(seen: Seen): { readonly sessionId: never; readonly checkpoint: string } {
+  const last = seen.events.findLast((event) => event.kind === "session");
+  return { sessionId: (last?.kind === "session" ? last.id : "") as never, checkpoint: (last?.kind === "session" ? last.checkpoint : null) ?? "" };
+}
+
+async function sessionStore(): Promise<Checks> {
+  const store = fakeTranscriptStore();
+  const kept = await run({ scripts: COUNT_ONCE, start: { store, prompt: PLANTED } });
+  const failing = fakeTranscriptStore();
+  failing.failNext();
+  const failed = await run({ start: { store: failing } });
+  const text = storedText(store);
+  return {
+    ran: kept.ok && kept.requests.length === 2,
+    "the prompt reached the store (control)": text.includes(PLANTED),
+    "neither the key nor the instructions did": !text.includes(KEY) && !text.includes(INSTRUCTIONS),
+    "a failing store ends the run": failed.failure === "store-failed",
+    "no model call follows it": failed.requests.length === 0,
+  };
+}
+
+async function resume(): Promise<Checks> {
+  const store = fakeTranscriptStore();
+  const first = await run({ start: { store, prompt: PLANTED } });
+  const { sessionId } = sessionOf(first);
+  const resumed = await run({ start: { store, resume: { sessionId } } });
+  const fresh = await run({ start: { store: fakeTranscriptStore() } });
+  return {
+    ran: first.ok && resumed.ok && fresh.ok,
+    "a run elsewhere carries the earlier prompt": carries(resumed.requests[0], PLANTED),
+    "it keeps the session id": sessionOf(resumed).sessionId === sessionId,
+    "a run without resume does not carry it (control)": !anyCarries(fresh, PLANTED),
+  };
+}
+
+async function resumeCheckpoint(): Promise<Checks> {
+  const store = fakeTranscriptStore();
+  const first = await run({ start: { store, prompt: PLANTED } });
+  const { sessionId, checkpoint } = sessionOf(first);
+  const second = await run({ start: { store, resume: { sessionId }, prompt: CONTEXT } });
+  const whole = await run({ start: { store, resume: { sessionId } } });
+  const cut = await run({ start: { store, resume: { sessionId, checkpoint } } });
+  return {
+    ran: first.ok && second.ok && whole.ok && cut.ok,
+    "a resume without checkpoint carries the later prompt (control)": carries(whole.requests[0], CONTEXT),
+    "a resume with it carries the earlier one": carries(cut.requests[0], PLANTED),
+    "and not the later one": !anyCarries(cut, CONTEXT),
+  };
+}
+
 async function structuredOutput(): Promise<Checks> {
   const scripts = [callOf(FINISH, { total: "three" }), callOf(FINISH, { total: 3 })];
   const asked = await run({ scripts, start: { outputSchema: TOTAL } });
@@ -262,6 +314,9 @@ export const OPENCODE_CASES: Readonly<Record<string, Case>> = {
   [CapabilityName.StructuredOutput]: structuredOutput,
   [CapabilityName.Ephemeral]: ephemeral,
   [CapabilityName.PerTurnUsage]: perTurnUsage,
+  [CapabilityName.SessionStore]: sessionStore,
+  [CapabilityName.Resume]: resume,
+  [CapabilityName.ResumeCheckpoint]: resumeCheckpoint,
   [CapabilityName.UnknownToolDetection]: unknownToolDetection,
   [HookPoint.PreTool]: preTool,
   [HookPoint.PostTool]: postTool,
