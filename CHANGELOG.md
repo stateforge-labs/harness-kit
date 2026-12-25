@@ -16,6 +16,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added `HandleOptions.strict`: a gate event (`pre-tool`, `permission-request`) with no sound answer gets the given deny, also when a layer given no `onFault` of its own fails. `Handled` gains `unanswered` (`UnansweredReason`), which also reports a `Stop` check that broke. Off by default.
 - Added an optional second argument to `Pipeline.run` (`RunOptions`, with a `FaultResolver`).
 - With `strict`, a layer of a gate or `stop` event that answers with something that is no reply object (a forgotten `return`) is a fault. Without `strict` it is still passed over.
+- Added `Pipeline.resolvesFaults`. With `strict`, a pipeline without this mark (an older copy) is not run and counts as `pipeline-failed`.
 
 ### `@stateforge-labs/harness-hooks-server` (private)
 
@@ -36,7 +37,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 - The MCP servers of an agent run reach Claude Code over stdin (`mcpServersDelivery: "initialize"`). A `binary.path` older than 2.1.326 now fails at startup.
 - A broken hook now refuses the tool. A `PreToolUse` or `PermissionRequest` with no sound answer is denied, or its callback throws under `onFailure: "block"`; a layer given no `onFault` of its own is no longer skipped there. A `refused` event with `source: "hook"` and `reason: "hook-broken"` says so.
 - **Breaking:** added the run failure kind `hook-broken` (`point: "stop"`): a run whose last `Stop` hook check broke no longer ends ok. `SubagentStop` is not covered.
-- Needs the `harness-hooks` release that has `HandleOptions.strict`.
+- Needs the `harness-hooks` release that has `HandleOptions.strict`. A `start.hooks.pipeline` from an older `harness-hooks` is refused with `invalid-config` on `hooks`.
 
 ## harness-adapters 0.7.0 - 2026-11-23
 

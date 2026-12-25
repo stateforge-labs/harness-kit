@@ -405,3 +405,45 @@ describe("strict: an answer of a layer that is no reply is a fault", () => {
     });
   }
 });
+
+/** A pipeline of a harness-hooks version that knows nothing of strict: no mark, and its faults are its own. */
+function olderPipeline(runs: { count: number }, failClosed?: Deny): Pipeline {
+  return {
+    failClosed,
+    run: () => {
+      runs.count += 1;
+      return Promise.resolve({ allow: true });
+    },
+  } as unknown as Pipeline;
+}
+
+describe("strict: a pipeline that cannot report layer faults is not trusted", () => {
+  test("every pipeline of this version carries the mark", () => {
+    expect(new Pipeline().resolvesFaults).toBe(true);
+  });
+
+  for (const [name, raw] of GATES) {
+    test(`${name}: an older pipeline is not run and the call is denied`, async () => {
+      const runs = { count: 0 };
+      const out = await handle(claude, raw(), olderPipeline(runs), strict);
+      expect(runs.count).toBe(0);
+      expect(out.reply).toEqual({ deny: STRICT });
+    });
+  }
+
+  test("an older pipeline is not run on a stop, which is reported as a failed pipeline", async () => {
+    const runs = { count: 0 };
+    const errors: string[] = [];
+    const out = await handle(claude, stop(), olderPipeline(runs), { ...strict, onError: (message) => void errors.push(message) });
+    expect(runs.count).toBe(0);
+    expect(out.unanswered).toBe(UnansweredReason.PipelineFailed);
+    expect(errors).toEqual(["pipeline cannot report layer faults, so it was not run (claude)"]);
+  });
+
+  test("without strict an older pipeline runs as before", async () => {
+    const runs = { count: 0 };
+    const out = await handle(claude, preTool(), olderPipeline(runs));
+    expect(runs.count).toBe(1);
+    expect(out.reply).toEqual({ allow: true });
+  });
+});

@@ -89,6 +89,8 @@ interface Faults {
 const asChosen: FaultResolver = (chosen) => chosen ?? FaultSkip;
 
 export class Pipeline {
+  /** `run` takes a `resolveFault`. A caller that depends on it asks for this mark, because a pipeline of an older copy lacks it. */
+  readonly resolvesFaults = true;
   readonly #layers: Layer[] = [];
   readonly #timeoutMs: number;
   readonly #onFault: (message: string) => void;

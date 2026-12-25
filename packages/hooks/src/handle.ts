@@ -40,6 +40,8 @@ const isStop = (event: NeutralEvent | null): boolean => event?.kind === Kind.Sto
 /** What `strict` makes of one call. Without `strict` every method leaves the answer as it is and `reason` stays null. */
 interface Verdict {
   readonly reason: UnansweredReason | null;
+  /** Whether this pipeline may answer at all. */
+  trusts(pipeline: Pipeline): boolean;
   /** Keeps the first reason this call was given. */
   note(reason: UnansweredReason): void;
   /** How the pipeline resolves the fault of a layer for this event. */
@@ -59,6 +61,7 @@ function failClosedReply(pipeline: Pipeline): NeutralReply {
 
 const lenient = (pipeline: Pipeline): Verdict => ({
   reason: null,
+  trusts: () => true,
   note: () => {},
   faults: () => ({}),
   noReply: () => failClosedReply(pipeline),
@@ -80,6 +83,7 @@ function strictVerdict(pipeline: Pipeline, deny: Deny): Verdict {
     get reason() {
       return first;
     },
+    trusts: (candidate) => candidate.resolvesFaults === true,
     note,
     faults(event) {
       if (isGate(event)) return { resolveFault: denyOnFault };
@@ -158,7 +162,12 @@ export async function handle(
   let budgetExhausted = false;
   try {
     decoded = adapter.decode(raw);
-    if (decoded.event) {
+    if (!decoded.event) {
+      verdict.note(UnansweredReason.NotDecoded);
+    } else if (!verdict.trusts(pipeline)) {
+      onError(HandleFailure.UnmarkedPipeline(adapter.id), undefined);
+      reply = verdict.noReply(decoded.event, UnansweredReason.PipelineFailed);
+    } else {
       const ctx: HookContext = {
         event: decoded.event,
         rules: adapter.rules,
@@ -174,8 +183,6 @@ export async function handle(
       } else {
         reply = verdict.replied(ctx.event, await pipeline.run(ctx, verdict.faults(ctx.event)));
       }
-    } else {
-      verdict.note(UnansweredReason.NotDecoded);
     }
   } catch (err) {
     onError(`decode or pipeline failed (${adapter.id})`, err);

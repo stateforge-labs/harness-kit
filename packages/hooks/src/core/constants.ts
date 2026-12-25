@@ -8,6 +8,7 @@ export const PermissionDecision = { Deny: "deny", Ask: "ask" } as const;
 
 export const HandleFailure = {
   BudgetExhausted: (budgetMs: number, harness: string) => `hook budget of ${budgetMs} ms exhausted (${harness})`,
+  UnmarkedPipeline: (harness: string) => `pipeline cannot report layer faults, so it was not run (${harness})`,
 } as const;
 
 /** The event kinds that ask before a tool runs: a strict `handle()` answers these with a deny when it has no sound answer. */

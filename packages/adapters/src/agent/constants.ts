@@ -36,6 +36,7 @@ export const AgentMessage = {
   BadRecoveryPrompt: "the recovery prompt must be a non-empty string",
   BadStore: "the transcript store needs append, load and listSubkeys",
   BadHooks: "the hook target needs a pipeline",
+  OlderHooks: "the hook pipeline cannot report layer faults: use the harness-hooks version that this package pins",
   BadMcpLimit: "the MCP output limit must be a positive integer",
   Cancelled: "the agent run was cancelled",
   TimedOut: "the agent run exceeded its time limit",

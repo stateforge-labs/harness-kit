@@ -287,8 +287,18 @@ function portShape(start: AgentStart): RunFailure | null {
   if (store !== undefined && (!isObject(store) || typeof store["append"] !== "function" || typeof store["load"] !== "function" || typeof store["listSubkeys"] !== "function")) {
     return invalid(AgentMessage.BadStore, AgentField.Store);
   }
-  const hooks: unknown = start.hooks;
-  return hooks !== undefined && (!isObject(hooks) || !isObject(hooks["pipeline"])) ? invalid(AgentMessage.BadHooks, AgentField.Hooks) : null;
+  return hooksShape(start.hooks);
+}
+
+function hooksShape(hooks: unknown): RunFailure | null {
+  if (hooks === undefined) {
+    return null;
+  }
+  const pipeline = isObject(hooks) ? hooks["pipeline"] : undefined;
+  if (!isObject(pipeline)) {
+    return invalid(AgentMessage.BadHooks, AgentField.Hooks);
+  }
+  return pipeline["resolvesFaults"] === true ? null : invalid(AgentMessage.OlderHooks, AgentField.Hooks);
 }
 
 function startCells(start: AgentStart): readonly CapabilityKey[] {

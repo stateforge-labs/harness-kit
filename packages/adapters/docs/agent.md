@@ -121,6 +121,8 @@ Hooks are the consumer's: it passes a [`harness-hooks`](https://github.com/state
   ended, therefore ends with the failure `hook-broken` (`point: "stop"`) and never `ok`. A later `Stop` check that is answered makes the run
   fine again. A cancel, a timeout and a store failure keep their own kind, and a result that already was a failure keeps its kind.
   `SubagentStop` is not covered.
+- The pipeline must come from a `harness-hooks` version that can report layer faults (the one this package pins). An older one is refused
+  before anything starts: `invalid-config` on `hooks`.
 
 `agent.hooks` is a table, per hook point (`pre-tool`, `post-tool`, `stop`, `session-start`, `prompt-submit`), of the support state for the
 harness under its SDK: `supported`, `emulated` (with how) or `unmeasured`. For Claude, `session-start` is `emulated`. For every harness

@@ -193,6 +193,22 @@ describe("a run whose Stop check broke never ends ok", () => {
   });
 });
 
+describe("a pipeline of an older harness-hooks is refused before anything starts", () => {
+  const options: AgentOptions = agentOptions({ env: { kind: "closed", set: { PATH: "/usr/bin" } } });
+  const older = { run: () => Promise.resolve({}), failClosed: undefined } as unknown as Pipeline;
+
+  test("the run ends invalid-config on hooks and no query is made", async () => {
+    const query = fakeClaudeQuery(fires());
+    const engine = claudeSdkEngine({ query, hooks: claudeHookCallbacks });
+    const runtime = createRuntime({ source: {}, fs: fakeFs({ dirs: Object.values(options.dirs) }), agentEngines: { claude: engine } });
+    const built = runtime.agent("claude", options);
+    if (!built.ok) throw new Error(built.failure.message);
+    const result = await built.value.start({ instructions: "i", prompt: "p", maxTurns: 1, hooks: { pipeline: older } }).settled;
+    expect(failureOf(result)).toEqual({ kind: "invalid-config", field: "hooks", message: expect.stringContaining("harness-hooks version that this package pins") });
+    expect(query.calls).toHaveLength(0);
+  });
+});
+
 describe("a cancel and a timeout keep their own kind after a broken Stop check", () => {
   const options: AgentOptions = agentOptions({ env: { kind: "closed", set: { PATH: "/usr/bin" } } });
   const held: FakeClaudeQueryBehaviour = { holdOpen: true };

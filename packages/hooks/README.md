@@ -57,7 +57,8 @@ the middleware section of the [architecture page](https://github.com/stateforge-
 A caller that must refuse when the hooks broke passes `strict: { deny }`. For a gate event (`PreToolUse`, `PermissionRequest`) the reply
 is then that deny when the pipeline throws, the budget ends, the event names no tool, or a layer given no `onFault` of its own fails; a
 layer set to `onFault: "skip"` is still skipped, and a deny from any layer still wins. A layer that answers with something that is no
-reply object (a forgotten `return`) has failed too. `Handled.unanswered` names what the caller cannot
+reply object (a forgotten `return`) has failed too. A `Pipeline` of an older copy of this package cannot say which layer failed: with
+`strict` it is not run, a gate gets the deny and a `Stop` check is reported as broken. `Pipeline.resolvesFaults` is the mark. `Handled.unanswered` names what the caller cannot
 get an answer for: an event that was not decoded, a reply that could not be encoded, and a `Stop` check that broke (a deny means nothing
 on a stop, so none is made; `SubagentStop` is not covered). Act on it by refusing. Without `strict` nothing changes and `unanswered` is
 `null`. A layer that runs a second `Pipeline` itself does not pass `strict` on to it.
