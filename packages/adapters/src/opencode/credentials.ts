@@ -5,6 +5,7 @@ import { CredentialReason, CredentialUnsupportedReason, type RunFailure } from "
 import { fail, ok, type Result } from "../core/result.ts";
 import { EnvVar } from "../env.ts";
 import { OpenCodeProviderEnv } from "./constants.ts";
+import { OPENCODE_KEY_PROVIDER } from "./id.ts";
 
 export const OPENCODE_CREDENTIAL_VARS: readonly string[] = [
   EnvVar.AnthropicApiKey,
@@ -35,7 +36,7 @@ function openCodeInjection(spec: CredentialSpec): Result<Injection, RunFailure> 
       if (!key.ok) {
         return fail(key.failure);
       }
-      const name = providerVar(spec.provider);
+      const name = providerVar(spec.provider ?? (spec.baseUrl === undefined ? undefined : OPENCODE_KEY_PROVIDER));
       if (!name.ok) {
         return fail(name.failure);
       }

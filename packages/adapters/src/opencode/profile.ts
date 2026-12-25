@@ -1,4 +1,4 @@
-import { Harness } from "@stateforge-labs/harness-hooks";
+import { OPENCODE_ID } from "./id.ts";
 import { EvidenceKind, measured, unmeasured, type EvidenceRef } from "../core/evidence.ts";
 import { deepFreeze, type Profile } from "../core/profile.ts";
 import { LINUX_ARGV_EVIDENCE, LINUX_MAX_ARG_BYTES, LINUX_MAX_ARGV_BYTES } from "../core/limits.ts";
@@ -12,7 +12,7 @@ const OPENCODE_VERSION = "2.2.6";
 const HELP: EvidenceRef = { kind: EvidenceKind.Capture, ref: "fixtures/opencode/headless/help.txt", harnessVersion: OPENCODE_VERSION, capturedAt: CAPTURED_AT };
 
 export const OPENCODE_PROFILE: Profile = deepFreeze({
-  id: Harness.OpenCode,
+  id: OPENCODE_ID,
   binary: OPENCODE_BINARY,
   nestedEnv: measured([], { kind: EvidenceKind.Shipped, ref: "src/opencode/launch.ts", harnessVersion: null, capturedAt: CAPTURED_AT }),
   model: { syntax: measured("provider/model#variant", HELP) },

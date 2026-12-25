@@ -1,5 +1,7 @@
-import { CapabilityName, cell, emulated, supported, unmeasuredSupport, unsupported, UnsupportedReason, type Capabilities } from "../core/capability.ts";
+import { CapabilityName, cell, emulated, supported, unmeasuredSupport, unsupported, UnsupportedReason, type Capabilities, type Support } from "../core/capability.ts";
+import { measuredSupport } from "../core/measurement.ts";
 import { OPENCODE_MEASURED, OpenCodeToolsOffLeftovers } from "./constants.ts";
+import { OPENCODE_MEASUREMENTS } from "./measurements.ts";
 
 export const OPENCODE_TOOLS_OFF_HOW = `permissions deny rules in OPENCODE_CONFIG_CONTENT hide read, edit, glob, grep, shell, subagent, webfetch, websearch, execute and question; the model still lists ${OpenCodeToolsOffLeftovers.join(", ")} (${OPENCODE_MEASURED}); whether those leftovers can run is untested`;
 export const OPENCODE_SETTINGS_SKIP_HOW = `an empty OPENCODE_CONFIG_DIR replaces the global config directory and OPENCODE_DISABLE_PROJECT_CONFIG and OPENCODE_DISABLE_CLAUDE_CODE are set; an AGENTS.md marker in the global config was not obeyed, global plugins untested, auth stays in the data directory (${OPENCODE_MEASURED})`;
@@ -13,6 +15,7 @@ export const OPENCODE_CLOSED_ENV = unmeasuredSupport("does a closed environment 
 export const OPENCODE_BASE_URL = unmeasuredSupport("which config key points an OpenCode run at another base url?");
 export const AGENT_UNMEASURED = "has this harness been measured for the agent facet?";
 export const OPENCODE_SDK_UNMEASURED = unmeasuredSupport(AGENT_UNMEASURED);
+const sdk = (name: CapabilityName): Support => measuredSupport(OPENCODE_MEASUREMENTS, name);
 export const OPENCODE_SDK_NO_STORE = unsupported(UnsupportedReason.HarnessLimit);
 
 export const OPENCODE_CAPABILITIES: Capabilities = {
@@ -23,11 +26,11 @@ export const OPENCODE_CAPABILITIES: Capabilities = {
   [CapabilityName.Cost]: cell(supported),
   [CapabilityName.SettingsSources]: cell(OPENCODE_SETTINGS_SKIP, OPENCODE_SDK_UNMEASURED),
   [CapabilityName.BuiltinToolsOff]: cell(OPENCODE_BUILTINS_OFF, OPENCODE_SDK_UNMEASURED),
-  [CapabilityName.McpNone]: cell(OPENCODE_MCP_NONE),
+  [CapabilityName.McpNone]: cell(OPENCODE_MCP_NONE, OPENCODE_SDK_UNMEASURED),
   [CapabilityName.McpAllowlist]: cell(unsupported(UnsupportedReason.EngineLimit), OPENCODE_SDK_UNMEASURED),
   [CapabilityName.McpStdio]: cell(unsupported(UnsupportedReason.NotImplemented)),
-  [CapabilityName.ClosedEnv]: cell(OPENCODE_CLOSED_ENV, OPENCODE_SDK_UNMEASURED),
-  [CapabilityName.BaseUrl]: cell(OPENCODE_BASE_URL),
+  [CapabilityName.ClosedEnv]: cell(OPENCODE_CLOSED_ENV, sdk(CapabilityName.ClosedEnv)),
+  [CapabilityName.BaseUrl]: cell(OPENCODE_BASE_URL, sdk(CapabilityName.BaseUrl)),
   [CapabilityName.Resume]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
   [CapabilityName.ResumeCheckpoint]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
   [CapabilityName.PerTurnUsage]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),

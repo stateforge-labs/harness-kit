@@ -1,5 +1,5 @@
 /** Words and numbers the parent and the child both use; the child imports this file, so it imports nothing. */
-export const OPENCODE_SDK_VERSION = "2.5.1";
+export { OPENCODE_SDK_VERSION } from "../../sdk-version.ts";
 
 export const Message = {
   Init: "init",

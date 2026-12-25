@@ -20,6 +20,8 @@ const TABLES: Readonly<Record<string, Capabilities>> = {
 const ENGINE_LIMIT = unsupported(UnsupportedReason.EngineLimit);
 const NOT_IMPLEMENTED = unsupported(UnsupportedReason.NotImplemented);
 
+const MEASURED_AGENTS: readonly string[] = ["claude", "opencode"];
+
 describe("capability tables", () => {
   for (const [harness, table] of Object.entries(TABLES)) {
     test(`${harness} has a cell for every capability on both engines`, () => {
@@ -63,7 +65,7 @@ describe("capability tables", () => {
       const agent: readonly string[] = [...AGENT_CELLS, "base-url", "mcp-none", "effort"];
       for (const name of CAPABILITY_NAMES) {
         const usable = isUsable(table[name as keyof Capabilities].sdk);
-        expect(usable && (harness !== "claude" || !agent.includes(name))).toBe(false);
+        expect(usable && (!MEASURED_AGENTS.includes(harness) || !agent.includes(name))).toBe(false);
       }
     });
   }

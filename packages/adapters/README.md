@@ -239,11 +239,11 @@ SDK engine:
 | `cost` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
 | `settings-sources` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
 | `builtin-tools-off` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
-| `mcp-none` | supported | unsupported: not-implemented | unsupported: not-implemented |
+| `mcp-none` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
 | `mcp-allowlist` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
 | `mcp-stdio` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `closed-env` | supported | unmeasured: does a closed environment keep a Codex SDK run working? | unmeasured: has this harness been measured for the agent facet? |
-| `base-url` | supported | unsupported: not-implemented | unsupported: not-implemented |
+| `closed-env` | supported | unmeasured: does a closed environment keep a Codex SDK run working? | supported |
+| `base-url` | supported | unsupported: not-implemented | supported |
 | `resume` | supported | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
 | `resume-checkpoint` | supported | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
 | `per-turn-usage` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |

@@ -268,7 +268,7 @@ no maker's package, starts no process and loads no engine, so a build step or a 
 
 | Export | Returns |
 | --- | --- |
-| `harnessDeclarations()` | every declaration. Today one: Claude |
+| `harnessDeclarations()` | every declaration. Today Claude and OpenCode |
 | `declarationOf(word)` | the declaration with this word or alias, or `null` |
 | `declarationDigest()` | the sha256, in hex, of `harnessDeclarations()` as JSON with sorted member names and no white space. Two builds that differ in any fact have different digests |
 
@@ -341,6 +341,16 @@ The same scripts were run with Claude Code 2.1.358 and a stand-in model. Besides
 | `max-turns` after one tool call with `maxTurns: 1` | `turns: 2` | `turns: 1`, the calls that were made |
 | events of that run | `started`, `session`, `turn`, `tool`, `session`, `usage` | `started`, `turn`, `tool`, `usage` (no `session` events yet) |
 | a finishing call that never fits | ends `unparsable` after a number of tries of its own | goes on until `max-turns` |
+
+### Account and declaration
+
+OpenCode runs with an API key of one account, `anthropic`; a plan is not offered. A credential that names no `provider` but carries a
+`baseUrl`, which is what an agent run passes, is that account. It has no special options, so a run that sets `harnessOptions` is refused,
+and it has no `maxBudgetUsd`.
+
+Only `closed-env` and `base-url` are measured for this engine (`scripts/measure-opencode.ts`). Every other cell and every hook point is
+still unmeasured, so the declaration claims no resume, usage, structured output or hook ability for it yet, although a run carries them as
+described above.
 
 ## Adding a harness
 

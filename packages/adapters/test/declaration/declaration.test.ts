@@ -40,24 +40,34 @@ const CLAUDE = {
   abilities: { hooks: { before_tool: "refuses", stop: "run-fails" }, resume: true, usage: true, structured_output: true },
 };
 
+const OPENCODE = {
+  version: 1,
+  harness: { word: "opencode", also: [], program: "2.5.1" },
+  options: { effort: [], max_turns: true, output_schema: false, resume: false, max_budget: false },
+  harness_options: { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object", properties: {}, additionalProperties: false },
+  accounts: [{ provider: "anthropic", kind: "key" }],
+  protocols: ["anthropic-messages"],
+  abilities: { hooks: {}, resume: false, usage: false, structured_output: false },
+};
+
 describe("the declaration", () => {
-  test("lists Claude, the one harness with an agent engine", () => {
-    expect(harnessDeclarations()).toEqual([CLAUDE] as never);
+  test("lists the two harnesses with an agent engine", () => {
+    expect(harnessDeclarations()).toEqual([CLAUDE, OPENCODE] as never);
   });
 
   test("names the version of the maker's package that the manifest pins", () => {
     expect(harnessDeclarations()[0]?.harness.program).toBe(manifest.peerDependencies["@anthropic-ai/claude-agent-sdk"] as string);
   });
 
-  test("has one declaration for each built-in driver with an agent engine, under the words of that driver", () => {
-    const withEngine = Object.values(builtinDrivers()).filter((driver) => driver.run.agent !== undefined);
-    expect(harnessDeclarations().map(({ harness }) => [harness.word, harness.also])).toEqual(withEngine.map((driver) => [driver.word, driver.also]) as never);
+  test("has one declaration for each built-in driver with facts for an agent engine, under the words of that driver", () => {
+    const withFacts = Object.values(builtinDrivers()).filter((driver) => driver.agentFacts !== undefined);
+    expect(harnessDeclarations().map(({ harness }) => [harness.word, harness.also])).toEqual(withFacts.map((driver) => [driver.word, driver.also]) as never);
   });
 
   test("is found by its word and by its alias, and by nothing else", () => {
     expect(declarationOf("claude-agent-sdk")).toBe(harnessDeclarations()[0] ?? null);
     expect(declarationOf("claude")).toBe(harnessDeclarations()[0] ?? null);
-    for (const word of ["codex", "opencode", "Claude", "", "__proto__", "constructor"]) {
+    for (const word of ["codex", "Claude", "", "__proto__", "constructor"]) {
       expect(declarationOf(word)).toBeNull();
     }
   });
@@ -75,15 +85,15 @@ describe("the declaration", () => {
   test("the digest is the sha256 of the JSON with sorted members and no white space", () => {
     const written = '[{"a":1,"b":[{"c":2,"d":3}]}]';
     expect(canonicalDigest([{ b: [{ d: 3, c: 2 }], a: 1 }])).toBe(createHash("sha256").update(written).digest("hex"));
-    expect(declarationDigest()).toBe(canonicalDigest([CLAUDE]));
+    expect(declarationDigest()).toBe(canonicalDigest(harnessDeclarations()));
+    expect(harnessDeclarations().map((one) => one.harness.word)).toEqual(["claude-agent-sdk", "opencode"]);
     expect(declarationDigest()).not.toBe(canonicalDigest([{ ...CLAUDE, protocols: [] }]));
   });
 
   test("the plan account comes with its two terms on the driver, which the wire form does not carry", () => {
     expect(CLAUDE_DRIVER.agentFacts?.planTerms).toEqual([PlanTerm.OwnerOnly, PlanTerm.UnmodifiedProgramOnly]);
-    for (const driver of [builtinDrivers().codex, builtinDrivers().opencode]) {
-      expect(driver.agentFacts).toBeUndefined();
-    }
+    expect(builtinDrivers().codex.agentFacts).toBeUndefined();
+    expect(builtinDrivers().opencode.agentFacts?.planTerms).toBeUndefined();
   });
 });
 
