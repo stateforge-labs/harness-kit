@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const pkg = join(import.meta.dir, "..", "..", "..");
-const HOOKS = pathToFileURL(join(pkg, "src", "agent", "hooks", "index.ts")).href;
+const HOOKS = pathToFileURL(join(pkg, "src", "claude", "hooks", "index.ts")).href;
 const HARNESS_HOOKS = "@stateforge-labs/harness-hooks";
 const DENY_REASON = "not on the list";
 const CONTEXT = "session context";
