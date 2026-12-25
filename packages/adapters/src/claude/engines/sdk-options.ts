@@ -12,6 +12,8 @@ import { EnvVar } from "../../env.ts";
 import { readHarnessOptions } from "../../agent/harness-options.ts";
 import { CLAUDE_HARNESS_OPTIONS } from "../harness-options.ts";
 import { CLAUDE_PROFILE } from "../profile.ts";
+import type { RunTools } from "../../agent/tool-names.ts";
+import { CLAUDE_TOOL_NAMING, claudeRunTools, claudeServerName, claudeToolWord } from "../tool-naming.ts";
 import { specialOptions, type ClaudeSpecialOptions } from "./sdk-special.ts";
 import { SdkConfigField, SdkMcp, SdkMessage, SdkOutput, SdkPermissionMode, SdkRuntime, SdkStore } from "./sdk-constants.ts";
 
@@ -119,9 +121,16 @@ function mcpServers(endpoints: readonly McpEndpoint[]): Record<string, ClaudeMcp
 
 function allowedTools(endpoints: readonly McpEndpoint[]): string[] {
   return endpoints.flatMap((endpoint) => {
-    const server = `${SdkMcp.ToolPrefix}${endpoint.name}`;
-    return endpoint.allow.length === 0 ? [server] : endpoint.allow.map((tool) => `${server}${SdkMcp.ToolSeparator}${tool}`);
+    const server = claudeServerName(endpoint.name);
+    return endpoint.allow.length === 0 ? [server] : endpoint.allow.map((tool) => `${server}${CLAUDE_TOOL_NAMING.serverSeparator}${claudeToolWord(tool)}`);
   });
+}
+
+/** How the tools of this run are named. */
+export function runToolsOf(input: AgentRunInput): RunTools {
+  const endpoints = endpointsOf(input);
+  const names = endpoints.ok ? endpoints.value.map((endpoint) => endpoint.name) : [];
+  return claudeRunTools(names);
 }
 
 export function buildQueryOptions(input: AgentRunInput, ctx: BuildContext): Result<ClaudeQueryOptions, RunFailure> {
@@ -166,7 +175,7 @@ export function buildQueryOptions(input: AgentRunInput, ctx: BuildContext): Resu
     includePartialMessages: true,
     ...(ctx.hooks !== null ? { hooks: ctx.hooks } : {}),
     ...(ctx.store !== null ? { sessionStore: ctx.store, sessionStoreFlush: SdkStore.FlushEager } : {}),
-    ...(restricted ? { permissionMode: SdkPermissionMode.DontAsk, allowedTools: [...allowedTools(endpoints.value), ...(start.outputSchema !== undefined ? [SdkOutput.StructuredTool] : [])] } : {}),
+    ...(restricted ? { permissionMode: SdkPermissionMode.DontAsk, allowedTools: [...allowedTools(endpoints.value), ...(start.outputSchema !== undefined ? [CLAUDE_TOOL_NAMING.finishingTool] : [])] } : {}),
     ...(ctx.spawn !== null ? { spawnClaudeCodeProcess: ctx.spawn } : {}),
     ...specialOptions(special.value),
   };

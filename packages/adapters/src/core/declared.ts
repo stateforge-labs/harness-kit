@@ -23,6 +23,13 @@ export interface BrokenHooks {
   readonly stop?: typeof BrokenHook.RunFails;
 }
 
+/** How a harness names the tools that are not its built-ins: the finishing tool of a structured output, and the tools of a server. */
+export interface ToolNaming {
+  readonly finishingTool: string;
+  readonly serverPrefix: string;
+  readonly serverSeparator: string;
+}
+
 /** The facts of a harness with an agent engine that no capability cell holds. */
 export interface AgentFacts {
   readonly program: string | null;
@@ -30,6 +37,7 @@ export interface AgentFacts {
   readonly planTerms?: readonly PlanTerm[];
   readonly protocols: readonly string[];
   readonly brokenHooks?: BrokenHooks;
+  readonly toolNaming?: ToolNaming;
 }
 
 const usableHook = (support: Support | undefined): boolean => support !== undefined && isUsable(support);

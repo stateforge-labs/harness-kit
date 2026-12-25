@@ -10,8 +10,9 @@ import { tailBytes } from "../../core/limits.ts";
 import { fail, ok, type Result } from "../../core/result.ts";
 import type { SdkPlan } from "../../core/run.ts";
 import { EnvVar } from "../../env.ts";
+import type { RunTools } from "../../agent/tool-names.ts";
 import { createSdkDecoder, errorText } from "./sdk-events.ts";
-import { buildQueryOptions, sessionStoreAdapter, type ClaudeHookOption, type ClaudeQueryOptions, type HookObserver } from "./sdk-options.ts";
+import { buildQueryOptions, runToolsOf, sessionStoreAdapter, type ClaudeHookOption, type ClaudeQueryOptions, type HookObserver } from "./sdk-options.ts";
 import { defaultTreeDeps, processTree, type ProcessTree } from "./sdk-process.ts";
 import { CLAUDE_SDK_VERSION, SdkHooks, SdkMatch, SdkMcp, SdkMessage, SdkPlanFacts, SdkProcess } from "./sdk-constants.ts";
 
@@ -30,7 +31,7 @@ export interface ClaudeQueryStream extends AsyncIterable<unknown> {
 export type ClaudeQueryFn = (params: { readonly prompt: string; readonly options: ClaudeQueryOptions }) => ClaudeQueryStream;
 
 /** Builds the SDK hook callbacks for one run from the consumer's hook target. */
-export type ClaudeHooksFactory = (target: HookTarget, observer: HookObserver) => ClaudeHookOption;
+export type ClaudeHooksFactory = (target: HookTarget, observer: HookObserver, tools: RunTools) => ClaudeHookOption;
 
 /** Injection points for tests and wiring. With no `query` the vendor SDK is loaded on the first start. */
 export interface ClaudeSdkSeam {
@@ -201,11 +202,11 @@ function hooksUnavailable(): RunFailure {
   return { kind: "unsupported", message: SdkMessage.HooksUnavailable, capability: SdkHooks.Capability, engine: Engine.Sdk, why: SdkHooks.Why };
 }
 
-function resolveHooks(seam: ClaudeSdkSeam, target: HookTarget | undefined, observer: HookObserver): Result<ClaudeHookOption | null, RunFailure> {
+function resolveHooks(seam: ClaudeSdkSeam, target: HookTarget | undefined, observer: HookObserver, tools: RunTools): Result<ClaudeHookOption | null, RunFailure> {
   if (target === undefined) {
     return ok(null);
   }
-  const option = seam.hooks?.(target, observer) ?? {};
+  const option = seam.hooks?.(target, observer, tools) ?? {};
   return Object.keys(option).length === 0 ? fail(hooksUnavailable()) : ok(option);
 }
 
@@ -237,10 +238,11 @@ async function execute(seam: ClaudeSdkSeam, input: AgentRunInput, abort: AbortCo
     stopCheck: (broken) => {
       stopBroken = broken;
     },
-    refused: (r) => channel.push({ kind: "refused", id: r.id, tool: r.tool, source: "hook", reason: r.reason, text: r.text }),
+    refused: (r) => channel.push({ kind: "refused", source: "hook", ...r }),
     context: () => undefined,
   };
-  const hooks = resolveHooks(seam, input.start.hooks, observer);
+  const tools = runToolsOf(input);
+  const hooks = resolveHooks(seam, input.start.hooks, observer, tools);
   if (!hooks.ok) {
     return fail(hooks.failure);
   }
@@ -257,7 +259,7 @@ async function execute(seam: ClaudeSdkSeam, input: AgentRunInput, abort: AbortCo
     return fail(opened.failure);
   }
   const stream = opened.value;
-  const decoder = createSdkDecoder({ redact: input.redact, resumeSessionId: input.start.resume?.sessionId ?? null });
+  const decoder = createSdkDecoder({ redact: input.redact, resumeSessionId: input.start.resume?.sessionId ?? null, tools });
   const iterator = stream[Symbol.asyncIterator]();
   let error: { readonly value: unknown } | null = null;
   const grace = graceAfterAbort(abort.signal, input.clock, SdkProcess.KillAfterMs);

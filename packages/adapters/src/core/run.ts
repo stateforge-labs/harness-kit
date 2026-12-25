@@ -92,8 +92,8 @@ export type RunEvent =
   | { readonly kind: "compacted" }
   | { readonly kind: "usage"; readonly turn: number; readonly model: string | null; readonly input: number; readonly cacheWrite: number; readonly cacheRead: number; readonly output: number }
   | { readonly kind: "session"; readonly id: SessionId; readonly checkpoint: string | null }
-  | { readonly kind: "tool"; readonly id: string; readonly name: string; readonly class: ToolClass; readonly target: string | null }
-  | { readonly kind: "refused"; readonly id: string; readonly tool: string; readonly source: "hook" | "unknown-tool" | "permission"; readonly reason: string; readonly text: string | null }
+  | { readonly kind: "tool"; readonly id: string; readonly name: string; readonly class: ToolClass; readonly target: string | null; readonly server?: string }
+  | { readonly kind: "refused"; readonly id: string; readonly tool: string; readonly source: "hook" | "unknown-tool" | "permission"; readonly reason: string; readonly text: string | null; readonly server?: string }
   | { readonly kind: "output"; readonly value: JsonValue }
   | { readonly kind: "unrecognised"; readonly payload: unknown }
   | { readonly kind: "finished"; readonly result: Result<RunOutput, RunFailure> };

@@ -7,6 +7,7 @@ import { CLAUDE_HOOK_SUPPORT } from "./hook-support.ts";
 import { CLAUDE_AGENT_WORD, CLAUDE_ID } from "./id.ts";
 import { CLAUDE_PROFILE } from "./profile.ts";
 import { CLAUDE_SDK_VERSION } from "./sdk-version.ts";
+import { CLAUDE_TOOL_NAMING } from "./tool-naming.ts";
 
 const PROVIDER = "anthropic";
 const PROTOCOL = "anthropic-messages";
@@ -29,6 +30,7 @@ export const CLAUDE_FACTS: DriverFacts<"claude"> = Object.freeze({
       planTerms: [PlanTerm.OwnerOnly, PlanTerm.UnmodifiedProgramOnly],
       protocols: [PROTOCOL],
       brokenHooks: { before_tool: BrokenHook.Refuses, stop: BrokenHook.RunFails },
+      toolNaming: CLAUDE_TOOL_NAMING,
     },
   }),
   harnessOptions: Object.freeze({ schema: CLAUDE_HARNESS_OPTIONS }),

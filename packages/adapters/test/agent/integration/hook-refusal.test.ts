@@ -9,6 +9,7 @@ import type { AgentEvent, AgentOptions } from "../../../src/agent/types.ts";
 import { secret } from "../../../src/core/secret.ts";
 import { createRuntime } from "../../../src/runtime/index.ts";
 import { messagesTextStream, messagesToolUseStream, scriptedMessagesApi } from "../../../src/testing/index.ts";
+import { recordingMessagesApi } from "./recording-messages-api.ts";
 import { COUNT_TOOL, countingMcpServer } from "./counting-mcp-server.ts";
 import { PROGRAM } from "./program.ts";
 
@@ -78,6 +79,48 @@ async function run(layer: Middleware) {
 
 const passing: Middleware = (_ctx, next) => next();
 
+const DOTTED_SERVER = "count.er x";
+const DOTTED_WORD = "count_er_x";
+const FINISHING_TOOL = "StructuredOutput";
+const ANSWER = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false };
+
+/** One run whose model calls a server tool named like the finishing tool, then finishes with the finishing tool itself. */
+async function runNamesakes() {
+  const root = await mkdtemp(join(tmpdir(), "hook-names-"));
+  const dirs = { cwd: join(root, "cwd"), home: join(root, "home"), configDir: join(root, "config"), tmpDir: join(root, "tmp") };
+  for (const dir of Object.values(dirs)) await mkdir(dir);
+  const api = await recordingMessagesApi([
+    messagesToolUseStream(`mcp__${DOTTED_WORD}__${FINISHING_TOOL}`, {}),
+    messagesToolUseStream(FINISHING_TOOL, { answer: "yes" }),
+    messagesTextStream("done"),
+  ]);
+  const server = await countingMcpServer(FINISHING_TOOL);
+  const options: AgentOptions = {
+    credential: { mode: "api-key", key: secret("sk-ant-not-a-real-key"), baseUrl: api.baseUrl },
+    dirs,
+    tools: { builtins: "off", mcp: [{ name: DOTTED_SERVER, url: server.url, bearer: null, allow: [] }], settings: "none" },
+    env: { kind: "closed", set: { PATH: "/usr/bin:/bin", HTTP_PROXY: NO_PROXY_TARGET, HTTPS_PROXY: NO_PROXY_TARGET, NO_PROXY: "127.0.0.1" }, quiet: true },
+    binary: { path: PROGRAM, runtime: null },
+  };
+  const seen: unknown[] = [];
+  const listening: Middleware = (ctx, next) => {
+    if (ctx.event.tool !== undefined) seen.push([ctx.event.native, ctx.event.tool.name, ctx.event.tool.server]);
+    return next();
+  };
+  await using runtime = createRuntime();
+  const agent = runtime.agent("claude", options);
+  if (!agent.ok) throw new Error(agent.failure.message);
+  const started = agent.value.start({ instructions: "You count.", prompt: "Count once.", maxTurns: 6, outputSchema: ANSWER, hooks: { pipeline: new Pipeline().use(listening) } });
+  const events: AgentEvent[] = [];
+  for await (const event of started.events) events.push(event);
+  const result = await started.settled;
+  await server.close();
+  await api.close();
+  await rm(root, { recursive: true, force: true });
+  const tools = events.flatMap((event) => (event.kind === "tool" || event.kind === "refused" ? [[event.kind, event.kind === "tool" ? event.name : event.tool, event.server]] : []));
+  return { calls: server.calls(), seen, tools, result };
+}
+
 describe("our hooks in a real Claude Code program, which the SDK brings or AGENT_TEST_CLAUDE_BINARY names", () => {
   test.skipIf(PROGRAM === null)("a healthy hook lets the call through, with the bearer expanded and not on the command line", async () => {
     const out = await run(passing);
@@ -94,21 +137,32 @@ describe("our hooks in a real Claude Code program, which the SDK brings or AGENT
     const out = await run(throwingOn(Kind.PreTool));
     expect(out.server.methods).toContain("tools/list");
     expect(out.server.calls()).toBe(0);
-    expect(out.refusals).toEqual([[TOOL, "hook", "hook-broken"]]);
+    expect(out.refusals).toEqual([[COUNT_TOOL, "hook", "hook-broken"]]);
   });
 
   test.skipIf(PROGRAM === null)("a callback that throws because nothing can be encoded: the server sees no call", async () => {
     const out = await run(poisoningPayload);
     expect(out.server.methods).toContain("tools/list");
     expect(out.server.calls()).toBe(0);
-    expect(out.refusals).toEqual([[TOOL, "hook", "hook-broken"]]);
+    expect(out.refusals).toEqual([[COUNT_TOOL, "hook", "hook-broken"]]);
   });
 
   test.skipIf(PROGRAM === null)("a hook that denies: the server sees no call", async () => {
     const out = await run(denyingTools);
     expect(out.server.methods).toContain("tools/list");
     expect(out.server.calls()).toBe(0);
-    expect(out.refusals).toEqual([[TOOL, "hook", DENY_REASON]]);
+    expect(out.refusals).toEqual([[COUNT_TOOL, "hook", DENY_REASON]]);
+  });
+
+  test.skipIf(PROGRAM === null)("a server tool named like the finishing tool is heard under its own name; the finishing tool is not heard", async () => {
+    const out = await runNamesakes();
+    expect(out.result).toMatchObject({ ok: true, value: { output: { answer: "yes" } } });
+    expect(out.calls).toBe(1);
+    expect(out.seen).toEqual([
+      ["PreToolUse", FINISHING_TOOL, DOTTED_SERVER],
+      ["PostToolUse", FINISHING_TOOL, DOTTED_SERVER],
+    ]);
+    expect(out.tools).toEqual([["tool", FINISHING_TOOL, DOTTED_SERVER]]);
   });
 
   test.skipIf(PROGRAM === null)("a Stop check that throws: the run that looked fine ends as hook-broken", async () => {

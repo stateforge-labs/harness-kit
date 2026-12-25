@@ -57,8 +57,8 @@ A run yields `AgentEvent` values:
 | `turn` | `n` | a model message begins; `n` counts from 1 |
 | `text` | `text` | the model produced text; secrets are redacted |
 | `usage` | `turn`, `model`, `input`, `cacheWrite`, `cacheRead`, `output` | the raw token counts of one model message. See Usage |
-| `tool` | `id`, `name`, `class`, `target` | the model called a tool. `target` is the file path, notebook path, path or pattern argument, or `null` |
-| `refused` | `id`, `tool`, `source`, `reason`, `text` | a hook denied the tool (`source: "hook"`, `tool` is the bare tool name), or the model called a tool absent from the child's tool list (`source: "unknown-tool"`) |
+| `tool` | `id`, `name`, `class`, `target`, `server` | the model called a tool. `target` is the file path, notebook path, path or pattern argument, or `null`. See Tool names |
+| `refused` | `id`, `tool`, `source`, `reason`, `text`, `server` | a hook denied the tool (`source: "hook"`), or the model called a tool absent from the child's tool list (`source: "unknown-tool"`). `tool` is named as in Tool names |
 | `output` | `value` | the structured result of a run that asked for an `outputSchema` |
 | `recovered` | `reason` (`"session-not-found"`) | a resume missed and the run starts again as a fresh session with the `recoveryPrompt`. See Resume and recovery |
 | `unrecognised` | `payload` | the SDK sent a message the decoder does not know; the payload is redacted |
@@ -134,6 +134,17 @@ Not covered:
 harness under its SDK: `supported`, `emulated` (with how), `unmeasured` or `unsupported`. For Claude, `session-start` is `emulated`. For Codex and
 OpenCode it is `unmeasured` at every point. A driver that says nothing about hooks has every point `unsupported`, and a run with hooks is
 refused before it starts.
+
+## Tool names
+
+A tool of a server in `tools.mcp` is named without the server: the pipeline sees `tool.name` `search` and `tool.server` `docs`, not the raw
+`mcp__docs__search`, and `tool` and `refused` events carry the same name and a `server` member. `tool.input` holds the arguments. A tool of no
+given server keeps its name, `server` is `null` in the pipeline and absent in events. A layer that decides by name alone therefore sees a
+server tool that is called `Read` as `Read`: test `tool.server` too. `ctx.raw` is the payload as the program sent it, with the raw names.
+
+The tool with which a run with an `outputSchema` hands in its answer is answered by the library. The pipeline is not called for it and no
+`tool` or `refused` event names it; the answer arrives as the `output` event. A tool of a server that happens to have the same name is an
+ordinary tool.
 
 ## The bearer rule
 

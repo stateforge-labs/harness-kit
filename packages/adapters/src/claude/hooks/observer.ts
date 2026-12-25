@@ -4,7 +4,7 @@ import { BROKEN_DENY, CONTEXT_POINTS, HOOK_BROKEN } from "./constants.ts";
 
 /** What the consumer hears about the pipeline's answers; the observer decides nothing. */
 export interface HookObserver {
-  refused(r: { readonly id: string; readonly tool: string; readonly reason: string; readonly text: string | null }): void;
+  refused(r: { readonly id: string; readonly tool: string; readonly reason: string; readonly text: string | null; readonly server?: string }): void;
   context(point: HookPoint, text: string): void;
   stopCheck(broken: boolean): void;
 }
@@ -16,6 +16,11 @@ async function notify(call: () => void): Promise<void> {
 }
 
 const toolName = (handled: Handled): string | null => handled.decoded.event?.tool?.name ?? text(handled.common.tool_name);
+
+const owner = (handled: Handled): { readonly server?: string } => {
+  const server = handled.decoded.event?.tool?.server;
+  return server ? { server } : {};
+};
 
 const callId = (handled: Handled, toolUseId: string | undefined): string => handled.decoded.event?.tool?.callId ?? toolUseId ?? "";
 
@@ -31,7 +36,7 @@ export async function observeStopCheck(broken: boolean, observer: HookObserver):
 
 /** Tells the observer of a gate call that is refused because there is no answer to give. */
 export async function observeBroken(handled: Handled, toolUseId: string | undefined, observer: HookObserver): Promise<void> {
-  const refusal = { id: callId(handled, toolUseId), tool: toolName(handled) ?? "", reason: HOOK_BROKEN, text: null };
+  const refusal = { id: callId(handled, toolUseId), tool: toolName(handled) ?? "", reason: HOOK_BROKEN, text: null, ...owner(handled) };
   await notify(() => observer.refused(refusal));
 }
 
@@ -42,7 +47,8 @@ export async function observe(handled: Handled, toolUseId: string | undefined, o
   const name = deny ? refusedName(handled, deny) : null;
   if (deny && name !== null) {
     const id = callId(handled, toolUseId);
-    await notify(() => observer.refused({ id, tool: name, reason: deny.reason, text: text(denyText(deny)) }));
+    const refusal = { id, tool: name, reason: deny.reason, text: text(denyText(deny)), ...owner(handled) };
+    await notify(() => observer.refused(refusal));
   }
   const point = decoded.event ? CONTEXT_POINTS[decoded.event.kind] : undefined;
   if (reply.context && point !== undefined) {

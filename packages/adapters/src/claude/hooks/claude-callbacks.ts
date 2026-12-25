@@ -1,7 +1,9 @@
 import { ClaudeHook, adapters, handle, Harness, mergeReplies, type Handled, type HarnessAdapter } from "@stateforge-labs/harness-hooks";
+import { NO_RUN_TOOLS, type RunTools } from "../../agent/tool-names.ts";
 import type { HookTarget } from "../../agent/types.ts";
 import { HookBrokenError } from "./broken.ts";
 import { BLOCKING_EVENTS, BROKEN_DENY, GATE_EVENTS, HookFailureMode } from "./constants.ts";
+import { neutralAdapter, withoutFinishingTool } from "./neutral-tools.ts";
 import { observe, observeBroken, observeStopCheck, type HookObserver } from "./observer.ts";
 import { sessionStartGate, syntheticSessionStart, type SessionStartGate } from "./session-start.ts";
 
@@ -72,17 +74,30 @@ function callbackFor(
   return async (input, toolUseId) => asBody((await run(input, toolUseId)).body);
 }
 
+function answeringFinishingTool(callback: HookCallbackBody, tools: RunTools): HookCallbackBody {
+  return async (input, toolUseId, ctx) => {
+    const rest = withoutFinishingTool(input, tools);
+    return rest === null ? {} : callback(rest, toolUseId, ctx);
+  };
+}
+
 function matcherOf(event: string, callback: HookCallbackBody): ClaudeHookMatcher {
   const hooks = [callback];
   return BLOCKING_EVENTS.includes(event) ? { onFailure: HookFailureMode.Block, hooks } : { hooks };
 }
 
 /** One in-process callback per Claude hook event for the SDK hooks option; the first prompt of a run is preceded by an emulated SessionStart. */
-export function claudeHookCallbacks(target: HookTarget, observer: HookObserver, registry: ReadonlyMap<string, HarnessAdapter> = adapters): ClaudeHookOption {
-  const adapter = registry.get(Harness.Claude);
-  if (!adapter) return {};
+export function claudeHookCallbacks(
+  target: HookTarget,
+  observer: HookObserver,
+  tools: RunTools = NO_RUN_TOOLS,
+  registry: ReadonlyMap<string, HarnessAdapter> = adapters,
+): ClaudeHookOption {
+  const found = registry.get(Harness.Claude);
+  if (!found) return {};
+  const adapter = neutralAdapter(found, tools);
   const gate = sessionStartGate();
   const out: Record<string, ClaudeHookMatcher[]> = {};
-  for (const event of EVENTS) out[event] = [matcherOf(event, callbackFor(event, adapter, target, observer, gate))];
+  for (const event of EVENTS) out[event] = [matcherOf(event, answeringFinishingTool(callbackFor(event, adapter, target, observer, gate), tools))];
   return out;
 }

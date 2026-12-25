@@ -27,6 +27,7 @@ export const HookField = {
   Source: "source",
   ToolName: "tool_name",
   ToolUseId: "tool_use_id",
+  ToolCalls: "tool_calls",
 } as const;
 
 export const CONTEXT_POINTS: Readonly<Partial<Record<NeutralKind, HookPoint>>> = {

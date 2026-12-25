@@ -1,4 +1,5 @@
 import { CLAUDE_SDK_VERSION } from "../sdk-version.ts";
+import { CLAUDE_TOOL_NAMING } from "../tool-naming.ts";
 
 export { CLAUDE_SDK_VERSION };
 
@@ -47,15 +48,15 @@ export const SdkMcp = {
   Delivery: SdkDelivery.Initialize,
   AuthorizationHeader: "authorization",
   BearerPrefix: "Bearer ",
-  ToolPrefix: "mcp__",
-  ToolSeparator: "__",
+  ToolPrefix: CLAUDE_TOOL_NAMING.serverPrefix,
+  ToolSeparator: CLAUDE_TOOL_NAMING.serverSeparator,
   EnvPrefix: "AGENT_MCP_BEARER_",
   ExpandOpen: "${",
   ExpandClose: "}",
   FailedStatus: "failed",
 } as const;
 
-export const SdkOutput = { JsonSchema: "json_schema", StructuredTool: "StructuredOutput" } as const;
+export const SdkOutput = { JsonSchema: "json_schema" } as const;
 
 export const SdkStore = { NoUuid: "", FlushEager: "eager" } as const;
 
@@ -116,7 +117,7 @@ export const SdkUsageField = {
   CacheWrite: "cache_creation_input_tokens",
 } as const;
 
-export const SDK_STRUCTURED_OUTPUT_TOOL = "StructuredOutput";
+export const SDK_STRUCTURED_OUTPUT_TOOL = CLAUDE_TOOL_NAMING.finishingTool;
 
 export const SdkReason = {
   UnknownTool: "tool-not-listed-at-init",

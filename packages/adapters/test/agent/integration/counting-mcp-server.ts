@@ -46,9 +46,9 @@ async function descendantCommandLines(root: number): Promise<readonly string[]> 
   return Promise.all(pids.filter(descends).map((pid) => procFile(pid, "cmdline")));
 }
 
-function resultOf(method: string, params: Record<string, unknown>): unknown {
+function resultOf(method: string, params: Record<string, unknown>, tool: string): unknown {
   if (method === Method.Initialize) return { protocolVersion: params["protocolVersion"], capabilities: { tools: {} }, serverInfo: { name: "counter", version: "1.0.0" } };
-  if (method === Method.ListTools) return { tools: [{ name: COUNT_TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }] };
+  if (method === Method.ListTools) return { tools: [{ name: tool, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }] };
   if (method === Method.CallTool) return { content: [{ type: "text", text: "counted" }] };
   return {};
 }
@@ -63,7 +63,7 @@ function bodyOf(request: IncomingMessage): Promise<string> {
   });
 }
 
-export function countingMcpServer(): Promise<CountingMcpServer> {
+export function countingMcpServer(tool: string = COUNT_TOOL): Promise<CountingMcpServer> {
   const methods: string[] = [];
   const authorizations: (string | undefined)[] = [];
   const commandLines = new Set<string>();
@@ -82,7 +82,7 @@ export function countingMcpServer(): Promise<CountingMcpServer> {
       return;
     }
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: resultOf(method, message.params ?? {}) }));
+    response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: resultOf(method, message.params ?? {}, tool) }));
   };
   const server = createServer((request, response) => void answer(request, response));
   return new Promise((resolve) => {

@@ -1,5 +1,6 @@
 import { FAILURE_TAIL_BYTES } from "../../core/engine-constants.ts";
 import type { AgentEvent, AgentOutput, TurnUsage } from "../../agent/types.ts";
+import { isFinishingTool, NO_RUN_TOOLS, toolNameOf, type RunTools } from "../../agent/tool-names.ts";
 import type { RunFailure } from "../../core/failure.ts";
 import type { JsonValue } from "../../core/json.ts";
 import { tailBytes } from "../../core/limits.ts";
@@ -8,7 +9,7 @@ import { arr, count, num, obj, str, type Row } from "../../core/rows.ts";
 import { asSessionId, type SessionId } from "../../core/session.ts";
 import { ClaudeBlockType, ClaudeModel } from "../constants.ts";
 import { claudeToolClass, claudeToolTarget } from "../tools.ts";
-import { SDK_STRUCTURED_OUTPUT_TOOL, SdkField, SdkMatch, SdkMessage, SdkReason, SdkStatus, SdkStreamType, SdkSubtype, SdkType, SdkUsageField } from "./sdk-constants.ts";
+import { SdkField, SdkMatch, SdkMessage, SdkReason, SdkStatus, SdkStreamType, SdkSubtype, SdkType, SdkUsageField } from "./sdk-constants.ts";
 
 export type SdkFinal =
   | { readonly ok: true; readonly text: string; readonly output: JsonValue | null; readonly turns: number }
@@ -17,6 +18,7 @@ export type SdkFinal =
 export interface SdkDecoderInput {
   readonly redact: (text: string) => string;
   readonly resumeSessionId: string | null;
+  readonly tools?: RunTools;
 }
 
 export interface SdkDecoder {
@@ -127,6 +129,7 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
   let final: SdkFinal | null = null;
   let mirror: string | null = null;
   const warned = new Set<string>();
+  const tools = input.tools ?? NO_RUN_TOOLS;
   const usage: TurnUsage[] = [];
 
   function sessionEvent(): AgentEvent[] {
@@ -159,6 +162,20 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
     }
   }
 
+  function toolUse(id: string, raw: string, args: Row): AgentEvent[] {
+    if (isFinishingTool(raw, tools)) {
+      return [];
+    }
+    const { name, server } = toolNameOf(raw, tools);
+    const owner = server === null ? {} : { server };
+    const events: AgentEvent[] = [{ kind: "tool", id, name, class: claudeToolClass(raw), target: claudeToolTarget(args), ...owner }];
+    if (listed !== null && !listed.has(raw) && !warned.has(id)) {
+      warned.add(id);
+      events.push({ kind: "refused", id, tool: name, source: "unknown-tool", reason: SdkReason.UnknownTool, text: null, ...owner });
+    }
+    return events;
+  }
+
   function blocks(row: Row, top: boolean): AgentEvent[] {
     const out: AgentEvent[] = [];
     if (!top) {
@@ -173,12 +190,7 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
         }
       } else if (type === ClaudeBlockType.ToolUse) {
         const id = str(block[SdkField.Id]) ?? "";
-        const name = str(block[SdkField.Name]) ?? "";
-        out.push({ kind: "tool", id, name, class: claudeToolClass(name), target: claudeToolTarget(obj(block[SdkField.Input])) });
-        if (listed !== null && !listed.has(name) && name !== SDK_STRUCTURED_OUTPUT_TOOL && !warned.has(id)) {
-          warned.add(id);
-          out.push({ kind: "refused", id, tool: name, source: "unknown-tool", reason: SdkReason.UnknownTool, text: null });
-        }
+        out.push(...toolUse(id, str(block[SdkField.Name]) ?? "", obj(block[SdkField.Input])));
       }
     }
     return out;
