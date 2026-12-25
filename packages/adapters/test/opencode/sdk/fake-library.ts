@@ -7,14 +7,20 @@ export const ENTRY = import.meta.url;
 /** What the next fake library does, and what was asked of it. */
 export const fake = {
   pluginFails: false,
+  pluginsNeverLoad: false,
+  looked: Promise.resolve(),
+  look: (): void => {},
   registerOnly: false,
   prompts: [] as string[],
   interrupts: 0,
   closed: 0,
   tools: new Map<string, LibraryTool>(),
   emit: (_event: LibraryEvent): void => {},
+  breakStream: (_how: "throws" | "ends"): void => {},
   reset(): void {
     this.pluginFails = false;
+    this.pluginsNeverLoad = false;
+    this.looked = new Promise((resolve) => (this.look = resolve));
     this.prompts = [];
     this.interrupts = 0;
     this.closed = 0;
@@ -27,6 +33,11 @@ const NAMED = ["harness-adapters.bridge", "opencode.agent", "opencode.config.age
 function stream() {
   const queue: LibraryEvent[] = [{ type: "server.connected" }];
   const added = latch();
+  let broken: "throws" | "ends" | null = null;
+  fake.breakStream = (how) => {
+    broken = how;
+    added.fire();
+  };
   fake.emit = (event) => {
     queue.push(event);
     added.fire();
@@ -34,6 +45,12 @@ function stream() {
   return (async function* () {
     for (;;) {
       const event = queue.shift();
+      if (event === undefined && broken === "throws") {
+        throw new Error("Transport: OpenCode host is closed");
+      }
+      if (event === undefined && broken === "ends") {
+        return;
+      }
       if (event === undefined) {
         await added.next();
       } else {
@@ -89,7 +106,8 @@ async function create(options: Readonly<Record<string, unknown>>) {
     plugin: {
       async list() {
         looks += 1;
-        if (looks === 1) {
+        fake.look();
+        if (looks === 1 && !fake.pluginsNeverLoad) {
           setImmediate(() => void load());
         }
         const state = fake.pluginFails ? "failed" : "active";
@@ -110,7 +128,10 @@ async function create(options: Readonly<Record<string, unknown>>) {
         }
       },
     },
-    close: async () => void (fake.closed += 1),
+    close: async () => {
+      fake.closed += 1;
+      fake.breakStream("throws");
+    },
   };
 }
 

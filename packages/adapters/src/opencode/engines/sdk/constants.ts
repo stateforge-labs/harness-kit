@@ -18,7 +18,8 @@ export const Message = {
 export const FailedReason = {
   Start: "start",
   Setup: "setup",
-  ForeignTool: "foreign-tool",
+  ForeignRequest: "foreign-request",
+  Stream: "stream",
   Protocol: "protocol",
   Execution: "execution",
   Interrupted: "interrupted",
@@ -46,6 +47,16 @@ export const PluginState = { Active: "active", Failed: "failed" } as const;
 export const Rule = { Any: "*", Deny: "deny", Allow: "allow" } as const;
 
 export const Agent = { Build: "build" } as const;
+
+export const RequestKind = { Primary: "primary", Compaction: "compaction" } as const;
+
+export const ForeignRequest = {
+  Kind: "a request of the kind",
+  Unreadable: "a request that cannot be read",
+  Tools: "a request with these tools:",
+  System: "a request with another system text",
+  Unnamed: "(unnamed)",
+} as const;
 
 export const Provider = {
   Id: "account",
@@ -84,7 +95,8 @@ export const ChildMessage = {
   Plugins: "a plugin that the run needs did not start",
   Tools: "the tools of the session are not the tools of the run",
   Rules: "the permission rules of the run are not the last rules of the agent",
-  Foreign: "a model request named a tool that is not of this run; it did not leave",
+  Foreign: "a model request was not one of this run; it did not leave",
+  StreamEnded: "the event stream of OpenCode ended while the run was open",
   Lock: "is not a tool of this run",
   BadLine: "the parent sent a line that is not a message of this protocol",
   OutOfOrder: "the parent sent a message that does not fit the state of the run",

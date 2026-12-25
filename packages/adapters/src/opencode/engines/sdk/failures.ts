@@ -19,12 +19,12 @@ export function failureOf(said: FailedMessage, redact: (text: string) => string)
   if (said.reason === FailedReason.Start || said.reason === FailedReason.Setup) {
     return unavailable(detail);
   }
-  if (said.reason === FailedReason.ForeignTool) {
+  if (said.reason === FailedReason.ForeignRequest) {
     return unavailable(detail, UnavailableReason.InternalError);
   }
   if (said.reason === FailedReason.Protocol) {
     return unparsable(detail);
   }
-  const message = said.reason === FailedReason.Interrupted ? RunMessage.Interrupted : RunMessage.RunFailed;
-  return exited(message, null, null, detail);
+  const messages: Partial<Record<FailedReason, string>> = { [FailedReason.Interrupted]: RunMessage.Interrupted, [FailedReason.Stream]: RunMessage.StreamBroken };
+  return exited(messages[said.reason] ?? RunMessage.RunFailed, null, null, detail);
 }

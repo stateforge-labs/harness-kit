@@ -9,6 +9,7 @@ export function openCodeConfig(init: InitMessage, guards: Guards) {
   return {
     providers: { [Provider.Id]: provider },
     model: `${Provider.Id}/${init.model}`,
+    compaction: { background: false },
     agents: { [Agent.Build]: { system: init.instructions }, title: { disabled: true } },
     plugins: guards.plugins(),
     permissions: guards.permissions(init.tools.map((tool) => tool.name)),

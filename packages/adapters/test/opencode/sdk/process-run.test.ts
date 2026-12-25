@@ -19,7 +19,7 @@ const DIRS = { cwd: root, home: root, configDir: root, tmpDir: root };
 
 function started(prompt: string, path: string = process.execPath, signal?: AbortSignal) {
   const input = runInput({ options: { dirs: DIRS, binary: { path, runtime: null } }, start: { prompt, instructions: "" }, ...(signal === undefined ? {} : { signal }) });
-  const run = openCodeSdkEngine({ installDir: root }).start({ ...input, env: { HOME: root, ANTHROPIC_API_KEY: KEY }, clock: realClock });
+  const run = openCodeSdkEngine({ installDir: root, nodeVersion: async () => "v24.15.0" }).start({ ...input, env: { HOME: root, ANTHROPIC_API_KEY: KEY }, clock: realClock });
   return run;
 }
 
@@ -73,6 +73,12 @@ describe("the child in a real process", () => {
   test("that dies gives its exit code and what it wrote", async () => {
     const run = started(Script.Die);
     expect(await run.done).toMatchObject({ ok: false, failure: { kind: "exit", code: 3, stderrTail: "dying now" } });
+  });
+
+  test("whose Node cannot say its version is not started", async () => {
+    const input = runInput({ options: { dirs: DIRS, binary: { path: join(root, "no-node-here"), runtime: null } } });
+    const run = openCodeSdkEngine({ installDir: root }).start({ ...input, clock: realClock });
+    expect(await run.done).toMatchObject({ ok: false, failure: { kind: "unavailable" } });
   });
 
   test("whose program is not there still settles", async () => {

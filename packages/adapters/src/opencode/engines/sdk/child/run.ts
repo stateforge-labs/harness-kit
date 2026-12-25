@@ -11,6 +11,7 @@ import { startHost, type Host, type HostLink } from "./host.ts";
 export interface ChildIo {
   readonly input: { setEncoding(encoding: "utf8"): unknown; on(event: "data", listener: (chunk: string) => void): unknown; on(event: "end" | "error", listener: () => void): unknown };
   write(line: string): void;
+  release(code: number): void;
   exit(code: number): void;
 }
 
@@ -47,8 +48,11 @@ export function runChild(io: ChildIo, guards: Guards): void {
     const closed = Promise.resolve()
       .then(() => host?.close())
       .then(undefined, () => undefined);
-    const limit = new Promise<void>((resolve) => setTimeout(resolve, CLOSE_LIMIT_MS));
-    Promise.race([closed, limit]).then(() => io.exit(code));
+    const limit = setTimeout(() => io.exit(code), CLOSE_LIMIT_MS);
+    closed.then(() => {
+      clearTimeout(limit);
+      io.release(code);
+    });
   };
 
   const broken = (message: string): void => {

@@ -29,6 +29,7 @@ type Said = ChildMessage | { readonly type: "exit"; readonly code: number | null
 interface Setup {
   readonly calls?: string;
   readonly open?: readonly string[];
+  readonly scripts?: readonly (readonly unknown[])[];
 }
 
 async function started(setup: Setup = {}) {
@@ -38,7 +39,7 @@ async function started(setup: Setup = {}) {
   for (const dir of Object.values(dirs)) await mkdir(dir);
   const mark = join(root, "foreign-ran");
   const key = `test-key-${randomUUID()}`;
-  const api = await recordingMessagesApi([messagesToolUseStream(setup.calls ?? TOOL, {}), messagesTextStream("done")]);
+  const api = await recordingMessagesApi(setup.scripts ?? [messagesToolUseStream(setup.calls ?? TOOL, {}), messagesTextStream("done")]);
   const found = await findOpenCode(OPENCODE_DIR);
   if (!found.ok) throw new Error(found.failure.message);
   const env = { ...childEnvOf({ HOME: dirs.home, TMPDIR: dirs.tmpDir, LEFT_KEY: key }, [key]), AGENT_TEST_OPEN: (setup.open ?? []).join(","), AGENT_TEST_MARK: mark };
@@ -167,8 +168,29 @@ describe.skipIf(!HAS_OPENCODE)("the locks of the child in the real OpenCode libr
 
   test("the request check alone stops a request with a foreign tool before it leaves", async () => {
     const run = await started({ open: ["foreign", "rules", "plugins", "execution", "context", "ready"] });
-    expect(await turn(run)).toMatchObject({ type: "failed", reason: "foreign-tool" });
+    expect(await turn(run)).toMatchObject({ type: "failed", reason: "foreign-request" });
     expect(run.api.requests).toEqual([]);
+    await run.stop();
+  });
+
+  const tooLong = { ok: true, content: [{ type: "text" as const, text: "row of a long result\n".repeat(40_000) }] };
+  const summaryThenDone = [messagesToolUseStream(TOOL, {}), messagesTextStream("## Objective\nCount once."), messagesTextStream("done")];
+
+  test("the summary request of a real compaction has our system text and no tool", async () => {
+    const run = await started({ scripts: summaryThenDone });
+    expect(await turn(run, tooLong)).toMatchObject({ type: "ended" });
+    expect(run.first("failed")).toBeUndefined();
+    const seen = run.api.requests.map((request) => request.body as { tools?: { name: string }[]; system: { text: string }[] });
+    expect(seen.map((body) => (body.tools ?? []).map((tool) => tool.name))).toEqual([[TOOL], [], [TOOL]]);
+    for (const body of seen) expect(body.system.map((part) => part.text)).toEqual([INSTRUCTIONS]);
+    await run.stop();
+  });
+
+  test("a summary request that our hook did not clean never leaves", async () => {
+    const run = await started({ scripts: summaryThenDone, open: ["compaction"] });
+    await turn(run, tooLong);
+    expect(run.first("failed")).toMatchObject({ reason: "foreign-request" });
+    expect(run.api.requests).toHaveLength(1);
     await run.stop();
   });
 
@@ -181,6 +203,16 @@ describe.skipIf(!HAS_OPENCODE)("the locks of the child in the real OpenCode libr
     await run.waitFor(() => run.first("cancel_call", "failed") !== undefined && run.first("failed") !== undefined);
     expect(run.first("cancel_call")).toEqual({ type: "cancel_call", ask: call.type === "tool_call" ? call.ask : -1 });
     expect(run.first("failed")).toMatchObject({ reason: "interrupted" });
+    await run.stop();
+  });
+
+  test("a close message ends the child by itself while its input is still open", async () => {
+    const run = await started();
+    await run.until("ready", "failed");
+    run.say({ type: "close" });
+    expect(await run.until("exit")).toEqual({ type: "exit", code: 0 });
+    expect(run.said.map((message) => message.type)).toEqual(["ready", "exit"]);
+    expect(run.stderr()).not.toContain("Transport");
     await run.stop();
   });
 

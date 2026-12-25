@@ -41,6 +41,10 @@ export const RunMessage = {
   Exited: "the OpenCode child ended before the run did",
   RunFailed: "the agent run ended with an error",
   Interrupted: "the agent run was interrupted",
+  StreamBroken: "OpenCode stopped telling what happens in the run",
+  NodeRefused: "the OpenCode child needs Node 24.15 or later, up to 26: the program reports",
+  NoNodeVersion: "no version",
+  ManagedConfig: "a system-wide OpenCode configuration would be read whatever the run says; remove it to run:",
   AnswerTooLarge: "the result of the tool is too large for this harness to carry",
   NeedsModel: "an OpenCode run needs a model: it has no default",
   NeedsKey: "the environment of an OpenCode run carries no api key",
@@ -51,6 +55,7 @@ export const RunMessage = {
 export const RunField = {
   Model: "model",
   Builtins: "tools.builtins",
+  Settings: "tools.settings",
   Key: "credential.key",
   Mcp: "tools.mcp",
   HarnessOptions: "harnessOptions",
@@ -99,3 +104,7 @@ export const McpMessage = {
   UnknownFile: "a file of no named kind",
   UnknownBlock: "a part of no named kind",
 } as const;
+
+export const ManagedConfig = ["/etc/opencode/opencode.json", "/etc/opencode/opencode.jsonc"] as const;
+
+export const NodeRange = { OldestMajor: 24, OldestMinor: 15, NewestMajor: 26, Prefix: "v", Separator: ".", Flag: "--version", LimitMs: 30_000 } as const;

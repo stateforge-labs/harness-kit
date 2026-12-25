@@ -2,7 +2,7 @@ import { ChildMessage, NEEDED_PLUGINS, PluginState, PLUGINS_OFF, Rule } from "..
 import type { ChildTool, InitMessage } from "../protocol.ts";
 import type { ContextEvent, ExecutionEvent, LibraryTool, PermissionRule, RequestEvent, ToolContext, ToolDraft, ToolOutcome } from "./library.ts";
 import { localEnd } from "./local-answer.ts";
-import { foreignToolNames } from "./request-tools.ts";
+import { requestProblem } from "./request-check.ts";
 
 /** What the child sees of the started library before it says ready. */
 export interface StartView {
@@ -20,7 +20,8 @@ export interface Guards {
   register(draft: ToolDraft, tools: readonly ChildTool[], run: RunTool): void;
   guardExecution(own: ReadonlySet<string>): (event: ExecutionEvent) => void;
   cleanContext(own: ReadonlySet<string>, instructions: string): (event: ContextEvent) => void;
-  guardRequest(own: ReadonlySet<string>, onForeign: (names: readonly string[]) => void): (event: RequestEvent) => Promise<void>;
+  cleanCompaction(instructions: string): (event: ContextEvent) => void;
+  guardRequest(own: ReadonlySet<string>, instructions: string, onForeign: (what: string) => void): (event: RequestEvent) => Promise<void>;
   verifyReady(view: StartView, init: InitMessage): string | null;
 }
 
@@ -60,12 +61,16 @@ function cleanContext(own: ReadonlySet<string>, instructions: string): (event: C
   };
 }
 
-function guardRequest(own: ReadonlySet<string>, onForeign: (names: readonly string[]) => void): (event: RequestEvent) => Promise<void> {
+function cleanCompaction(instructions: string): (event: ContextEvent) => void {
+  return cleanContext(new Set(), instructions);
+}
+
+function guardRequest(own: ReadonlySet<string>, instructions: string, onForeign: (what: string) => void): (event: RequestEvent) => Promise<void> {
   return async (event) => {
-    const foreign = await foreignToolNames(event.request, own);
-    if (foreign.length > 0) {
+    const problem = await requestProblem(event.kind, event.request, own, instructions);
+    if (problem !== null) {
       event.response = localEnd();
-      onForeign(foreign);
+      onForeign(problem);
     }
   };
 }
@@ -100,6 +105,7 @@ export const GUARDS: Guards = Object.freeze({
   register,
   guardExecution,
   cleanContext,
+  cleanCompaction,
   guardRequest,
   verifyReady,
 });

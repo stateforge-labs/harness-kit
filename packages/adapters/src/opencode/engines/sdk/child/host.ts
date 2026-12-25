@@ -27,14 +27,15 @@ interface Started {
 
 function bridge(init: InitMessage, guards: Guards, link: HostLink, started: Started): Plugin {
   const own = new Set(init.tools.map((tool) => tool.name));
-  const refuse = (names: readonly string[]): void => link.failed(FailedReason.ForeignTool, `${ChildMessage.Foreign}: ${names.join(", ")}`, null);
+  const refuse = (what: string): void => link.failed(FailedReason.ForeignRequest, `${ChildMessage.Foreign}: ${what}`, null);
   return {
     id: PLUGIN_ID,
     async setup(context) {
       await context.tool.transform((draft) => guards.register(draft, init.tools, link.runTool));
       await context.tool.hook("execute.before", guards.guardExecution(own));
       await context.session.hook("context", guards.cleanContext(own, init.instructions));
-      await context.session.hook("http.request", guards.guardRequest(own, refuse));
+      await context.session.hook("compaction", guards.cleanCompaction(init.instructions));
+      await context.session.hook("http.request", guards.guardRequest(own, init.instructions, refuse));
       started.context = context;
     },
   };
@@ -73,7 +74,7 @@ interface Feed {
   follow(sessionId: string): void;
 }
 
-function feedOf(library: Library, link: HostLink): Feed {
+function feedOf(library: Library, link: HostLink, closing: () => boolean): Feed {
   const changes = latch();
   const connected = latch();
   let session = "";
@@ -88,7 +89,12 @@ function feedOf(library: Library, link: HostLink): Feed {
       }
     }
   };
-  pump().then(undefined, () => undefined);
+  const lost = (): void => {
+    if (!closing()) {
+      link.failed(FailedReason.Stream, ChildMessage.StreamEnded, null);
+    }
+  };
+  pump().then(lost, lost);
   return {
     connected: connected.next(),
     pluginsChanged: changes.next,
@@ -135,12 +141,17 @@ export async function startHost(init: InitMessage, guards: Guards, link: HostLin
     log: { level: LogLevel.Error, emit: () => undefined },
     plugins: [bridge(init, guards, link, started)],
   });
-  const feed = feedOf(library, link);
+  let closing = false;
+  const close = (): Promise<void> => {
+    closing = true;
+    return library.close();
+  };
+  const feed = feedOf(library, link, () => closing);
   await feed.connected;
   const view = await viewOf(library, init.cwd, feed, started);
   const refused = guards.verifyReady(view, init);
   if (refused !== null) {
-    await library.close();
+    await close();
     throw new Error(refused);
   }
   const session = await library.sessions.create({ location: { directory: init.cwd }, agent: Agent.Build });
@@ -149,6 +160,6 @@ export async function startHost(init: InitMessage, guards: Guards, link: HostLin
     tools: view.tools,
     prompt: (text) => library.sessions.prompt({ sessionID: session.id, text }),
     interrupt: () => library.sessions.interrupt({ sessionID: session.id }),
-    close: () => library.close(),
+    close,
   };
 }

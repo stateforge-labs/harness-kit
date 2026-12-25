@@ -22,11 +22,13 @@ const NAMED = ["harness-adapters.bridge", "opencode.agent", "opencode.config.age
 const own = new Set([OURS]);
 
 const request = (body: unknown): Request => new Request("http://127.0.0.1:1/v1/messages", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+const ours = [{ name: OURS }];
+const system = [{ type: "text", text: "be brief", cache_control: { type: "ephemeral" } }];
 
-async function guarded(body: unknown) {
-  const foreign: (readonly string[])[] = [];
-  const event: { request: Request; response?: Response } = { request: request(body) };
-  await GUARDS.guardRequest(own, (names) => foreign.push(names))(event);
+async function guarded(body: unknown, kind = "primary", instructions = "be brief") {
+  const foreign: string[] = [];
+  const event: { kind: string; request: Request; response?: Response } = { kind, request: request(body) };
+  await GUARDS.guardRequest(own, instructions, (what) => foreign.push(what))(event);
   return { foreign, event };
 }
 
@@ -47,6 +49,7 @@ describe("the config of the child", () => {
     expect(provider?.settings).toEqual({ baseURL: INIT.baseUrl, apiKey: INIT.key });
     expect(Object.keys(provider?.models ?? {})).toEqual([INIT.model]);
     expect(config.agents.title.disabled).toBe(true);
+    expect(config.compaction).toEqual({ background: false });
     expect(Object.values(provider?.models ?? {})[0]?.capabilities).toEqual({ tools: true, input: ["text", "image", "pdf"], output: ["text"] });
   });
 });
@@ -71,21 +74,54 @@ describe("the hooks of our plugin", () => {
     expect(event.system).toEqual([]);
   });
 
-  test("a request with our tools only, or with none, goes out", async () => {
-    for (const body of [{ tools: [{ name: OURS }] }, {}]) {
-      const { foreign, event } = await guarded(body);
-      expect(foreign).toEqual([]);
-      expect(event.response).toBeUndefined();
-    }
+  test("the summary request of a compaction gets our instructions and no tool at all", () => {
+    const event: { tools: Record<string, unknown>; system: { type: string; text: string }[] } = { tools: { [OURS]: {}, execute: {} }, system: [{ type: "text", text: "a date" }] };
+    GUARDS.cleanCompaction("be brief")(event);
+    expect(event.tools).toEqual({});
+    expect(event.system).toEqual([{ type: "text", text: "be brief" }]);
+  });
+});
+
+describe("the check of every outgoing request", () => {
+  const goesOut = async (body: unknown, kind: string, instructions?: string) => {
+    const { foreign, event } = await guarded(body, kind, instructions);
+    expect({ body, foreign }).toEqual({ body, foreign: [] });
+    expect(event.response).toBeUndefined();
+  };
+
+  const stopped = async (body: unknown, kind: string, instructions?: string) => {
+    const { foreign, event } = await guarded(body, kind, instructions);
+    expect({ body, count: foreign.length }).toEqual({ body, count: 1 });
+    expect(event.response?.status).toBe(200);
+    expect(await event.response?.text()).toContain("end_turn");
+  };
+
+  test("a primary request has exactly our tools and our system text", async () => {
+    await goesOut({ tools: ours, system }, "primary");
+    await goesOut({ tools: ours, system: "be brief" }, "primary");
+    await goesOut({ tools: ours }, "primary", "");
   });
 
-  test("a request with a foreign tool, or one that cannot be read, is answered here and never leaves", async () => {
-    for (const body of [{ tools: [{ name: OURS }, { name: "shell" }] }, { tools: [{ type: "web_search" }] }, { tools: "all" }, "not json"]) {
-      const { foreign, event } = await guarded(body);
-      expect(foreign).toHaveLength(1);
-      expect(event.response?.status).toBe(200);
-      expect(await event.response?.text()).toContain("end_turn");
+  test("a primary request with another tool, without one of ours, or with another system text never leaves", async () => {
+    for (const body of [{ tools: [...ours, { name: "shell" }], system }, { tools: [], system }, { system }, { tools: [{ type: "web_search" }], system }, { tools: "all", system }, "not json"]) {
+      await stopped(body, "primary");
     }
+    for (const other of [[...system, { type: "text", text: "Today's date" }], [{ type: "text", text: "You are another agent" }], [], [{ type: "image" }], 3]) {
+      await stopped({ tools: ours, system: other }, "primary");
+    }
+    await stopped({ tools: ours }, "primary");
+    await stopped({ tools: ours, system }, "primary", "");
+  });
+
+  test("a compaction request has our system text and no tool", async () => {
+    await goesOut({ system }, "compaction");
+    await goesOut({ system, tools: [] }, "compaction");
+    await stopped({ system, tools: ours }, "compaction");
+    await stopped({ system: "a summary prompt of another" }, "compaction");
+  });
+
+  test("a title request, or one of a kind nobody knows, never leaves", async () => {
+    for (const kind of ["title", "generate", "something-new"]) await stopped({ system }, kind);
   });
 });
 

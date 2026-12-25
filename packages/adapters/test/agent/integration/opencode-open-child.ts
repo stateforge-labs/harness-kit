@@ -2,7 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { GUARDS, type Guards } from "../../../src/opencode/engines/sdk/child/guards.ts";
 import type { LibraryTool, ToolDraft } from "../../../src/opencode/engines/sdk/child/library.ts";
-import { protectedOutput } from "../../../src/opencode/engines/sdk/child/output.ts";
+import { protectedOutput, releaseProcess } from "../../../src/opencode/engines/sdk/child/output.ts";
 import { runChild } from "../../../src/opencode/engines/sdk/child/run.ts";
 import { NEEDED_PLUGINS } from "../../../src/opencode/engines/sdk/constants.ts";
 
@@ -32,6 +32,7 @@ const guards: Guards = {
   ...(open.has("plugins") ? { plugins: () => [...NEEDED_PLUGINS] } : {}),
   ...(open.has("execution") ? { guardExecution: unguarded } : {}),
   ...(open.has("context") ? { cleanContext: unguarded } : {}),
+  ...(open.has("compaction") ? { cleanCompaction: unguarded } : {}),
   ...(open.has("request") ? { guardRequest: () => async () => {} } : {}),
   ...(open.has("ready") ? { verifyReady: () => null } : {}),
   register(draft, tools, run) {
@@ -41,4 +42,4 @@ const guards: Guards = {
   },
 };
 
-runChild({ input: process.stdin, write: protectedOutput(), exit: (code) => process.exit(code) }, guards);
+runChild({ input: process.stdin, write: protectedOutput(), release: releaseProcess, exit: (code) => process.exit(code) }, guards);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { AgentTree } from "../../../src/agent/constants.ts";
 import { openCodeSdkEngine } from "../../../src/opencode/engines/sdk/engine.ts";
 import type { ChildMessage } from "../../../src/opencode/engines/sdk/protocol.ts";
+import { fakeFs } from "../../../src/testing/fake-fs.ts";
 import { fakeClock } from "../../../src/testing/fake-clock.ts";
 import { fakeChild, type FakeChild } from "./fake-child.ts";
 import { collected, countingTools, KEY, runInput, TOOL, type InputParts } from "./run-input.ts";
@@ -140,7 +141,8 @@ describe("a run of the parent with a child in memory", () => {
   test("what the child calls a failure is the failure of the run", async () => {
     const failures = [
       { reason: "start", kind: "unavailable" },
-      { reason: "foreign-tool", kind: "unavailable" },
+      { reason: "foreign-request", kind: "unavailable" },
+      { reason: "stream", kind: "exit" },
       { reason: "protocol", kind: "unparsable" },
       { reason: "execution", kind: "exit" },
       { reason: "interrupted", kind: "exit" },
@@ -339,6 +341,34 @@ describe("what a run refuses before a child is started", () => {
     const run = openCodeSdkEngine({ installDir: empty, tools: countingTools().open }).start(runInput());
     expect(await run.done).toMatchObject({ ok: false, failure: { kind: "unavailable", reason: "spawn-failed", message: expect.stringContaining("2.5.1") as never } });
     rmSync(empty, { recursive: true, force: true });
+  });
+
+  test("a Node that is too old, not measured or unreadable", async () => {
+    for (const version of ["v20.19.2", "v22.18.0", "v24.14.9", "v27.0.0", "not a version", ""]) {
+      const child = fakeChild();
+      const run = openCodeSdkEngine({ launch: child.launch, nodeVersion: async () => version }).start(runInput());
+      expect(await run.done).toMatchObject({ ok: false, failure: { kind: "unavailable", message: expect.stringContaining("24.15") as never } });
+      expect(child.requests).toEqual([]);
+    }
+  });
+
+  test("a Node of an accepted version is asked for it once, with its own path", async () => {
+    for (const version of ["v24.15.0\n", "v25.0.0", "v26.13.1"]) {
+      const asked: string[] = [];
+      const child = saying();
+      const run = openCodeSdkEngine({ launch: child.launch, tools: countingTools().open, nodeVersion: async (program) => (asked.push(program), version) }).start(runInput());
+      expect((await run.done).ok).toBe(true);
+      expect(asked).toEqual(["/opt/node"]);
+    }
+  });
+
+  test("a system-wide OpenCode configuration, which would be read whatever the run says", async () => {
+    for (const file of ["/etc/opencode/opencode.json", "/etc/opencode/opencode.jsonc"]) {
+      const child = fakeChild();
+      const run = openCodeSdkEngine({ launch: child.launch, fs: fakeFs({ files: { [file]: "{}" } }) }).start(runInput());
+      expect(await run.done).toMatchObject({ ok: false, failure: { kind: "invalid-config", field: "tools.settings", message: expect.stringContaining(file) as never } });
+      expect(child.requests).toEqual([]);
+    }
   });
 
   test("the plan names what a run would start and no secret value", () => {

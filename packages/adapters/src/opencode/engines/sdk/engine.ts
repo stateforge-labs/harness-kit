@@ -11,8 +11,10 @@ import type { SpawnRequest } from "../../../engine/process-tree.ts";
 import { cancelled, unavailable } from "./failures.ts";
 import { findOpenCode, type OpenCodeInstall } from "./install.ts";
 import { openMcpTools } from "./mcp-tools.ts";
+import { readNodeVersion, type NodeVersion } from "./node-version.ts";
 import { childEnvOf, childProgramFile, nodeProgram } from "./launch.ts";
 import { PlanFacts, RunMessage } from "./parent-constants.ts";
+import { machineFiles, refusedMachine, refusedNode, type FileSeam } from "./preconditions.ts";
 import { refusedRun } from "./refusals.ts";
 import { runSession } from "./run.ts";
 import { launchChild, type ChildLauncher } from "./session.ts";
@@ -27,6 +29,8 @@ export interface OpenCodeSdkOptions {
 export interface OpenCodeSdkSeam extends OpenCodeSdkOptions {
   readonly launch?: ChildLauncher;
   readonly tools?: OpenTools;
+  readonly nodeVersion?: NodeVersion;
+  readonly fs?: FileSeam;
 }
 
 const NOT_LOADED: OpenCodeInstall = { entry: "" };
@@ -42,6 +46,14 @@ function spawnRequest(input: AgentRunInput, abort: AbortSignal): Result<SpawnReq
 
 interface Progress {
   tree: AgentTree;
+}
+
+async function refusedEnvironment(seam: OpenCodeSdkSeam, request: SpawnRequest): Promise<RunFailure | null> {
+  const real = seam.launch === undefined;
+  const read = seam.nodeVersion ?? (real ? readNodeVersion : null);
+  const files = seam.fs ?? (real ? machineFiles : null);
+  const machine = files === null ? null : await refusedMachine(files);
+  return machine ?? (read === null ? null : await refusedNode(read, request));
 }
 
 async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: AbortSignal, emit: (event: AgentEvent) => void, progress: Progress): Promise<Result<AgentEnd, RunFailure>> {
@@ -60,6 +72,10 @@ async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: Abort
   const install = seam.launch === undefined ? await findOpenCode(seam.installDir ?? null) : ok(NOT_LOADED);
   if (!install.ok) {
     return fail(install.failure);
+  }
+  const unfit = await refusedEnvironment(seam, request.value);
+  if (unfit !== null) {
+    return fail(unfit);
   }
   const tools = await (seam.tools ?? openMcpTools)(input, abort);
   if (!tools.ok) {

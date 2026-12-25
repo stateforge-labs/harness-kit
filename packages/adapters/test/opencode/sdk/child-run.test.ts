@@ -31,6 +31,10 @@ function child() {
         written.push(JSON.parse(line) as ChildMessage);
         wake();
       },
+      release: (code) => {
+        exits.push(code);
+        wake();
+      },
       exit: (code) => {
         exits.push(code);
         wake();
@@ -147,6 +151,36 @@ describe("the loop of the child", () => {
       expect(run.exits).toEqual([0]);
       expect(fake.closed).toBe(1);
     }
+  });
+
+  test("an event stream that breaks or ends by itself is told once as a failure", async () => {
+    for (const how of ["throws", "ends"] as const) {
+      fake.reset();
+      const run = await ready();
+      run.say({ type: "prompt", text: "go" });
+      fake.breakStream(how);
+      expect(await run.wrote("failed")).toMatchObject({ reason: "stream" });
+      fake.breakStream(how);
+      await settle();
+      expect(run.written.filter((message) => message.type === "failed")).toHaveLength(1);
+    }
+  });
+
+  test("the stream that our own close ends is no failure", async () => {
+    const run = await ready();
+    run.say({ type: "close" });
+    await run.exited();
+    await settle();
+    expect(run.written.map((message) => message.type)).toEqual(["ready"]);
+  });
+
+  test("a stream that breaks while the library still starts is told too", async () => {
+    fake.pluginsNeverLoad = true;
+    const run = child();
+    run.say(INIT);
+    await fake.looked;
+    fake.breakStream("ends");
+    expect(await run.wrote("failed")).toMatchObject({ reason: "stream" });
   });
 
   test("a broken line, a second init and a prompt before ready end the child as failed", async () => {

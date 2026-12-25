@@ -37,6 +37,7 @@ export interface ContextEvent {
 }
 
 export interface RequestEvent {
+  readonly kind: string;
   readonly request: Request;
   response?: Response;
 }
@@ -52,7 +53,7 @@ export interface PluginContext {
     list(): Promise<readonly { readonly id: string }[]>;
   };
   readonly session: {
-    hook(name: "context", hook: (event: ContextEvent) => void): Promise<unknown>;
+    hook(name: "context" | "compaction", hook: (event: ContextEvent) => void): Promise<unknown>;
     hook(name: "http.request", hook: (event: RequestEvent) => Promise<void>): Promise<unknown>;
   };
 }
