@@ -41,7 +41,7 @@ const AGENT_ONLY = cell(unsupported(UnsupportedReason.NotImplemented), supported
 const NOWHERE = cell(unsupported(UnsupportedReason.HarnessLimit));
 
 const CAPABILITIES: Capabilities = {
-  [CapabilityName.Effort]: NOWHERE,
+  [CapabilityName.Effort]: AGENT_ONLY,
   [CapabilityName.StructuredOutput]: AGENT_ONLY,
   [CapabilityName.SessionsDelete]: NOWHERE,
   [CapabilityName.Ephemeral]: AGENT_ONLY,

@@ -1,10 +1,13 @@
+import { CapabilityName } from "../core/capability.ts";
 import { AccountKind, BrokenHook, PlanTerm } from "../core/declared.ts";
+import { measurementOf } from "../core/measurement.ts";
 import { deepFreeze } from "../core/profile.ts";
 import type { DriverFacts } from "../driver/port.ts";
 import { CLAUDE_CAPABILITIES } from "./capabilities.ts";
 import { CLAUDE_HARNESS_OPTIONS } from "./harness-options.ts";
 import { CLAUDE_HOOK_SUPPORT } from "./hook-support.ts";
 import { CLAUDE_AGENT_WORD, CLAUDE_ID } from "./id.ts";
+import { CLAUDE_MEASUREMENTS } from "./measurements.ts";
 import { CLAUDE_PROFILE } from "./profile.ts";
 import { CLAUDE_SDK_VERSION } from "./sdk-version.ts";
 import { CLAUDE_TOOL_NAMING } from "./tool-naming.ts";
@@ -23,6 +26,7 @@ export const CLAUDE_FACTS: DriverFacts<"claude"> = Object.freeze({
     hooks: CLAUDE_HOOK_SUPPORT,
     agentFacts: {
       program: CLAUDE_SDK_VERSION,
+      effort: measurementOf(CLAUDE_MEASUREMENTS, CapabilityName.Effort)?.words ?? [],
       accounts: [
         { provider: PROVIDER, kind: AccountKind.Key },
         { provider: PROVIDER, kind: AccountKind.Plan },

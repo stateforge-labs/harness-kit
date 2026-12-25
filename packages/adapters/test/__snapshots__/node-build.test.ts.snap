@@ -118,6 +118,7 @@ export interface ToolNaming {
 /** The facts of a harness with an agent engine that no capability cell holds. */
 export interface AgentFacts {
     readonly program: string | null;
+    readonly effort?: readonly string[];
     readonly accounts: readonly Account[];
     readonly planTerms?: readonly PlanTerm[];
     readonly protocols: readonly string[];
@@ -144,7 +145,7 @@ import { type Runtime } from "../driver/create-runtime.ts";
 import type { Drivers } from "../driver/port.ts";
 import type { RuntimeConfig } from "../driver/ports.ts";
 export { Harness, type HarnessId } from "@stateforge-labs/harness-hooks";
-export { Engine, UnsupportedReason, CapabilityName, isUsable, supportWhy, type AgentCell, type Capabilities, type Cell, type Support } from "../core/capability.ts";
+export { Engine, UnsupportedReason, CapabilityName, evidenceOf, isUsable, supportWhy, type AgentCell, type Capabilities, type Cell, type CellEvidence, type Support } from "../core/capability.ts";
 export { ConfinementAxis, EnvKind, McpWhy, ToolSetting, TOOLS_DEFAULT, TOOLS_OFF, type ConfinementCell, type EnvPolicy, type McpEndpoint, type McpStdioEndpoint, type McpUrlEndpoint, type ToolPolicy, } from "../core/policy.ts";
 export { EvidenceKind, type EvidenceRef, type Measured, type Suggested } from "../core/evidence.ts";
 export { ok, fail, type Result } from "../core/result.ts";
@@ -382,12 +383,21 @@ export declare const SupportState: {
     readonly Unmeasured: "unmeasured";
 };
 export type SupportState = (typeof SupportState)[keyof typeof SupportState];
+/** The dated run that shows a cell of the agent engine: the version of its SDK, the program that ran, the day and the case. */
+export interface CellEvidence {
+    readonly version: string;
+    readonly program: string;
+    readonly date: string;
+    readonly ref: string;
+}
 /** Whether a capability works, per engine. */
 export type Support = {
     readonly state: "supported";
+    readonly evidence?: CellEvidence;
 } | {
     readonly state: "emulated";
     readonly how: string;
+    readonly evidence?: CellEvidence;
 } | {
     readonly state: "unsupported";
     readonly reason: UnsupportedReason;
@@ -430,6 +440,8 @@ export declare const AGENT_CELLS: readonly ["builtin-tools-off", "mcp-allowlist"
 export type AgentCell = (typeof AGENT_CELLS)[number];
 export declare function emulated(how: string): Support;
 export declare function unmeasuredSupport(question: string): Support;
+/** The dated run behind a supported or emulated cell, when it has one. */
+export declare function evidenceOf(support: Support): CellEvidence | undefined;
 /** True when the cell is supported or emulated, so the capability can be relied on. */
 export declare function isUsable(support: Support): boolean;
 /** The reason a cell is unsupported, or the open question of an unmeasured cell. */

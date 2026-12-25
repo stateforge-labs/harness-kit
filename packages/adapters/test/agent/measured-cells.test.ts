@@ -1,70 +1,54 @@
+// The cells and hook points of the Claude agent engine come from the rows the measuring script wrote, and the docs name what it measures.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Harness } from "@stateforge-labs/harness-hooks";
-import { CapabilityName, SupportState } from "../../src/core/capability.ts";
-import { builtinDrivers } from "../../src/drivers.ts";
+import { CLAUDE_DRIVER } from "../../src/claude/driver.ts";
+import { CLAUDE_MEASUREMENTS } from "../../src/claude/measurements.ts";
+import { CLAUDE_SDK_VERSION } from "../../src/claude/sdk-version.ts";
+import { evidenceOf, isUsable, type Support } from "../../src/core/capability.ts";
+import { measurementOf, MeasurementResult } from "../../src/core/measurement.ts";
 
 const DOCS = readFileSync(fileURLToPath(new URL("../../docs/agent.md", import.meta.url)), "utf8");
-const HEADING = "## Capability cells and what was measured";
+const TABLE_HEADER = "| Cell or hook point | What the case shows |";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-interface Row {
-  readonly names: readonly string[];
-  readonly date: string;
-  readonly evidence: string;
+const supports: readonly (readonly [string, Support])[] = [
+  ...Object.entries(CLAUDE_DRIVER.capabilities).map(([name, cell]) => [name, cell.sdk] as const),
+  ...Object.entries(CLAUDE_DRIVER.hooks ?? {}),
+];
+
+function documented(): readonly string[] {
+  const rows = DOCS.slice(DOCS.indexOf(TABLE_HEADER)).split("\n").slice(2);
+  const end = rows.findIndex((row) => !row.startsWith("|"));
+  return rows.slice(0, end).map((row) => (row.split("|")[1] ?? "").trim().replaceAll("`", ""));
 }
 
-function measuredRows(): readonly Row[] {
-  const from = DOCS.indexOf(HEADING);
-  expect(from).toBeGreaterThan(-1);
-  const rest = DOCS.slice(from + HEADING.length);
-  const header = rest.indexOf("| Cell | Date | Measured by |");
-  expect(header).toBeGreaterThan(-1);
-  const lines = rest.slice(header).split("\n");
-  const rows: Row[] = [];
-  for (const line of lines.slice(2)) {
-    if (!line.startsWith("|")) {
-      break;
-    }
-    const columns = line.split("|").slice(1, -1).map((column) => column.trim());
-    rows.push({ names: [...(columns[0] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1] as string), date: columns[1] ?? "", evidence: columns.slice(2).join("|") });
-  }
-  return rows;
-}
-
-function recordedNames(): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const row of measuredRows()) {
-    if (DATE.test(row.date) && !Number.isNaN(Date.parse(row.date)) && row.evidence.length > 0) {
-      row.names.forEach((name) => names.add(name));
-    }
-  }
-  return names;
-}
-
-describe("the measured table of docs/agent.md", () => {
-  test("every row carries a valid date and some evidence", () => {
-    const rows = measuredRows();
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      expect(DATE.test(row.date)).toBe(true);
-      expect(Number.isNaN(Date.parse(row.date))).toBe(false);
-      expect(row.evidence.length).toBeGreaterThan(0);
+describe("the measurements of the Claude agent engine", () => {
+  test("every row has a date that exists, the pinned version and a program", () => {
+    expect(CLAUDE_MEASUREMENTS.length).toBeGreaterThan(0);
+    for (const row of CLAUDE_MEASUREMENTS) {
+      expect(DATE.test(row.date) && !Number.isNaN(Date.parse(row.date))).toBe(true);
+      expect(row.version).toBe(CLAUDE_SDK_VERSION);
+      expect(row.program.length).toBeGreaterThan(0);
     }
   });
 
-  for (const [id, driver] of Object.entries(builtinDrivers())) {
-    test(`${id}: every sdk cell marked supported has a dated row`, () => {
-      const recorded = id === Harness.Claude ? recordedNames() : new Set<string>();
-      const unrecorded = (Object.values(CapabilityName) as CapabilityName[]).filter((name) => driver.capabilities[name].sdk.state === SupportState.Supported && !recorded.has(name));
-      expect(unrecorded).toEqual([]);
-    });
+  test("a cell or hook point is usable exactly when its row passed, and carries the evidence of that row", () => {
+    for (const [name, support] of supports) {
+      const row = measurementOf(CLAUDE_MEASUREMENTS, name);
+      expect([name, isUsable(support)]).toEqual([name, row?.result === MeasurementResult.Passed]);
+      if (row !== null && isUsable(support)) {
+        expect(evidenceOf(support)).toEqual({ version: row.version, program: row.program, date: row.date, ref: row.ref });
+      }
+    }
+  });
 
-    test(`${id}: every hook point marked supported has a dated row`, () => {
-      const recorded = id === Harness.Claude ? recordedNames() : new Set<string>();
-      const unrecorded = Object.entries(driver.hooks ?? {}).filter(([point, support]) => support.state === SupportState.Supported && !recorded.has(point)).map(([point]) => point);
-      expect(unrecorded).toEqual([]);
-    });
-  }
+  test("no row is for a name the driver does not have", () => {
+    const names = new Set(supports.map(([name]) => name));
+    expect(CLAUDE_MEASUREMENTS.filter((row) => !names.has(row.cell))).toEqual([]);
+  });
+
+  test("the table of the docs names every measured cell and hook point once", () => {
+    expect([...documented()].sort()).toEqual(CLAUDE_MEASUREMENTS.map((row) => row.cell).sort());
+  });
 });

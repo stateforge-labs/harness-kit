@@ -45,7 +45,7 @@ describe("capability tables", () => {
     });
 
     test(`${harness} mcp-allowlist on the cli`, () => {
-      expect(harness === "claude" ? table["mcp-allowlist"] : table["mcp-allowlist"].cli).toEqual(harness === "claude" ? cell(supported, supported) : ENGINE_LIMIT);
+      expect(harness === "claude" ? table["mcp-allowlist"] : table["mcp-allowlist"].cli).toMatchObject(harness === "claude" ? cell(supported, supported) : ENGINE_LIMIT);
     });
 
     test(`${harness} mcp-stdio is supported on the claude and codex clis and unsupported elsewhere`, () => {
@@ -53,14 +53,14 @@ describe("capability tables", () => {
     });
 
     test(`${harness} has no sdk engine built outside the agent cells`, () => {
-      const agent: readonly string[] = [...AGENT_CELLS, "base-url", "mcp-none"];
+      const agent: readonly string[] = [...AGENT_CELLS, "base-url", "mcp-none", "effort"];
       for (const name of CAPABILITY_NAMES.filter((candidate) => !agent.includes(candidate))) {
         expect(table[name as keyof Capabilities].sdk).toEqual(SDK_NOT_BUILT);
       }
     });
 
     test(`${harness} has a usable sdk cell only where an agent engine exists`, () => {
-      const agent: readonly string[] = [...AGENT_CELLS, "base-url", "mcp-none"];
+      const agent: readonly string[] = [...AGENT_CELLS, "base-url", "mcp-none", "effort"];
       for (const name of CAPABILITY_NAMES) {
         const usable = isUsable(table[name as keyof Capabilities].sdk);
         expect(usable && (harness !== "claude" || !agent.includes(name))).toBe(false);

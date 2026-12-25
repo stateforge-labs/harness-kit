@@ -200,7 +200,7 @@ The tables are rendered from the capabilities each driver declares. A cell is th
 `unsupported` (with the reason) or `unmeasured` (with the question still open). Each capability has one cell per engine. The first table is the CLI
 engine; on it, a cell for an agent-only capability reads `unsupported: not-implemented`. The second table is the SDK engine, the one an agent run uses.
 A Claude SDK cell is `supported` only where a dated measurement exists; [docs/agent.md](https://github.com/stateforge-labs/harness-kit/blob/main/packages/adapters/docs/agent.md#capability-cells-and-what-was-measured)
-lists the measurements (2026-11-09) and what was not established.
+says what each measurement shows and what was not established.
 
 CLI engine:
 
@@ -232,7 +232,7 @@ SDK engine:
 <!-- sdk-cells:start -->
 | Capability | Claude | Codex | OpenCode |
 | --- | --- | --- | --- |
-| `effort` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| `effort` | supported | unsupported: not-implemented | unsupported: not-implemented |
 | `structured-output` | supported | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
 | `sessions-delete` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
 | `ephemeral` | supported | unsupported: harness-limit | unmeasured: has this harness been measured for the agent facet? |
@@ -249,7 +249,7 @@ SDK engine:
 | `per-turn-usage` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
 | `unknown-tool-detection` | supported | unmeasured: one exec tool nests the other tools; can an unknown tool be told apart? | unmeasured: has this harness been measured for the agent facet? |
 | `session-store` | supported | unsupported: harness-limit | unsupported: harness-limit |
-| `max-budget` | unmeasured: has the measuring script run the spending budget against this version? | unsupported: not-implemented | unsupported: not-implemented |
+| `max-budget` | supported | unsupported: not-implemented | unsupported: not-implemented |
 <!-- sdk-cells:end -->
 
 ## Errors

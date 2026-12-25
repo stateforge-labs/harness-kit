@@ -2,7 +2,7 @@ import type { CredentialOf } from "../core/credential.ts";
 import type { RunRequest } from "../core/run.ts";
 import { ContractCheckName, ContractText } from "./contract-constants.ts";
 import { captureThrow } from "./execute.ts";
-import { capabilityProblems, profileEvidenceProblems, profileFieldProblems, sdkColumnProblems } from "./contract-checks.ts";
+import { capabilityProblems, profileEvidenceProblems, profileFieldProblems, sdkColumnProblems, sdkEvidenceProblems } from "./contract-checks.ts";
 import { credentialProblems, engineProblems, fixtureProblems, gatingProblems, supportProblems } from "./contract-probes.ts";
 import { harnessOptionsProblems } from "./harness-options-check.ts";
 import type { HarnessDriver } from "./port.ts";
@@ -43,6 +43,7 @@ export function driverContract<I extends string>(driver: HarnessDriver<I>, fixtu
     runCheck(ContractCheckName.ProfileFields, () => profileFieldProblems(driver.profile)),
     runCheck(ContractCheckName.FixturePlanSecrets, () => fixtureProblems(driver, fixtures)),
     runCheck(ContractCheckName.HarnessOptions, () => harnessOptionsProblems(driver)),
+    runCheck(ContractCheckName.SdkEvidence, () => sdkEvidenceProblems(driver)),
   ];
 }
 

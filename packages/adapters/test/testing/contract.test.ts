@@ -4,7 +4,7 @@ import { CODEX_DRIVER } from "../../src/codex/driver.ts";
 import { buildRuntime } from "../../src/driver/create-runtime.ts";
 import { OPENCODE_DRIVER } from "../../src/opencode/driver.ts";
 import type { CredentialOf } from "../../src/core/credential.ts";
-import { type Capabilities, CapabilityName, cell, Engine, supported, unmeasuredSupport } from "../../src/core/capability.ts";
+import { type Capabilities, CapabilityName, cell, emulated, Engine, supported, unmeasuredSupport, type Support } from "../../src/core/capability.ts";
 import { type Measured, MeasuredState } from "../../src/core/evidence.ts";
 import type { EngineImpl } from "../../src/driver/engine.ts";
 import type { HarnessDriver } from "../../src/driver/port.ts";
@@ -67,7 +67,7 @@ describe("driverContract on the shipped drivers", () => {
   test("reports one check per contract name", () => {
     const names = driverContract(CODEX_DRIVER, CODEX_FIXTURES).map((check) => check.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toHaveLength(10);
+    expect(names).toHaveLength(11);
   });
 });
 
@@ -174,5 +174,33 @@ describe("driverContract on an engine that is not a process", () => {
     };
     const driver = { ...gatedDriver(), run: { engines: [Engine.Cli], cli: memory } };
     expect(failingNames(driverContract(driver, GATED_FIXTURES))).toEqual([]);
+  });
+});
+
+const STALE = { version: "0.0.1", program: "1.0.0", date: "2026-01-01", ref: "somewhere" };
+
+function claudeWithResume(sdk: Support): HarnessDriver<"claude"> {
+  const cells = CLAUDE_DRIVER.capabilities;
+  return { ...CLAUDE_DRIVER, capabilities: { ...cells, [CapabilityName.Resume]: cell(cells[CapabilityName.Resume].cli, sdk) } };
+}
+
+describe("a usable cell of an agent engine that pins a version", () => {
+  const UNMEASURED: readonly (readonly [string, HarnessDriver<"claude">, string])[] = [
+    ["a cell without evidence", claudeWithResume(supported), "resume"],
+    ["a cell measured with another version", claudeWithResume({ state: "supported", evidence: STALE }), "resume"],
+    ["an emulated hook point without evidence", { ...CLAUDE_DRIVER, hooks: { ...CLAUDE_DRIVER.hooks!, "session-start": emulated("another way") } }, "session-start"],
+  ];
+
+  for (const [name, driver, named] of UNMEASURED) {
+    test(`${name} fails exactly sdk-evidence and is named`, () => {
+      const checks = driverContract(driver, CLAUDE_FIXTURES);
+      expect(failingNames(checks)).toEqual(["sdk-evidence"]);
+      expect(detailOf(checks, "sdk-evidence")).toContain(named);
+    });
+  }
+
+  test("a driver that pins no version is not asked for evidence", () => {
+    const unpinned = { ...claudeWithResume(supported), agentFacts: { ...CLAUDE_DRIVER.agentFacts!, program: null } };
+    expect(failingNames(driverContract(unpinned, CLAUDE_FIXTURES))).toEqual([]);
   });
 });

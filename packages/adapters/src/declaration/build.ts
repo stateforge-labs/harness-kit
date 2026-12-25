@@ -1,4 +1,4 @@
-import { CapabilityName, Engine, isUsable } from "../core/capability.ts";
+import { CapabilityName, Engine, evidenceOf, isUsable, type Support } from "../core/capability.ts";
 import { statedBrokenHooks, type Account, type BrokenHooks } from "../core/declared.ts";
 import { measuredValue } from "../core/evidence.ts";
 import { harnessOptionsSchema } from "../core/harness-options-schema.ts";
@@ -25,8 +25,25 @@ export interface HarnessDeclaration {
 
 const EVERY_RUN_IS_TURN_LIMITED = true;
 
+function isShown(facts: DriverFacts<string>, support: Support): boolean {
+  return facts.agentFacts?.program === null || evidenceOf(support) !== undefined;
+}
+
 function has(facts: DriverFacts<string>, capability: CapabilityName): boolean {
-  return isUsable(facts.capabilities[capability][Engine.Sdk]);
+  const support = facts.capabilities[capability][Engine.Sdk];
+  return isUsable(support) && isShown(facts, support);
+}
+
+function shownHooks(facts: DriverFacts<string>): DriverFacts<string>["hooks"] {
+  const shown = Object.entries(facts.hooks ?? {}).filter(([, support]) => isShown(facts, support));
+  return Object.fromEntries(shown) as DriverFacts<string>["hooks"];
+}
+
+function effortWords(facts: DriverFacts<string>): string[] {
+  if (!has(facts, CapabilityName.Effort)) {
+    return [];
+  }
+  return [...(facts.agentFacts?.effort ?? measuredValue(facts.profile.effort.accepted) ?? [])];
 }
 
 /** The declaration of one driver, or null when it has no agent engine. */
@@ -41,7 +58,7 @@ export function declarationFrom(facts: DriverFacts<string>): HarnessDeclaration 
     version: DECLARATION_VERSION,
     harness: { word: facts.word ?? facts.id, also: [...(facts.also ?? [])], program: agent.program },
     options: {
-      effort: [...(measuredValue(facts.profile.effort.accepted) ?? [])],
+      effort: effortWords(facts),
       max_turns: EVERY_RUN_IS_TURN_LIMITED,
       output_schema: structured,
       resume,
@@ -50,6 +67,6 @@ export function declarationFrom(facts: DriverFacts<string>): HarnessDeclaration 
     harness_options: harnessOptionsSchema(facts.harnessOptions?.schema),
     accounts: agent.accounts.map((account) => ({ ...account })),
     protocols: [...agent.protocols],
-    abilities: { hooks: statedBrokenHooks(facts.hooks, agent.brokenHooks), resume, usage: has(facts, CapabilityName.PerTurnUsage), structured_output: structured },
+    abilities: { hooks: statedBrokenHooks(shownHooks(facts), agent.brokenHooks), resume, usage: has(facts, CapabilityName.PerTurnUsage), structured_output: structured },
   };
 }

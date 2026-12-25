@@ -278,6 +278,10 @@ the special options), `accounts` (`provider` and `kind`, `"key"` or `"plan"`), `
 `abilities.hooks` only when the driver states it in `agentFacts.brokenHooks` and its hook support for that point is usable:
 `before_tool: "refuses"` means a broken hook stops the tool call, `stop: "run-fails"` means a run whose stop check broke ends as failed. Member names are `snake_case`, because the object goes over a wire.
 
+An ability, an option or a hook point is there only when its cell is `supported` or `emulated` and, for a driver that pins `program`, carries
+the evidence of a measurement. `options.effort` lists the words measured to reach the model call (`agentFacts.effort`); it does not say
+that every model takes every word, see [the measured table](#capability-cells-and-what-was-measured).
+
 A `plan` account may be used only by the person who owns it, and only with the unmodified program of its maker. The driver states both as
 constants (`agentFacts.planTerms`). The agent facet itself takes only `mode: "api-key"`.
 
@@ -297,7 +301,8 @@ needs:
 2. `credentials`: which credential modes it takes, and how one becomes the environment of the child.
 3. `run.agent`: the engine. It turns one run into events and one result. Without it `runtime.agent` answers `unsupported`.
 4. `hooks`, only when the engine really runs them. Leave it out and every run with hooks is refused before it starts. State in
-   `agentFacts.brokenHooks` what a broken hook does, only for what the engine does: `agentContract` breaks a layer and checks it.
+   `agentFacts.brokenHooks` what a broken hook does, only for what the engine does: `agentContract` breaks a layer and checks it. When the
+   driver states `agentFacts.program`, every usable SDK cell and hook point needs `evidence` with that version.
 5. `harnessOptions`, a strict zod object, only when it has options of its own.
 
 Then run `driverContract(driver, fixtures)` and `agentContract(subject)` from the `testing` subpath. Both must pass.
@@ -317,32 +322,50 @@ A driver from outside is not in `harnessDeclarations()`, which lists the built-i
 ## Capability cells and what was measured
 
 `agent.capabilities` is the SDK column of the capability table for the agent cells. The README renders the table for every built-in harness.
-A cell is `supported` only where a dated measurement exists. This is the record for Claude, measured on 2026-11-09 with
-`@anthropic-ai/claude-agent-sdk` 0.3.316 driving Claude Code 2.1.319, on Node 24.22 and Bun 1.4.4, with a closed environment, no settings
-sources, `tools: []` and strict MCP:
+A Claude SDK cell or hook point is `supported` or `emulated` only when a measurement passed, and it then carries `evidence`: the SDK
+`version`, the Claude Code `program` that ran, the `date` and the case (`ref`). `scripts/measure-claude.ts` runs the real program against a
+model on 127.0.0.1, one case per name, and writes `src/claude/measurements.ts`; the cells are built from that file. A case passes only
+when its control shows that it could have failed. `driverContract` fails (`sdk-evidence`) when the pinned SDK version is not the one a
+usable cell was measured with, so a new SDK version means running the script again.
 
-| Cell | Date | Measured by |
-| --- | --- | --- |
-| `builtin-tools-off` | 2026-11-09 | the init tool list was empty in five live runs |
-| `mcp-none`, `mcp-allowlist` | 2026-11-09 | a live run with built-in tools off saw only the allowed endpoint's tools; an `allow` list denied another tool with no hook and the server received no call. `mcp-allowlist` is supported only with built-in tools off; the combination with built-in tools on is refused |
-| `closed-env` | 2026-11-09 | the child's environment names were read from the process; a variable set only in the parent was absent |
-| `settings-sources` | 2026-11-09 | with a user hook, a project hook and a project `CLAUDE.md` present, none ran and none was sent; with the sources enabled all ran |
-| `base-url` | 2026-11-09 | requests reached a local listener at the injected base URL with the key in the vendor header |
-| `resume`, `resume-checkpoint` | 2026-11-09 | a live run resumed from the store alone, with the local transcript removed, kept the session id and answered from the earlier turns |
-| `per-turn-usage` | 2026-11-09 | live runs gave one usage event per model message, with cache reads growing across messages |
-| `structured-output` | 2026-11-09 | a live run with an output schema produced an `output` event with the requested JSON |
-| `unknown-tool-detection` | 2026-11-09 | a scripted model answer that called a tool absent from the init list produced one `refused` event with `source: "unknown-tool"` on both runtimes |
-| `session-store` | 2026-11-09 | a live run mirrored 18 entries for one key; a failing store ended the run with `store-failed` |
-| `ephemeral` | 2026-11-09 | runs with no store left no transcript file |
-| `pre-tool`, `post-tool`, `prompt-submit`, `stop` | 2026-11-09 | the callbacks ran through a live `Pipeline`: a deny never reached the tool server and the model saw the reason. `session-start` never fired in four runs and is `emulated` |
-| cancel | 2026-11-09 | a cancel 3.5 s into a slow scripted stream settled in 2.05 to 2.06 s on both runtimes, with the descendant gone |
+| Cell or hook point | What the case shows |
+| --- | --- |
+| `builtin-tools-off` | no tool is offered to the model; without the guard tools are |
+| `mcp-none` | a planted MCP configuration is not connected; without strict mode it is |
+| `mcp-allowlist` | a tool off the `allow` list never reaches the server; a listed one does. Only with built-in tools off; the combination with them on is refused |
+| `closed-env` | the program's processes do not have a variable that only the parent has |
+| `settings-sources` | a planted hook does not run and planted `CLAUDE.md` files are not sent; with the sources on both happen |
+| `base-url` | the model call arrives at the given base URL with the key |
+| `resume` | a run in an empty config directory resumes from the store alone and keeps the session id |
+| `resume-checkpoint` | a run resumed at a checkpoint sends what came before it and not what came after |
+| `per-turn-usage` | one usage event for each model message |
+| `structured-output` | the answer to an output schema is the output |
+| `unknown-tool-detection` | a call of a tool that is not in the list is one `refused` event |
+| `session-store` | entries reach the store; a failing store ends the run |
+| `ephemeral` | a run without a store leaves no transcript file; with a store it leaves one |
+| `max-budget` | the run ends as `budget-reached` with no further model call |
+| `effort` | which effort word each model's request carries, see below |
+| `pre-tool` | a denied call never reaches the tool server and the model sees the reason |
+| `post-tool` | the pipeline hears the result of a call once |
+| `prompt-submit` | the pipeline hears the prompt once |
+| `stop` | a continue makes one more model call that carries the reason |
+| `session-start` | the context of the session start reaches the first model call. `emulated`: the SDK never fires `SessionStart` |
+
+Effort words that reached the model call, with Claude Code 2.1.358 (SDK 0.3.345):
+
+| Model | Without a word | Reaches the model unchanged | Changed or dropped |
+| --- | --- | --- | --- |
+| none named (the program took `claude-opus-5-6`), `claude-opus-5-6`, `claude-sonnet-5-6` | `medium` | `low`, `medium`, `high`, `xhigh`, `max` | none |
+| `claude-opus-4-6`, `claude-sonnet-4-6` | `high` | `low`, `medium`, `high`, `max` | `xhigh` is sent as `high` |
+| `claude-haiku-4-5-20251001` | no effort | none | every word is dropped |
+
+The declaration names the words that reach at least one of these models.
 
 Not established, and therefore not claimed anywhere in the tables:
 
 - whether the init tool list names `StructuredOutput` (the engine exempts that name from unknown-tool detection);
-- a cancel in the middle of a real model answer (the live cancel came after the whole answer had arrived; the representative cancel used a
-  scripted stream);
+- a cancel in the middle of a real model answer (the live cancel of 2026-11-09 came after the whole answer had arrived);
 - a cancel with a grandchild that outlives the leader, on a real SDK run (covered by a test with real processes);
 - the platform binary bundled with the SDK package, Windows and macOS (the reap uses a POSIX process group);
-- hook points other than the four above, and every hook point of a harness other than Claude (`unmeasured`);
+- every hook point of a harness other than Claude (`unmeasured`);
 - Codex and OpenCode under their SDKs.

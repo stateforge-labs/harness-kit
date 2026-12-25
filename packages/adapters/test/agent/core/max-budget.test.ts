@@ -29,7 +29,7 @@ describe("the spending budget of a run", () => {
   test("reaches the program as it is given", async () => {
     const out = await claude({ maxBudgetUsd: 0.25 });
     expect(out.calls.map((call) => call.maxBudgetUsd)).toEqual([0.25]);
-    expect(out.cell).toMatchObject({ state: "unmeasured" });
+    expect(out.cell).toMatchObject({ state: "supported" });
   });
 
   test("is left out when none is given", async () => {

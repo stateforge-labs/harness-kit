@@ -1,6 +1,7 @@
-import { AGENT_CELLS, type Capabilities, CapabilityName, Engine, isUsable, type Support, SupportState, UnsupportedReason } from "../core/capability.ts";
+import { AGENT_CELLS, type Capabilities, CapabilityName, Engine, evidenceOf, isUsable, type Support, SupportState, UnsupportedReason } from "../core/capability.ts";
 import { EvidenceKind, MeasuredState } from "../core/evidence.ts";
 import type { Profile } from "../core/profile.ts";
+import type { DriverFacts } from "./port.ts";
 import { ContractText, FactField, PROFILE_FIELDS } from "./contract-constants.ts";
 
 const EVIDENCE_KINDS: readonly string[] = Object.values(EvidenceKind);
@@ -72,7 +73,7 @@ export function capabilityProblems(caps: Capabilities): string[] {
   return Object.values(CapabilityName).flatMap((name) => Object.values(Engine).flatMap((engine) => cellProblems(`${name}.${engine}`, cellOf(caps, name, engine))));
 }
 
-const AGENT_CELL_NAMES: readonly CapabilityName[] = [...AGENT_CELLS, CapabilityName.BaseUrl, CapabilityName.McpNone];
+const AGENT_CELL_NAMES: readonly CapabilityName[] = [...AGENT_CELLS, CapabilityName.BaseUrl, CapabilityName.McpNone, CapabilityName.Effort];
 
 export function sdkColumnProblems(caps: Capabilities, agentEngine = false): string[] {
   return Object.values(CapabilityName).flatMap((name) => {
@@ -84,3 +85,20 @@ export function sdkColumnProblems(caps: Capabilities, agentEngine = false): stri
   });
 }
 
+
+type Evidenced = Pick<DriverFacts<string>, "capabilities" | "hooks" | "agentFacts">;
+
+function sdkSupports({ capabilities, hooks }: Evidenced): readonly (readonly [string, Support])[] {
+  const cells = Object.entries(capabilities).map(([name, cell]) => [name, cell[Engine.Sdk]] as const);
+  return [...cells, ...Object.entries(hooks ?? {})];
+}
+
+/** For a driver that pins the version of its agent engine: every usable cell and hook point of it was measured with that version. */
+export function sdkEvidenceProblems(facts: Evidenced): string[] {
+  const pinned = facts.agentFacts?.program;
+  if (pinned === undefined || pinned === null) {
+    return [];
+  }
+  const stale = sdkSupports(facts).filter(([, support]) => isUsable(support) && evidenceOf(support)?.version !== pinned);
+  return stale.map(([name]) => `${name}: ${ContractText.NotMeasured}${pinned}`);
+}

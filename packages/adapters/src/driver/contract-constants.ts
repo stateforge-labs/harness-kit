@@ -14,6 +14,7 @@ export const ContractCheckName = {
   ProfileFields: "profile-fields",
   FixturePlanSecrets: "fixture-plan-secrets",
   HarnessOptions: "harness-options",
+  SdkEvidence: "sdk-evidence",
 } as const;
 export type ContractCheckName = (typeof ContractCheckName)[keyof typeof ContractCheckName];
 
@@ -33,6 +34,7 @@ export const ContractText = {
   MissingCell: "capability cell is missing",
   GateMismatch: "refusal does not match the capability cell",
   SdkUsable: "sdk cell is usable but no sdk engine is built",
+  NotMeasured: "usable, but not measured with the pinned version ",
   NotRefused: "tools did not refuse a cell the table does not support",
   LaxRefused: "non-strict tools refused a cell that is not unsupported",
   SupportedRefused: "tools refused a supported cell",

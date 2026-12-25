@@ -34,6 +34,7 @@ export interface ToolNaming {
 /** The facts of a harness with an agent engine that no capability cell holds. */
 export interface AgentFacts {
   readonly program: string | null;
+  readonly effort?: readonly string[];
   readonly accounts: readonly Account[];
   readonly planTerms?: readonly PlanTerm[];
   readonly protocols: readonly string[];

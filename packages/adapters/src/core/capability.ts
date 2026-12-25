@@ -17,10 +17,18 @@ export const SupportState = {
 } as const;
 export type SupportState = (typeof SupportState)[keyof typeof SupportState];
 
+/** The dated run that shows a cell of the agent engine: the version of its SDK, the program that ran, the day and the case. */
+export interface CellEvidence {
+  readonly version: string;
+  readonly program: string;
+  readonly date: string;
+  readonly ref: string;
+}
+
 /** Whether a capability works, per engine. */
 export type Support =
-  | { readonly state: "supported" }
-  | { readonly state: "emulated"; readonly how: string }
+  | { readonly state: "supported"; readonly evidence?: CellEvidence }
+  | { readonly state: "emulated"; readonly how: string; readonly evidence?: CellEvidence }
   | { readonly state: "unsupported"; readonly reason: UnsupportedReason }
   | { readonly state: "unmeasured"; readonly question: string };
 
@@ -87,6 +95,11 @@ export function emulated(how: string): Support {
 
 export function unmeasuredSupport(question: string): Support {
   return { state: SupportState.Unmeasured, question };
+}
+
+/** The dated run behind a supported or emulated cell, when it has one. */
+export function evidenceOf(support: Support): CellEvidence | undefined {
+  return "evidence" in support ? support.evidence : undefined;
 }
 
 /** True when the cell is supported or emulated, so the capability can be relied on. */

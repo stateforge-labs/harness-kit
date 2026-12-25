@@ -7,6 +7,9 @@ import { CLAUDE_FACTS } from "../../src/claude/facts.ts";
 import { HookPoint } from "../../src/agent/constants.ts";
 import { unmeasuredSupport } from "../../src/core/capability.ts";
 import type { BrokenHooks } from "../../src/core/declared.ts";
+import { CLAUDE_MEASUREMENTS } from "../../src/claude/measurements.ts";
+import { CapabilityName, cell, supported } from "../../src/core/capability.ts";
+import { measurementOf } from "../../src/core/measurement.ts";
 import { declarationFrom } from "../../src/declaration/build.ts";
 import { PlanTerm } from "../../src/core/declared.ts";
 import { declarationDigest, declarationOf, harnessDeclarations } from "../../src/declaration/index.ts";
@@ -20,7 +23,7 @@ const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as 
 const CLAUDE = {
   version: 1,
   harness: { word: "claude-agent-sdk", also: ["claude"], program: "0.3.345" },
-  options: { effort: ["low", "medium", "high", "xhigh", "max"], max_turns: true, output_schema: true, resume: true, max_budget: false },
+  options: { effort: ["low", "medium", "high", "xhigh", "max"], max_turns: true, output_schema: true, resume: true, max_budget: true },
   harness_options: {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     type: "object",
@@ -101,6 +104,23 @@ describe("what a broken hook does is declared only when the driver states it", (
   test("a statement for a point whose hooks are not usable is not copied", () => {
     const hooks = { ...CLAUDE_FACTS.hooks!, [HookPoint.PreTool]: unmeasuredSupport("does it run?") };
     expect(hooksDeclared({ before_tool: "refuses", stop: "run-fails" }, { hooks })).toEqual({ stop: "run-fails" });
+  });
+});
+
+describe("an ability is there only with a dated measurement", () => {
+  const cells = CLAUDE_FACTS.capabilities;
+  const unmeasured = (name: CapabilityName) => ({ ...cells, [name]: cell(cells[name].cli, supported) });
+
+  test("a cell that says supported without one gives nothing", () => {
+    expect(declarationFrom({ ...CLAUDE_FACTS, capabilities: unmeasured(CapabilityName.Resume) })?.options.resume).toBe(false);
+    expect(declarationFrom({ ...CLAUDE_FACTS, capabilities: unmeasured(CapabilityName.Effort) })?.options.effort).toEqual([]);
+    expect(hooksDeclared({ before_tool: "refuses" }, { hooks: { ...CLAUDE_FACTS.hooks!, [HookPoint.PreTool]: supported } })).toEqual({});
+  });
+
+  test("the effort words are those the measurement saw arrive", () => {
+    const arrived = measurementOf(CLAUDE_MEASUREMENTS, "effort")?.words ?? [];
+    expect(arrived).not.toEqual([]);
+    expect(declarationFrom(CLAUDE_FACTS)?.options.effort).toEqual(arrived);
   });
 });
 

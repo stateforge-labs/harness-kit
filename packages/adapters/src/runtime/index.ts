@@ -12,7 +12,7 @@ import { sharedWord } from "../driver/words.ts";
 import { builtinDrivers } from "../drivers.ts";
 
 export { Harness, type HarnessId } from "@stateforge-labs/harness-hooks";
-export { Engine, UnsupportedReason, CapabilityName, isUsable, supportWhy, type AgentCell, type Capabilities, type Cell, type Support } from "../core/capability.ts";
+export { Engine, UnsupportedReason, CapabilityName, evidenceOf, isUsable, supportWhy, type AgentCell, type Capabilities, type Cell, type CellEvidence, type Support } from "../core/capability.ts";
 export {
   ConfinementAxis,
   EnvKind,

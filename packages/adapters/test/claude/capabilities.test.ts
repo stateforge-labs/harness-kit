@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CLAUDE_CAPABILITIES } from "../../src/claude/capabilities.ts";
-import { AGENT_CELLS, CapabilityName, cell, SDK_NOT_BUILT, supported, unmeasuredSupport, unsupported, UnsupportedReason, type Capabilities } from "../../src/core/capability.ts";
+import { CLAUDE_SDK_VERSION } from "../../src/claude/sdk-version.ts";
+import { AGENT_CELLS, CapabilityName, cell, SDK_NOT_BUILT, supported, unsupported, UnsupportedReason, type Capabilities } from "../../src/core/capability.ts";
 
 const NOT_IMPLEMENTED = unsupported(UnsupportedReason.NotImplemented);
 
@@ -32,16 +33,16 @@ describe("claude capabilities", () => {
     });
   }
 
-  test("the sdk column is supported for the agent cells, base url and mcp none and not built for the rest", () => {
-    const agent: readonly string[] = [...AGENT_CELLS, CapabilityName.BaseUrl, CapabilityName.McpNone];
+  test("the sdk column is measured with the pinned version for the agent cells, base url, mcp none and effort, and not built for the rest", () => {
+    const agent: readonly string[] = [...AGENT_CELLS, CapabilityName.BaseUrl, CapabilityName.McpNone, CapabilityName.Effort];
     for (const name of Object.values(CapabilityName)) {
-      const open = name === CapabilityName.MaxBudget;
-      expect(CLAUDE_CAPABILITIES[name].sdk).toEqual(open ? unmeasuredSupport(expect.any(String) as unknown as string) : agent.includes(name) ? supported : SDK_NOT_BUILT);
+      const measured = { state: "supported", evidence: { version: CLAUDE_SDK_VERSION } };
+      expect(CLAUDE_CAPABILITIES[name].sdk).toMatchObject(agent.includes(name) ? measured : SDK_NOT_BUILT);
     }
   });
 
   test("the table covers exactly the contract names", () => {
     expect(Object.keys(CLAUDE_CAPABILITIES).sort()).toEqual(Object.keys(EXPECTED_CLI).sort());
-    expect(CLAUDE_CAPABILITIES[CapabilityName.McpAllowlist]).toEqual(cell(supported, supported));
+    expect(CLAUDE_CAPABILITIES[CapabilityName.McpAllowlist]).toMatchObject(cell(supported, supported));
   });
 });

@@ -10,17 +10,11 @@ import { secret } from "../../../src/core/secret.ts";
 import { createRuntime } from "../../../src/runtime/index.ts";
 import { messagesTextStream, messagesToolUseStream } from "../../../src/testing/index.ts";
 import { PROGRAM } from "./program.ts";
-import { recordingMessagesApi } from "./recording-messages-api.ts";
+import { numbered, recordingMessagesApi } from "./recording-messages-api.ts";
 
 const MODEL = "claude-opus-4-6";
 const OVER_THE_SMALLEST_WINDOW = 150_000;
 const NO_PROXY_TARGET = "http://127.0.0.1:9";
-const ID_SUFFIX = "000000000000000000000001";
-
-/** The stream as the answer number `n` of a model: the program counts turns by message and tool call ids. */
-function numbered(n: number, stream: readonly unknown[]): readonly unknown[] {
-  return JSON.parse(JSON.stringify(stream).replaceAll(ID_SUFFIX, `${n}${ID_SUFFIX}`)) as readonly unknown[];
-}
 
 async function run(harnessOptions: ClaudeHarnessOptions | undefined) {
   const root = await mkdtemp(join(tmpdir(), "harness-options-"));
