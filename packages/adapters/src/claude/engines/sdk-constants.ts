@@ -25,6 +25,7 @@ export const SdkOption = {
   Model: "model",
   Effort: "effort",
   MaxTurns: "maxTurns",
+  MaxBudgetUsd: "maxBudgetUsd",
   OutputFormat: "outputFormat",
   Resume: "resume",
   ResumeSessionAt: "resumeSessionAt",

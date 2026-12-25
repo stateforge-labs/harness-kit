@@ -48,6 +48,7 @@ export interface ClaudeQueryOptions extends ClaudeSpecialOptions {
   readonly model?: string;
   readonly effort?: string;
   readonly maxTurns: number;
+  readonly maxBudgetUsd?: number;
   readonly outputFormat?: { readonly type: "json_schema"; readonly schema: JsonObject };
   readonly resume?: string;
   readonly resumeSessionAt?: string;
@@ -168,6 +169,7 @@ export function buildQueryOptions(input: AgentRunInput, ctx: BuildContext): Resu
     ...(start.model !== undefined ? { model: start.model } : {}),
     ...(effort.value !== null ? { effort: effort.value } : {}),
     maxTurns: start.maxTurns,
+    ...(start.limits?.maxBudgetUsd !== undefined ? { maxBudgetUsd: start.limits.maxBudgetUsd } : {}),
     ...(start.outputSchema !== undefined ? { outputFormat: { type: SdkOutput.JsonSchema, schema: start.outputSchema } } : {}),
     ...(start.resume !== undefined ? { resume: start.resume.sessionId } : {}),
     ...(start.resume?.checkpoint !== undefined ? { resumeSessionAt: start.resume.checkpoint } : {}),

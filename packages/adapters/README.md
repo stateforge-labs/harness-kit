@@ -224,6 +224,7 @@ CLI engine:
 | `per-turn-usage` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
 | `unknown-tool-detection` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
 | `session-store` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
+| `max-budget` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
 <!-- cells:end -->
 
 SDK engine:
@@ -248,6 +249,7 @@ SDK engine:
 | `per-turn-usage` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
 | `unknown-tool-detection` | supported | unmeasured: one exec tool nests the other tools; can an unknown tool be told apart? | unmeasured: has this harness been measured for the agent facet? |
 | `session-store` | supported | unsupported: harness-limit | unsupported: harness-limit |
+| `max-budget` | unmeasured: has the measuring script run the spending budget against this version? | unsupported: not-implemented | unsupported: not-implemented |
 <!-- sdk-cells:end -->
 
 ## Errors

@@ -31,6 +31,7 @@ export interface HarnessDeclaration {
         readonly max_turns: boolean;
         readonly output_schema: boolean;
         readonly resume: boolean;
+        readonly max_budget: boolean;
     };
     readonly harness_options: JsonObject;
     readonly accounts: readonly Account[];
@@ -63,6 +64,7 @@ export interface HarnessDeclaration {
         readonly max_turns: boolean;
         readonly output_schema: boolean;
         readonly resume: boolean;
+        readonly max_budget: boolean;
     };
     readonly harness_options: JsonObject;
     readonly accounts: readonly Account[];
@@ -410,6 +412,7 @@ export declare const CapabilityName: {
     readonly PerTurnUsage: "per-turn-usage";
     readonly UnknownToolDetection: "unknown-tool-detection";
     readonly SessionStore: "session-store";
+    readonly MaxBudget: "max-budget";
 };
 export type CapabilityName = (typeof CapabilityName)[keyof typeof CapabilityName];
 export declare const ENGINE_CAPABILITY = "engine";
@@ -422,7 +425,7 @@ export declare const supported: Support;
 export declare function unsupported(reason: UnsupportedReason): Support;
 export declare const SDK_NOT_BUILT: Support;
 export declare function cell(cli: Support, sdk?: Support): Cell;
-export declare const AGENT_CELLS: readonly ["builtin-tools-off", "mcp-allowlist", "closed-env", "settings-sources", "resume", "resume-checkpoint", "per-turn-usage", "structured-output", "unknown-tool-detection", "session-store", "ephemeral"];
+export declare const AGENT_CELLS: readonly ["builtin-tools-off", "mcp-allowlist", "closed-env", "settings-sources", "resume", "resume-checkpoint", "per-turn-usage", "structured-output", "unknown-tool-detection", "session-store", "ephemeral", "max-budget"];
 export type AgentCell = (typeof AGENT_CELLS)[number];
 export declare function emulated(how: string): Support;
 export declare function unmeasuredSupport(question: string): Support;

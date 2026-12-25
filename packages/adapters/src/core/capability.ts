@@ -42,6 +42,7 @@ export const CapabilityName = {
   PerTurnUsage: "per-turn-usage",
   UnknownToolDetection: "unknown-tool-detection",
   SessionStore: "session-store",
+  MaxBudget: "max-budget",
 } as const;
 export type CapabilityName = (typeof CapabilityName)[keyof typeof CapabilityName];
 
@@ -76,6 +77,7 @@ export const AGENT_CELLS = [
   CapabilityName.UnknownToolDetection,
   CapabilityName.SessionStore,
   CapabilityName.Ephemeral,
+  CapabilityName.MaxBudget,
 ] as const satisfies readonly CapabilityName[];
 export type AgentCell = (typeof AGENT_CELLS)[number];
 

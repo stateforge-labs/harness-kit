@@ -88,7 +88,7 @@ export interface AgentStart {
   readonly resume?: AgentResume;
   readonly hooks?: HookTarget;
   readonly store?: TranscriptStore;
-  readonly limits?: { readonly mcpOutputTokens?: number };
+  readonly limits?: { readonly mcpOutputTokens?: number; readonly maxBudgetUsd?: number };
   readonly harnessOptions?: unknown;
 }
 

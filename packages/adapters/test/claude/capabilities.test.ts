@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CLAUDE_CAPABILITIES } from "../../src/claude/capabilities.ts";
-import { AGENT_CELLS, CapabilityName, cell, SDK_NOT_BUILT, supported, unsupported, UnsupportedReason, type Capabilities } from "../../src/core/capability.ts";
+import { AGENT_CELLS, CapabilityName, cell, SDK_NOT_BUILT, supported, unmeasuredSupport, unsupported, UnsupportedReason, type Capabilities } from "../../src/core/capability.ts";
 
 const NOT_IMPLEMENTED = unsupported(UnsupportedReason.NotImplemented);
 
@@ -22,6 +22,7 @@ const EXPECTED_CLI: Readonly<Record<keyof Capabilities, (typeof supported) | Ret
   [CapabilityName.PerTurnUsage]: SDK_NOT_BUILT,
   [CapabilityName.UnknownToolDetection]: SDK_NOT_BUILT,
   [CapabilityName.SessionStore]: SDK_NOT_BUILT,
+  [CapabilityName.MaxBudget]: NOT_IMPLEMENTED,
 };
 
 describe("claude capabilities", () => {
@@ -34,7 +35,8 @@ describe("claude capabilities", () => {
   test("the sdk column is supported for the agent cells, base url and mcp none and not built for the rest", () => {
     const agent: readonly string[] = [...AGENT_CELLS, CapabilityName.BaseUrl, CapabilityName.McpNone];
     for (const name of Object.values(CapabilityName)) {
-      expect(CLAUDE_CAPABILITIES[name].sdk).toEqual(agent.includes(name) ? supported : SDK_NOT_BUILT);
+      const open = name === CapabilityName.MaxBudget;
+      expect(CLAUDE_CAPABILITIES[name].sdk).toEqual(open ? unmeasuredSupport(expect.any(String) as unknown as string) : agent.includes(name) ? supported : SDK_NOT_BUILT);
     }
   });
 

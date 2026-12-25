@@ -1,4 +1,4 @@
-import { CapabilityName, cell, SDK_NOT_BUILT, supported, unsupported, UnsupportedReason, type Capabilities } from "../core/capability.ts";
+import { CapabilityName, cell, SDK_NOT_BUILT, supported, unmeasuredSupport, unsupported, UnsupportedReason, type Capabilities } from "../core/capability.ts";
 
 export const CLAUDE_CAPABILITIES: Capabilities = {
   [CapabilityName.Effort]: cell(supported),
@@ -18,4 +18,5 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
   [CapabilityName.PerTurnUsage]: cell(SDK_NOT_BUILT, supported),
   [CapabilityName.UnknownToolDetection]: cell(SDK_NOT_BUILT, supported),
   [CapabilityName.SessionStore]: cell(SDK_NOT_BUILT, supported),
+  [CapabilityName.MaxBudget]: cell(SDK_NOT_BUILT, unmeasuredSupport("has the measuring script run the spending budget against this version?")),
 };

@@ -8,6 +8,8 @@ import { join } from "node:path";
 import type { AgentOptions } from "../../../src/agent/types.ts";
 import { secret } from "../../../src/core/secret.ts";
 import { createRuntime } from "../../../src/runtime/index.ts";
+import { messagesTextStream, messagesToolUseStream } from "../../../src/testing/index.ts";
+import { recordingMessagesApi } from "./recording-messages-api.ts";
 import { PROGRAM } from "./program.ts";
 
 const NO_PROXY_TARGET = "http://127.0.0.1:9";
@@ -65,6 +67,36 @@ const CASES: readonly (readonly [number, string, Record<string, unknown>])[] = [
   [429, "rate_limit_error", { kind: "limit-reached", opensAt: null }],
   [529, "overloaded_error", { kind: "overloaded" }],
 ];
+
+/** A model that answers with a call of a tool that does not exist and a very large usage, so the estimated cost is high. */
+async function costlyRun() {
+  const api = await recordingMessagesApi([messagesToolUseStream("no_such_tool", {}, { input: 500_000, output: 1000 }), messagesTextStream("done")]);
+  const root = await mkdtemp(join(tmpdir(), "costly-"));
+  const dirs = { cwd: join(root, "cwd"), home: join(root, "home"), configDir: join(root, "config"), tmpDir: join(root, "tmp") };
+  for (const dir of Object.values(dirs)) await mkdir(dir);
+  const options: AgentOptions = {
+    credential: { mode: "api-key", key: secret("sk-ant-not-a-real-key"), baseUrl: api.baseUrl },
+    dirs,
+    tools: { builtins: "off", mcp: [], settings: "none" },
+    env: { kind: "closed", set: { PATH: "/usr/bin:/bin", HTTP_PROXY: NO_PROXY_TARGET, HTTPS_PROXY: NO_PROXY_TARGET, NO_PROXY: "127.0.0.1" }, quiet: true },
+    binary: { path: PROGRAM, runtime: null },
+  };
+  await using runtime = createRuntime();
+  const agent = runtime.agent("claude", options);
+  if (!agent.ok) throw new Error(agent.failure.message);
+  const result = await agent.value.start({ instructions: "You count.", prompt: "Count once.", maxTurns: 4, limits: { maxBudgetUsd: 0.001 } }).settled;
+  await api.close();
+  await rm(root, { recursive: true, force: true });
+  return { calls: api.requests.length, failure: result.ok ? null : result.failure };
+}
+
+describe("a spending budget in a real Claude Code program, which the SDK brings or AGENT_TEST_CLAUDE_BINARY names", () => {
+  test.skipIf(PROGRAM === null)("ends the run as budget-reached once it is spent, with no further model call", async () => {
+    const out = await costlyRun();
+    expect(out.failure).toMatchObject({ kind: "budget-reached" });
+    expect(out.calls).toBe(1);
+  });
+});
 
 describe("a refused model call in a real Claude Code program, which the SDK brings or AGENT_TEST_CLAUDE_BINARY names", () => {
   for (const [status, type, failure] of CASES) {

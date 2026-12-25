@@ -40,6 +40,7 @@ export const AgentMessage = {
   BadHooks: "the hook target needs a pipeline",
   OlderHooks: "the hook pipeline cannot report layer faults: use the harness-hooks version that this package pins",
   BadMcpLimit: "the MCP output limit must be a positive integer",
+  BadBudget: "the spending budget must be a positive number of US dollars",
   NoHarnessOptions: "this harness takes no special options",
   BadHarnessOptions: "the special options do not fit the schema of this harness",
   Cancelled: "the agent run was cancelled",
@@ -71,6 +72,7 @@ export const AgentField = {
   Store: "store",
   Hooks: "hooks",
   McpOutputTokens: "limits.mcpOutputTokens",
+  MaxBudgetUsd: "limits.maxBudgetUsd",
   HarnessOptions: "harnessOptions",
 } as const;
 

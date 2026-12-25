@@ -11,7 +11,7 @@ export const DECLARATION_VERSION = 1;
 export interface HarnessDeclaration {
   readonly version: typeof DECLARATION_VERSION;
   readonly harness: { readonly word: string; readonly also: readonly string[]; readonly program: string | null };
-  readonly options: { readonly effort: readonly string[]; readonly max_turns: boolean; readonly output_schema: boolean; readonly resume: boolean };
+  readonly options: { readonly effort: readonly string[]; readonly max_turns: boolean; readonly output_schema: boolean; readonly resume: boolean; readonly max_budget: boolean };
   readonly harness_options: JsonObject;
   readonly accounts: readonly Account[];
   readonly protocols: readonly string[];
@@ -45,6 +45,7 @@ export function declarationFrom(facts: DriverFacts<string>): HarnessDeclaration 
       max_turns: EVERY_RUN_IS_TURN_LIMITED,
       output_schema: structured,
       resume,
+      max_budget: has(facts, CapabilityName.MaxBudget),
     },
     harness_options: harnessOptionsSchema(facts.harnessOptions?.schema),
     accounts: agent.accounts.map((account) => ({ ...account })),

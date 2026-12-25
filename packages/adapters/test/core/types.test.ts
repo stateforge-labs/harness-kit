@@ -27,6 +27,7 @@ describe("constant objects", () => {
       PerTurnUsage: "per-turn-usage",
       UnknownToolDetection: "unknown-tool-detection",
       SessionStore: "session-store",
+      MaxBudget: "max-budget",
     });
   });
 

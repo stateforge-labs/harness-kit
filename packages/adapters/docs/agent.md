@@ -46,6 +46,7 @@ older than 2.1.326 cannot read them and the run fails at startup; this matters o
 | `resume` | `{ sessionId, checkpoint?, recoveryPrompt? }`. See Resume |
 | `hooks` | `{ pipeline }`, a `harness-hooks` `Pipeline`. See Hooks |
 | `store` | a `TranscriptStore` the run mirrors its transcript to. See Store |
+| `limits` | optional. `mcpOutputTokens` caps MCP tool output; `maxBudgetUsd`, a positive number, ends the run as `budget-reached` once the program's own estimate of the cost passes it. The estimate is checked between model calls, so a run can pass it by one answer |
 | `harnessOptions` | optional. What only this harness can do, read by the schema of its driver. See Special options |
 
 A run yields `AgentEvent` values:
@@ -265,7 +266,7 @@ no maker's package, starts no process and loads no engine, so a build step or a 
 | `declarationDigest()` | the sha256, in hex, of `harnessDeclarations()` as JSON with sorted member names and no white space. Two builds that differ in any fact have different digests |
 
 A declaration has `version` (of this shape, now `1`), `harness` (`word`, `also`, and `program`, the pinned version of the maker's package),
-`options` (the accepted `effort` values, and whether `max_turns`, `output_schema` and `resume` are taken), `harness_options` (the JSON Schema of
+`options` (the accepted `effort` values, and whether `max_turns`, `output_schema`, `resume` and `max_budget` are taken), `harness_options` (the JSON Schema of
 the special options), `accounts` (`provider` and `kind`, `"key"` or `"plan"`), `protocols`, and `abilities`. A hook point stands in
 `abilities.hooks` only when the driver states it in `agentFacts.brokenHooks` and its hook support for that point is usable:
 `before_tool: "refuses"` means a broken hook stops the tool call, `stop: "run-fails"` means a run whose stop check broke ends as failed. Member names are `snake_case`, because the object goes over a wire.

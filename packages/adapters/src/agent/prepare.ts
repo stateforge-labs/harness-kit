@@ -264,9 +264,18 @@ function startShape(start: unknown): RunFailure | null {
   if (schema !== undefined && (!isObject(schema) || Array.isArray(schema))) {
     return invalid(AgentMessage.BadSchema, AgentField.OutputSchema);
   }
-  const limits = start["limits"];
+  return limitsShape(start["limits"]);
+}
+
+const isPositiveNumber = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value) && value > 0;
+
+function limitsShape(limits: unknown): RunFailure | null {
   const mcpLimit = isObject(limits) ? limits["mcpOutputTokens"] : undefined;
-  return mcpLimit !== undefined && !isPositiveInteger(mcpLimit) ? invalid(AgentMessage.BadMcpLimit, AgentField.McpOutputTokens) : null;
+  if (mcpLimit !== undefined && !isPositiveInteger(mcpLimit)) {
+    return invalid(AgentMessage.BadMcpLimit, AgentField.McpOutputTokens);
+  }
+  const budget = isObject(limits) ? limits["maxBudgetUsd"] : undefined;
+  return budget !== undefined && !isPositiveNumber(budget) ? invalid(AgentMessage.BadBudget, AgentField.MaxBudgetUsd) : null;
 }
 
 function resumeShape(start: AgentStart): RunFailure | null {
@@ -315,6 +324,9 @@ function startCells(start: AgentStart): readonly CapabilityKey[] {
   }
   if (start.store !== undefined) {
     wanted.push(CapabilityName.SessionStore);
+  }
+  if (start.limits?.maxBudgetUsd !== undefined) {
+    wanted.push(CapabilityName.MaxBudget);
   }
   return wanted;
 }

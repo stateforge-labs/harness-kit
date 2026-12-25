@@ -41,6 +41,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Changed (breaking for layers that match raw names): in an agent run the pipeline, `tool` and `refused` events name a tool of a given server without the server and say it in `server`. The finishing tool of a structured output is answered by the library and reaches neither the pipeline nor an event.
 - Fixed: a server whose name holds a space, a dot or another such character was refused every call when built-in tools were off, because the permission list did not use the name the program gives it.
 - Changed: a refused model call ends as `no-credit`, `limit-reached` (with `opensAt`) or `overloaded` instead of `exit`, and a reached spending budget as `budget-reached`. A `switch` over failure kinds needs these four.
+- Added `AgentStart.limits.maxBudgetUsd` and the cell `max-budget` (`options.max_budget` in the declaration). `Capabilities` has a new required member.
 - Added: a `compacted` event when the harness reports that it compacted the session.
 - Added `AgentStart.harnessOptions`, read by the strict schema of the driver before anything starts. Claude takes `compact_at_tokens`.
 - Added `HarnessDriver.word`, `also`, `harnessOptions` and `agentFacts`, and the driver contract check `harness-options`, which refuses a schema that could carry an address, a key, tools, hooks or settings.

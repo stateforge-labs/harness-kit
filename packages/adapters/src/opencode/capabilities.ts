@@ -33,4 +33,5 @@ export const OPENCODE_CAPABILITIES: Capabilities = {
   [CapabilityName.PerTurnUsage]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
   [CapabilityName.UnknownToolDetection]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
   [CapabilityName.SessionStore]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_NO_STORE),
+  [CapabilityName.MaxBudget]: cell(unsupported(UnsupportedReason.NotImplemented)),
 };
