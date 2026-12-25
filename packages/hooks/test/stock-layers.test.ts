@@ -17,7 +17,7 @@ import {
 const rules = { block: [], warn: [] } as unknown as HookContext["rules"];
 
 const ctxOf = (kind: NeutralKind, session: string | null, tool?: string): HookContext => ({
-  event: { harness: Harness.Claude, kind, native: kind, session, ...(tool === undefined ? {} : { tool: { name: tool, callId: null } }) },
+  event: { harness: Harness.Claude, kind, native: kind, session, ...(tool === undefined ? {} : { tool: { name: tool, callId: null, input: null, server: null } }) },
   rules,
   raw: {},
 });
@@ -180,9 +180,9 @@ describe("stripToolPrefix", () => {
       got = ctx;
       return next();
     };
-    const ctx: HookContext = { ...ctxOf(Kind.PreTool, "s1"), event: { ...ctxOf(Kind.PreTool, "s1").event, tool: { name: `${PREFIX}read`, callId: "c1" } } };
+    const ctx: HookContext = { ...ctxOf(Kind.PreTool, "s1"), event: { ...ctxOf(Kind.PreTool, "s1").event, tool: { name: `${PREFIX}read`, callId: "c1", input: null, server: null } } };
     await quiet().use(stripToolPrefix(PREFIX), grab).run(ctx);
-    expect(got?.event).toEqual({ ...ctx.event, tool: { name: "read", callId: "c1" } });
+    expect(got?.event).toEqual({ ...ctx.event, tool: { name: "read", callId: "c1", input: null, server: null } });
     expect(got?.rules).toBe(ctx.rules);
     expect(got?.raw).toBe(ctx.raw);
   });

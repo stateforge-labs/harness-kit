@@ -56,8 +56,8 @@ export const str = (v: unknown): string | null => (typeof v === "string" && v !=
 
 export const TOOL_KINDS: ReadonlySet<NeutralKind> = new Set<NeutralKind>([Kind.PreTool, Kind.PostTool, Kind.PostToolFailure, Kind.PermissionRequest]);
 
-export function toolOf(kind: NeutralKind, name: unknown, callId: unknown): ToolRef | undefined {
+export function toolOf(kind: NeutralKind, name: unknown, callId: unknown, input: unknown): ToolRef | undefined {
   if (!TOOL_KINDS.has(kind)) return undefined;
   const n = str(name);
-  return n ? { name: n, callId: str(callId) } : undefined;
+  return n ? { name: n, callId: str(callId), input: input ?? null, server: null } : undefined;
 }

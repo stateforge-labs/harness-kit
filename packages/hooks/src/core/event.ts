@@ -29,6 +29,13 @@ export interface Spawn {
 export interface ToolRef {
   name: string;
   callId: string | null;
+  /** The arguments of the call as the harness sent them, or null when the payload carries none. */
+  input: unknown;
+  /**
+   * The MCP server that owns the tool, where the caller of the pipeline knows the servers of the run; `name` is then the name without
+   * the server. A decoded hook payload says null and keeps the raw name.
+   */
+  server: string | null;
 }
 
 export interface WorktreeRef {

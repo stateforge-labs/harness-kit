@@ -27,7 +27,7 @@ export const claude: HarnessAdapter = {
     const v = validate(raw) ?? { missing: [], wrong_type: [] };
     const kind = kindOf(native);
     const event: NeutralEvent = { harness: Harness.Claude, kind, native, session: str(raw.session_id) };
-    const tool = toolOf(kind, raw.tool_name, raw.tool_use_id);
+    const tool = toolOf(kind, raw.tool_name, raw.tool_use_id, raw.tool_input);
     if (tool) event.tool = tool;
     if (native === ClaudeHook.PreToolUse) {
       const spawn = spawnOf(raw);

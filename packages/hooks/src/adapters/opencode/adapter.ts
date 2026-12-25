@@ -26,7 +26,7 @@ export const opencode: HarnessAdapter = {
     const kind = kindOf(native, raw);
     const event: NeutralEvent = { harness: Harness.OpenCode, kind, native, session: str(raw.sessionID) ?? str(raw.session_id) };
     const source = (raw.source ?? {}) as Record<string, unknown>;
-    const tool = native === OpenCodeHook.PermissionEvaluate ? toolOf(kind, raw.action, source.id) : toolOf(kind, raw.tool, raw.id);
+    const tool = native === OpenCodeHook.PermissionEvaluate ? toolOf(kind, raw.action, source.id, null) : toolOf(kind, raw.tool, raw.id, raw.input);
     if (tool) event.tool = tool;
     if (native === OpenCodeHook.ToolExecuteBefore) {
       const spawn = spawnOf(raw);

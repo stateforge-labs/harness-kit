@@ -26,7 +26,7 @@ export const codex: HarnessAdapter = {
     const v = validate(raw) ?? { missing: [], wrong_type: [] };
     const kind = kindOf(native);
     const event: NeutralEvent = { harness: Harness.Codex, kind, native, session: str(raw.session_id) };
-    const tool = toolOf(kind, raw.tool_name, raw.tool_use_id);
+    const tool = toolOf(kind, raw.tool_name, raw.tool_use_id, raw.tool_input);
     if (tool) event.tool = tool;
     if (native === CodexHook.PreToolUse) {
       const spawn = spawnOf(raw);

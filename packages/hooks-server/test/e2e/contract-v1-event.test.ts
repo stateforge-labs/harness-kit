@@ -27,7 +27,7 @@ async function post(harness: string, body: unknown): Promise<Body> {
 
 interface Seen {
   session: string | null;
-  tool: { name: string; callId: string | null } | null;
+  tool: { name: string; callId: string | null; input: unknown; server: string | null } | null;
 }
 const pick = (text: unknown): Seen => {
   const { session, tool } = JSON.parse(String(text)) as Seen;
@@ -35,7 +35,7 @@ const pick = (text: unknown): Seen => {
 };
 
 const claudeLikeTool = (p: Any): Seen["tool"] =>
-  typeof p.tool_name === "string" && p.tool_name !== "" ? { name: p.tool_name, callId: (p.tool_use_id as string | undefined) ?? null } : null;
+  typeof p.tool_name === "string" && p.tool_name !== "" ? { name: p.tool_name, callId: (p.tool_use_id as string | undefined) ?? null, input: p.tool_input ?? null, server: null } : null;
 const claudeLikeSession = (p: Any): string | null => (p.session_id as string | undefined) ?? null;
 
 const preToolSeen = (b: Body) => pick(b.hookSpecificOutput?.permissionDecisionReason);
@@ -45,13 +45,13 @@ describe("e2e: contract v1 neutral event (claude)", () => {
     const p: Any = variant(fixture("claude", "PreToolUse", "bash"));
     expect(preToolSeen(await post("claude", p))).toEqual({
       session: p.session_id,
-      tool: { name: p.tool_name, callId: p.tool_use_id },
+      tool: { name: p.tool_name, callId: p.tool_use_id, input: p.tool_input, server: null },
     });
   });
 
   test("PreToolUse without tool_use_id: callId is null", async () => {
     const p: Any = variant(fixture("claude", "PreToolUse", "bash"), { tool_use_id: undefined });
-    expect(preToolSeen(await post("claude", p))).toEqual({ session: claudeLikeSession(p), tool: { name: p.tool_name, callId: null } });
+    expect(preToolSeen(await post("claude", p))).toEqual({ session: claudeLikeSession(p), tool: { name: p.tool_name, callId: null, input: p.tool_input, server: null } });
   });
 
   test("PreToolUse without session_id: session is null", async () => {
@@ -83,13 +83,13 @@ describe("e2e: contract v1 neutral event (codex)", () => {
     const p: Any = variant(fixture("codex", "PreToolUse", "bash"));
     expect(preToolSeen(await post("codex", p))).toEqual({
       session: p.session_id,
-      tool: { name: p.tool_name, callId: p.tool_use_id },
+      tool: { name: p.tool_name, callId: p.tool_use_id, input: p.tool_input, server: null },
     });
   });
 
   test("PreToolUse without tool_use_id: callId is null", async () => {
     const p: Any = variant(fixture("codex", "PreToolUse", "bash"), { tool_use_id: undefined });
-    expect(preToolSeen(await post("codex", p))).toEqual({ session: p.session_id, tool: { name: p.tool_name, callId: null } });
+    expect(preToolSeen(await post("codex", p))).toEqual({ session: p.session_id, tool: { name: p.tool_name, callId: null, input: p.tool_input, server: null } });
   });
 
   test("PreToolUse without session_id: session is null", async () => {
@@ -128,20 +128,20 @@ describe("e2e: contract v1 neutral event (opencode)", () => {
     const p: Any = variant(fixture("opencode", "tool.execute.before", "shell"), { sessionID: sid, id: callId }, sid);
     expect(denySeen(await post("opencode", p))).toEqual({
       session: p.sessionID,
-      tool: { name: p.tool, callId: p.id },
+      tool: { name: p.tool, callId: p.id, input: p.input, server: null },
     });
   });
 
   test("tool.execute.before without id: callId is null", async () => {
     const { sid } = freshIds();
     const p: Any = variant(fixture("opencode", "tool.execute.before", "shell"), { sessionID: sid, id: undefined }, sid);
-    expect(denySeen(await post("opencode", p))).toEqual({ session: sid, tool: { name: p.tool, callId: null } });
+    expect(denySeen(await post("opencode", p))).toEqual({ session: sid, tool: { name: p.tool, callId: null, input: p.input, server: null } });
   });
 
   test("tool.execute.before without sessionID and session_id: session is null", async () => {
     const { sid } = freshIds();
     const p: Any = variant(fixture("opencode", "tool.execute.before", "shell"), { sessionID: undefined, session_id: undefined }, sid);
-    expect(denySeen(await post("opencode", p))).toEqual({ session: null, tool: { name: p.tool, callId: p.id } });
+    expect(denySeen(await post("opencode", p))).toEqual({ session: null, tool: { name: p.tool, callId: p.id, input: p.input, server: null } });
   });
 
   test("tool.execute.before without tool: tool is null", async () => {
@@ -167,7 +167,7 @@ describe("contract v1 neutral event: opencode permission.evaluate (in-process)",
     const raw = { ...base(), sessionID: sid, session_id: sid, action: "probe_echo", source: { ...(base().source as object), id: callId } };
     const { event } = adapters.get("opencode")!.decode(raw);
     expect(event?.session).toBe(sid);
-    expect(event?.tool).toEqual({ name: "probe_echo", callId });
+    expect(event?.tool).toEqual({ name: "probe_echo", callId, input: null, server: null });
   });
 
   test("without action the event names no tool", () => {
