@@ -33,6 +33,13 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 ### `@stateforge-labs/harness-adapters`
 
+- Added the `./declaration` entry: `harnessDeclarations()`, `declarationOf(word)` and `declarationDigest()`, what each harness with an agent engine can do, as plain data. Loading it loads no maker's package and no engine.
+- Added `AgentStart.harnessOptions`, read by the strict schema of the driver before anything starts. Claude takes `compact_at_tokens`, `thinking` (not obeyed for every model, see `docs/agent.md`) and `task_budget_tokens` (needs the beta name `task-budgets-2026-03-13` to reach the model API).
+- Added `HarnessDriver.word`, `also`, `harnessOptions` and `agentFacts`, and the driver contract check `harness-options`, which refuses a schema that could carry an address, a key, tools, hooks or settings.
+- `runtime.agent()` takes any word or alias of a driver (`claude-agent-sdk` and `claude`). Two drivers that answer to one word make the runtime refuse every call as `invalid-config`; a copy of a built-in driver under a second key now does that.
+- Added `fakeHarness()` to `./testing`: a whole fourth driver. `agentContract` now passes a harness without hooks when it refuses a run that asks for them.
+- **Behaviour change:** a driver that says nothing about hooks now supports none, and a run with hooks is refused; before, a non-strict run accepted it.
+- **Type change:** `Profile.id` and `PolicyNotice.harness` are now `string`.
 - **Breaking:** the optional peer `@anthropic-ai/claude-agent-sdk` is now exactly 0.3.345 (was 0.3.316).
 - The MCP servers of an agent run reach Claude Code over stdin (`mcpServersDelivery: "initialize"`). A `binary.path` older than 2.1.326 now fails at startup.
 - A broken hook now refuses the tool. A `PreToolUse` or `PermissionRequest` with no sound answer is denied, or its callback throws under `onFailure: "block"`; a layer given no `onFault` of its own is no longer skipped there. A `refused` event with `source: "hook"` and `reason: "hook-broken"` says so.

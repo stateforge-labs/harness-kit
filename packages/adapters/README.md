@@ -48,8 +48,9 @@ Pass an explicit object to test a module without touching the real environment.
 | `@stateforge-labs/harness-adapters/opencode/store` | the OpenCode store reader. It imports `node:sqlite`, which prints an `ExperimentalWarning` on Node 22 (checked on 22.23); the other subpaths never load it | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/tui` | the TUI screen chrome | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/runtime` | `createRuntime`, `Harness`, credentials, policy, results, failures and the agent types | 0.x, stable within 0.x |
+| `@stateforge-labs/harness-adapters/declaration` | `harnessDeclarations`, `declarationOf`, `declarationDigest`: what each harness can do, as plain data that loads nothing that runs | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/engine` | the CLI engine contract for building a harness driver | experimental |
-| `@stateforge-labs/harness-adapters/testing` | `fakeRuntime`, `fakeProcessRunner`, `fakeFs`, `fakeClock`, the driver contract checks, and for the agent facet `fakeAgentEngine`, `fakeClaudeQuery`, `claudeMessages`, `fakeTranscriptStore`, `scriptedMessagesApi` and `agentContract` | 0.x, stable within 0.x |
+| `@stateforge-labs/harness-adapters/testing` | `fakeRuntime`, `fakeProcessRunner`, `fakeFs`, `fakeClock`, the driver contract checks, `fakeHarness` (a whole fourth driver), and for the agent facet `fakeAgentEngine`, `fakeClaudeQuery`, `claudeMessages`, `fakeTranscriptStore`, `scriptedMessagesApi` and `agentContract` | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/jsonl` | JSONL line readers: `readLines`, `tailOf`, `tailLines`, `readJsonl`, `growTail`, and the row helpers `parseRow`, `rowOf`, `rowsOf`, `textOf` | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/text` | `unfenced` (strips one code fence around an answer) and `fitBytes` (keeps the newest lines that fit a byte budget) | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/telemetry` | `RESOURCE_ATTRIBUTES_ENV`, `serializeJobAttribute`, `mergeResourceAttributes` and `withJobAttribute`, which add one job attribute to `OTEL_RESOURCE_ATTRIBUTES` in an environment object | experimental |
@@ -99,7 +100,7 @@ returns `plan(...)`, to see the invocation without running it, and `stream(...)`
 
 ## Agent runs
 
-`runtime.agent(id, options)` returns an `Agent` whose `start(...)` runs the harness through its vendor SDK and returns a run: a stream of
+`runtime.agent(word, options)` returns an `Agent` whose `start(...)` runs the harness through its vendor SDK and returns a run: a stream of
 events and a `settled` result that never rejects. This release has the Claude Agent SDK engine (`@anthropic-ai/claude-agent-sdk` at
 exactly 0.3.345, an optional peer dependency you add yourself, see Install). The SDK is loaded by a dynamic import at the first run, so
 importing the package never loads it; a run without it ends `unavailable` with a message that names the package and the version to add.
@@ -170,6 +171,10 @@ process.exitCode = await main();
   is `"gone"` when no process of the group was alive at the end and `"unconfirmed"` when the engine gave up. Exactly one `finished` event is
   emitted and it is last.
 - **Usage.** Raw token counts per model message. No cost is computed for an agent run.
+
+`start` also takes `harnessOptions`, the options only one harness has; for Claude `compact_at_tokens`, `thinking` and `task_budget_tokens`,
+with limits you should read first. What each harness can do is also plain data, in the `declaration` subpath. Both, and how to add a harness, are
+in [docs/agent.md](https://github.com/stateforge-labs/harness-kit/blob/main/packages/adapters/docs/agent.md).
 
 The full reference, with what was measured for each capability cell, is in
 [docs/agent.md](https://github.com/stateforge-labs/harness-kit/blob/main/packages/adapters/docs/agent.md); runnable examples are in

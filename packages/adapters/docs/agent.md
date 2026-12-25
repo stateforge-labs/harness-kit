@@ -1,6 +1,6 @@
 # The agent facet
 
-`runtime.agent(id, options)` returns a `Result<Agent, RunFailure>`. An `Agent` starts runs with `start(start)`; a run yields a stream of
+`runtime.agent(word, options)` returns a `Result<Agent, RunFailure>`. An `Agent` starts runs with `start(start)`; a run yields a stream of
 events and one settled result. An agent run goes through the vendor SDK engine of the harness. The CLI engine is never used for an agent run:
 an options object that asks for it (`engine: "cli"`, which the type does not allow) returns `unsupported` with `why: "agent-runs-use-the-sdk-engine"` before anything starts.
 
@@ -46,6 +46,7 @@ older than 2.1.326 cannot read them and the run fails at startup; this matters o
 | `resume` | `{ sessionId, checkpoint?, recoveryPrompt? }`. See Resume |
 | `hooks` | `{ pipeline }`, a `harness-hooks` `Pipeline`. See Hooks |
 | `store` | a `TranscriptStore` the run mirrors its transcript to. See Store |
+| `harnessOptions` | optional. What only this harness can do, read by the schema of its driver. See Special options |
 
 A run yields `AgentEvent` values:
 
@@ -130,8 +131,9 @@ Not covered:
 - A broken `UserPromptSubmit` layer that was given no `onFault`: it is skipped and the prompt goes on.
 
 `agent.hooks` is a table, per hook point (`pre-tool`, `post-tool`, `stop`, `session-start`, `prompt-submit`), of the support state for the
-harness under its SDK: `supported`, `emulated` (with how) or `unmeasured`. For Claude, `session-start` is `emulated`. For every harness
-other than Claude it is `unmeasured` at every point.
+harness under its SDK: `supported`, `emulated` (with how), `unmeasured` or `unsupported`. For Claude, `session-start` is `emulated`. For Codex and
+OpenCode it is `unmeasured` at every point. A driver that says nothing about hooks has every point `unsupported`, and a run with hooks is
+refused before it starts.
 
 ## The bearer rule
 
@@ -207,6 +209,82 @@ before they leave the run.
   `text` event and once as the target of a `tool` event, and the check fails unless the library's `[redacted]` marker replaced the values in
   both and no value appears anywhere in the run. A facet whose redaction is removed fails it. A subject without an `echo` scenario fails the
   check and says so.
+
+## Special options
+
+`AgentStart.harnessOptions` carries what only one harness can do. Each driver reads it with its own strict schema, before anything starts: a
+member it does not know, a value out of range, or any option for a driver that takes none is `invalid-config`, and `field` is
+`harnessOptions.<path>`. An option never carries an address, a key, tools, hooks or settings; the driver contract refuses a schema that could.
+
+Claude takes these three, and no more. All are optional. The type is `ClaudeHarnessOptions`.
+
+| Member | Value | What it does |
+| --- | --- | --- |
+| `compact_at_tokens` | integer, at least 100000 | the context size at which the program compacts (its setting `autoCompactWindow`) |
+| `thinking` | `"adaptive"` or `"off"` | the thinking mode the program is asked for |
+| `task_budget_tokens` | positive integer | a token budget for the whole task, told to the model. **Alpha in the SDK** |
+
+Measured with Claude Code 2.1.358 and the SDK 0.3.345 against a local stand-in for the model API:
+
+- `thinking: "off"` is **not obeyed for every model**. The program still sent adaptive thinking for `claude-opus-5-6`, `claude-opus-5-5` and
+  `claude-sonnet-5-6`; it turned thinking off for `claude-haiku-4-5-20251001` and `claude-opus-4-6`. Do not rely on it to save tokens without
+  checking the usage of your model.
+- The program silently ignores a compaction window below 100000, so the schema refuses it.
+- With `task_budget_tokens` the program adds the beta name `task-budgets-2026-03-13` to the request. A proxy or gateway between the program and
+  the model API must let that name through, or the call fails there. The program sends the number as it is; the smallest number the model API
+  takes was not measured.
+
+## The declaration
+
+`@stateforge-labs/harness-adapters/declaration` says what each built-in harness with an agent engine can do, as plain data. Importing it loads
+no maker's package, starts no process and loads no engine, so a build step or a server can read it without the program.
+
+| Export | Returns |
+| --- | --- |
+| `harnessDeclarations()` | every declaration. Today one: Claude |
+| `declarationOf(word)` | the declaration with this word or alias, or `null` |
+| `declarationDigest()` | the sha256, in hex, of `harnessDeclarations()` as JSON with sorted member names and no white space. Two builds that differ in any fact have different digests |
+
+A declaration has `version` (of this shape, now `1`), `harness` (`word`, `also`, and `program`, the pinned version of the maker's package),
+`options` (the accepted `effort` values, and whether `max_turns`, `output_schema` and `resume` are taken), `harness_options` (the JSON Schema of
+the special options), `accounts` (`provider` and `kind`, `"key"` or `"plan"`), `protocols`, and `abilities`. A hook point stands in
+`abilities.hooks` only when the harness can do its part: `before_tool: "refuses"` stops a tool call, `stop: "run-fails"` ends a run whose stop
+check broke as failed. Member names are `snake_case`, because the object goes over a wire.
+
+A `plan` account may be used only by the person who owns it, and only with the unmodified program of its maker. The driver states both as
+constants (`agentFacts.planTerms`). The agent facet itself takes only `mode: "api-key"`.
+
+`runtime.agent(word, options)` takes the word or any alias: `claude-agent-sdk` and `claude` are the same harness. Two drivers that answer to one
+word make the whole runtime refuse every call with `invalid-config` on `drivers`.
+
+## Adding a harness
+
+A harness is a driver: one object that satisfies `HarnessDriver`. `fakeHarness()` in the `testing` subpath is a complete small one to copy
+from: no hooks, one odd option, its own session entries.
+
+**From your own package**, with no change to this one: build the driver and pass it in, `createRuntime({ drivers: { myword: driver } })`. It
+needs:
+
+1. `id`, `profile` and `capabilities`: every cell says `supported`, `emulated`, `unsupported` or `unmeasured`. A run that needs a cell you did
+   not fill is refused.
+2. `credentials`: which credential modes it takes, and how one becomes the environment of the child.
+3. `run.agent`: the engine. It turns one run into events and one result. Without it `runtime.agent` answers `unsupported`.
+4. `hooks`, only when the engine really runs them. Leave it out and every run with hooks is refused before it starts.
+5. `harnessOptions`, a strict zod object, only when it has options of its own.
+
+Then run `driverContract(driver, fixtures)` and `agentContract(subject)` from the `testing` subpath. Both must pass.
+
+A driver from outside is not in `harnessDeclarations()`, which lists the built-in ones.
+
+**As a built-in harness** of this package:
+
+1. A folder `src/<name>/`. Put everything about the harness there. `facts.ts` holds what can be read without running anything (id, words,
+   capabilities, hooks, profile, options schema, accounts, protocols); it imports no engine and no maker's package. The driver file spreads
+   the facts and adds credentials and engines.
+2. One line in `src/drivers.ts`.
+3. When it has an agent engine, one line in the list of `src/declaration/index.ts`.
+4. Shared files still name the built-in harnesses: the tables in `harness.ts`, `tools.ts` and `tui/chrome.ts`, and the types in
+   `constants.ts`, `core/credential.ts`, `env.ts` and `runtime/index.ts`. The boundary test lists them.
 
 ## Capability cells and what was measured
 
