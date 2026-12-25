@@ -37,6 +37,8 @@ export const AgentMessage = {
   BadHooks: "the hook target needs a pipeline",
   OlderHooks: "the hook pipeline cannot report layer faults: use the harness-hooks version that this package pins",
   BadMcpLimit: "the MCP output limit must be a positive integer",
+  NoHarnessOptions: "this harness takes no special options",
+  BadHarnessOptions: "the special options do not fit the schema of this harness",
   Cancelled: "the agent run was cancelled",
   TimedOut: "the agent run exceeded its time limit",
   IdleTimedOut: "the agent run produced no event within its idle limit",
@@ -66,6 +68,7 @@ export const AgentField = {
   Store: "store",
   Hooks: "hooks",
   McpOutputTokens: "limits.mcpOutputTokens",
+  HarnessOptions: "harnessOptions",
 } as const;
 
 export const AbortReason = {

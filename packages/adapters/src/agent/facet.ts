@@ -8,7 +8,7 @@ import { lookupDriver } from "../driver/runtime-ops.ts";
 import { AbortReason, AgentEventKind, AgentTree, AgentLabel, AgentMessage, RECOVERY_RUN_SUFFIX, SESSION_NOT_FOUND } from "./constants.ts";
 import type { AgentEngineImpl, AgentEngineRun, AgentRunInput } from "./engine.ts";
 import { channel, drain, internalFailure, merge, newSeen, observe, scrub } from "./fold.ts";
-import { type AgentPrepared, checkDirs, checkStart, prepareAgent } from "./prepare.ts";
+import { admitStart, type AgentPrepared, checkDirs, prepareAgent } from "./prepare.ts";
 import { missedSession, recoverable, recoveryStart } from "./recover.ts";
 import type { Agent, AgentEvent, AgentOptions, AgentOutput, AgentRun, AgentStart } from "./types.ts";
 
@@ -131,9 +131,9 @@ function launch<I extends string>(ctx: RuntimeContext, prepared: AgentPrepared<I
     if (ctx.state.closed) {
       return fail(closedFailure());
     }
-    const refused = checkStart(prepared, start);
-    if (refused !== null) {
-      return fail(refused);
+    const admitted = admitStart(prepared, start);
+    if (!admitted.ok) {
+      return fail(admitted.failure);
     }
     const dirs = await settle(() => checkDirs(ctx.fs, options));
     if (!dirs.ok) {
@@ -146,7 +146,7 @@ function launch<I extends string>(ctx: RuntimeContext, prepared: AgentPrepared<I
       return fail(abortedFailure());
     }
     const runId = nextRunId(ctx);
-    const first = inputOf(runId, start);
+    const first = inputOf(runId, admitted.value);
     const described = captureThrow(() => prepared.engine.describe(first));
     if (!described.ok) {
       return fail(internalFailure());
@@ -154,7 +154,7 @@ function launch<I extends string>(ctx: RuntimeContext, prepared: AgentPrepared<I
     if (!described.value.ok) {
       return fail(described.value.failure);
     }
-    const canRecover = recoverable(start);
+    const canRecover = recoverable(admitted.value);
     const one = await attempt(first, canRecover);
     const again = canRecover && !one.flushed && missedSession(one.result) && reason === null;
     if (!again) {
@@ -162,7 +162,7 @@ function launch<I extends string>(ctx: RuntimeContext, prepared: AgentPrepared<I
       return one.result;
     }
     emit({ kind: AgentEventKind.Recovered, reason: SESSION_NOT_FOUND });
-    const two = await attempt(inputOf(`${runId}${RECOVERY_RUN_SUFFIX}`, recoveryStart(start)), false);
+    const two = await attempt(inputOf(`${runId}${RECOVERY_RUN_SUFFIX}`, recoveryStart(admitted.value)), false);
     return two.result;
   };
 

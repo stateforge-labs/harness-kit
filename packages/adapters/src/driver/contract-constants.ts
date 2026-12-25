@@ -13,6 +13,7 @@ export const ContractCheckName = {
   EngineGarbage: "engine-garbage",
   ProfileFields: "profile-fields",
   FixturePlanSecrets: "fixture-plan-secrets",
+  HarnessOptions: "harness-options",
 } as const;
 export type ContractCheckName = (typeof ContractCheckName)[keyof typeof ContractCheckName];
 
@@ -20,6 +21,10 @@ export const ContractText = {
   Pass: "ok",
   Threw: "threw ",
   Separator: "; ",
+  ForbiddenMember: "a special option may not carry this name",
+  AnyValue: "accepts any value, so any member name would pass",
+  OpenObject: "the object is not strict",
+  NotAnObject: "the schema is not an object",
   NoEvidence: "measured fact has no evidence",
   BadEvidence: "evidence is malformed",
   BadQuestion: "unmeasured fact or cell has no question",
@@ -79,4 +84,47 @@ export const FactField = {
   Kind: "kind",
   Ref: "ref",
   CapturedAt: "capturedAt",
+} as const;
+
+/** Words no member of a special-options schema may carry: they would give a caller the address, the key or the tools of a run. */
+export const FORBIDDEN_MEMBER_WORDS: readonly string[] = [
+  "address",
+  "addresses",
+  "url",
+  "urls",
+  "key",
+  "keys",
+  "token",
+  "env",
+  "header",
+  "headers",
+  "tool",
+  "tools",
+  "mcp",
+  "hook",
+  "hooks",
+  "setting",
+  "settings",
+  "permission",
+  "permissions",
+  "cwd",
+  "executable",
+  "argument",
+  "arguments",
+  "args",
+];
+
+export const FORBIDDEN_MEMBER_PAIRS: readonly string[] = ["systemprompt"];
+
+export const MEMBER_WORD_SEPARATORS: readonly string[] = ["_", "-", " ", "."];
+
+export const SchemaKeyword = {
+  Root: "harnessOptions",
+  Type: "type",
+  Object: "object",
+  Additional: "additionalProperties",
+  Constraints: ["type", "enum", "const", "anyOf", "oneOf", "allOf", "$ref", "not"] as readonly string[],
+  Members: ["properties", "patternProperties"] as readonly string[],
+  Maps: ["properties", "patternProperties", "$defs", "definitions"] as readonly string[],
+  Values: ["enum", "const", "default", "examples", "required"] as readonly string[],
 } as const;

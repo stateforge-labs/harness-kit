@@ -89,6 +89,7 @@ export interface AgentStart {
   readonly hooks?: HookTarget;
   readonly store?: TranscriptStore;
   readonly limits?: { readonly mcpOutputTokens?: number };
+  readonly harnessOptions?: unknown;
 }
 
 /** Raw token counts of one model message. */

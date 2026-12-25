@@ -1,4 +1,5 @@
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
+import type { z } from "zod";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
@@ -109,4 +110,5 @@ export interface HarnessDriver<I extends string = HarnessId> {
   readonly run: RunFacet<I>;
   readonly hooks?: Readonly<Record<HookPoint, Support>>;
   planNotes?(input: PlanNotesInput): readonly string[];
+  readonly harnessOptions?: { readonly schema: z.ZodType };
 }

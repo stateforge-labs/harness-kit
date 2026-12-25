@@ -9,7 +9,10 @@ import { neutralOrNative } from "../../core/kit.ts";
 import { isStdioEndpoint, ToolSetting, type McpEndpoint } from "../../core/policy.ts";
 import { fail, ok, type Result } from "../../core/result.ts";
 import { EnvVar } from "../../env.ts";
+import { readHarnessOptions } from "../../agent/harness-options.ts";
+import { CLAUDE_HARNESS_OPTIONS } from "../harness-options.ts";
 import { CLAUDE_PROFILE } from "../profile.ts";
+import { specialOptions, type ClaudeSpecialOptions } from "./sdk-special.ts";
 import { SdkConfigField, SdkMcp, SdkMessage, SdkOutput, SdkPermissionMode, SdkRuntime, SdkStore } from "./sdk-constants.ts";
 
 export interface ClaudeMcpServer {
@@ -28,7 +31,7 @@ export interface ClaudeSpawnRequest {
   readonly signal: AbortSignal;
 }
 
-export interface ClaudeQueryOptions {
+export interface ClaudeQueryOptions extends ClaudeSpecialOptions {
   readonly tools?: readonly string[];
   readonly strictMcpConfig: boolean;
   readonly mcpServers: Readonly<Record<string, ClaudeMcpServer>>;
@@ -135,6 +138,10 @@ export function buildQueryOptions(input: AgentRunInput, ctx: BuildContext): Resu
   if (!effort.ok) {
     return fail(effort.failure);
   }
+  const special = readHarnessOptions(CLAUDE_HARNESS_OPTIONS, start.harnessOptions);
+  if (!special.ok) {
+    return fail(special.failure);
+  }
   const builtinsOff = options.tools.builtins === ToolSetting.Off;
   const restricted = builtinsOff && endpoints.value.length > 0;
   const built: ClaudeQueryOptions = {
@@ -161,6 +168,7 @@ export function buildQueryOptions(input: AgentRunInput, ctx: BuildContext): Resu
     ...(ctx.store !== null ? { sessionStore: ctx.store, sessionStoreFlush: SdkStore.FlushEager } : {}),
     ...(restricted ? { permissionMode: SdkPermissionMode.DontAsk, allowedTools: [...allowedTools(endpoints.value), ...(start.outputSchema !== undefined ? [SdkOutput.StructuredTool] : [])] } : {}),
     ...(ctx.spawn !== null ? { spawnClaudeCodeProcess: ctx.spawn } : {}),
+    ...specialOptions(special.value),
   };
   return ok(built);
 }

@@ -1,32 +1,22 @@
 // The real SDK with a real Claude Code program. The model is a local stand-in and the tool server is local: no key, no login and no
 // model call. The program is AGENT_TEST_CLAUDE_BINARY, or the one the SDK brings as an optional package; with neither, the tests skip.
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Kind, Pipeline, type Middleware } from "@stateforge-labs/harness-hooks";
 import type { AgentEvent, AgentOptions } from "../../../src/agent/types.ts";
 import { secret } from "../../../src/core/secret.ts";
 import { createRuntime } from "../../../src/runtime/index.ts";
 import { messagesTextStream, messagesToolUseStream, scriptedMessagesApi } from "../../../src/testing/index.ts";
 import { COUNT_TOOL, countingMcpServer } from "./counting-mcp-server.ts";
+import { PROGRAM } from "./program.ts";
 
-const PROGRAM_VARIABLE = "AGENT_TEST_CLAUDE_BINARY";
 const TOKEN = "test-bearer-7c1e9a40";
 const SERVER_NAME = "counter";
 const TOOL = `mcp__${SERVER_NAME}__${COUNT_TOOL}`;
 const DENY_REASON = "counting is not allowed here";
 const NO_PROXY_TARGET = "http://127.0.0.1:9";
-
-function bundledProgram(): string | null {
-  const sdk = dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk"));
-  const names = [`claude-agent-sdk-${process.platform}-${process.arch}`, `claude-agent-sdk-${process.platform}-${process.arch}-musl`];
-  return names.map((name) => join(sdk, "..", name, "claude")).find((path) => existsSync(path)) ?? null;
-}
-
-const PROGRAM = process.env[PROGRAM_VARIABLE] ?? bundledProgram();
 
 /** The model calls the tool once: as soon as the call is asked about, every later answer of the stand-in is the final text. */
 function sayingDoneAfterTheCall(script: unknown[]): Middleware {

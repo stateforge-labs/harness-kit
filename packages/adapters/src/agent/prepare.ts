@@ -14,6 +14,7 @@ import { captureThrow } from "../driver/execute.ts";
 import type { HarnessDriver } from "../driver/port.ts";
 import { EnvVar } from "../env.ts";
 import type { Secret } from "../core/secret.ts";
+import { readHarnessOptions } from "./harness-options.ts";
 import { AGENT_MODE, BEARER_SLOT, AgentField, AgentMessage, AgentWhy, HOOK_SUPPORT_NONE, HookPoint, NO_SOURCE } from "./constants.ts";
 import type { AgentEngineImpl } from "./engine.ts";
 import type { Agent, AgentOptions, AgentStart } from "./types.ts";
@@ -350,4 +351,17 @@ export async function checkDirs(fs: RuntimeFs, options: AgentOptions): Promise<R
     }
   }
   return null;
+}
+
+/** The start a run really uses: checked as a whole, with the special options as the schema of the driver returns them. */
+export function admitStart<I extends string>(prepared: AgentPrepared<I>, start: AgentStart): Result<AgentStart, RunFailure> {
+  const refused = checkStart(prepared, start);
+  if (refused !== null) {
+    return fail(refused);
+  }
+  const read = readHarnessOptions(prepared.driver.harnessOptions?.schema, start.harnessOptions);
+  if (!read.ok) {
+    return fail(read.failure);
+  }
+  return ok(start.harnessOptions === undefined ? start : { ...start, harnessOptions: read.value });
 }

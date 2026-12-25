@@ -67,7 +67,7 @@ describe("driverContract on the shipped drivers", () => {
   test("reports one check per contract name", () => {
     const names = driverContract(CODEX_DRIVER, CODEX_FIXTURES).map((check) => check.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(10);
   });
 });
 

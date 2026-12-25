@@ -91,6 +91,7 @@ export type {
   TranscriptStore,
   TurnUsage,
 } from "../agent/index.ts";
+export type { ClaudeHarnessOptions } from "../claude/harness-options.ts";
 export type { JsonObject, JsonValue } from "../core/json.ts";
 export * from "./experimental.ts";
 

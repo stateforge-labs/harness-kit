@@ -20,6 +20,7 @@ export type { HeadlessHandle } from "../driver/handle.ts";
 export type { Runtime } from "../driver/create-runtime.ts";
 export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "../agent/index.ts";
 export type { Agent, AgentBinary, AgentCredential, AgentDirs, AgentEnd, AgentEngineImpl, AgentEngineRun, AgentEvent, AgentOptions, AgentOutput, AgentResume, AgentRun, AgentRunInput, AgentStart, ClosedEnv, HookTarget, StoreEntry, StoreKey, TranscriptStore, TurnUsage, } from "../agent/index.ts";
+export type { ClaudeHarnessOptions } from "../claude/harness-options.ts";
 export type { JsonObject, JsonValue } from "../core/json.ts";
 export * from "./experimental.ts";
 /** Creates a runtime over the three built-in harnesses. */
@@ -81,6 +82,7 @@ export declare function buildRuntime<H extends string>(drivers: Drivers<H>, conf
 
 // driver/port.d.ts
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
+import type { z } from "zod";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
@@ -165,6 +167,9 @@ export interface HarnessDriver<I extends string = HarnessId> {
     readonly run: RunFacet<I>;
     readonly hooks?: Readonly<Record<HookPoint, Support>>;
     planNotes?(input: PlanNotesInput): readonly string[];
+    readonly harnessOptions?: {
+        readonly schema: z.ZodType;
+    };
 }
 
 // driver/ports.d.ts
@@ -906,6 +911,24 @@ export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "./constants.ts";
 export type { AgentEnd, AgentEngineImpl, AgentEngineRun, AgentRunInput } from "./engine.ts";
 export type { Agent, AgentBinary, AgentCredential, AgentDirs, AgentEvent, AgentOptions, AgentOutput, AgentResume, AgentRun, AgentStart, ClosedEnv, HookTarget, StoreEntry, StoreKey, TranscriptStore, TurnUsage, } from "./types.ts";
 
+// claude/harness-options.d.ts
+import { z } from "zod";
+export declare const ClaudeThinking: {
+    readonly Adaptive: "adaptive";
+    readonly Off: "off";
+};
+export type ClaudeThinking = (typeof ClaudeThinking)[keyof typeof ClaudeThinking];
+/** The special options of a Claude agent run. A smaller compaction window is silently ignored by the program, so it is refused. */
+export declare const CLAUDE_HARNESS_OPTIONS: z.ZodObject<{
+    compact_at_tokens: z.ZodOptional<z.ZodInt>;
+    thinking: z.ZodOptional<z.ZodEnum<{
+        adaptive: "adaptive";
+        off: "off";
+    }>>;
+    task_budget_tokens: z.ZodOptional<z.ZodInt>;
+}, z.core.$strict>;
+export type ClaudeHarnessOptions = z.infer<typeof CLAUDE_HARNESS_OPTIONS>;
+
 // core/json.d.ts
 /** Any value that survives JSON.stringify and JSON.parse unchanged. */
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | {
@@ -933,6 +956,7 @@ export type { Profile } from "../core/profile.ts";
 
 // driver/port.d.ts
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
+import type { z } from "zod";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
@@ -1017,6 +1041,9 @@ export interface HarnessDriver<I extends string = HarnessId> {
     readonly run: RunFacet<I>;
     readonly hooks?: Readonly<Record<HookPoint, Support>>;
     planNotes?(input: PlanNotesInput): readonly string[];
+    readonly harnessOptions?: {
+        readonly schema: z.ZodType;
+    };
 }
 
 // driver/ports.d.ts
@@ -1160,6 +1187,7 @@ export declare function cliEngine<I extends string>(parts: CliEngineParts<I>): C
 
 // driver/port.d.ts
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
+import type { z } from "zod";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
@@ -1244,6 +1272,9 @@ export interface HarnessDriver<I extends string = HarnessId> {
     readonly run: RunFacet<I>;
     readonly hooks?: Readonly<Record<HookPoint, Support>>;
     planNotes?(input: PlanNotesInput): readonly string[];
+    readonly harnessOptions?: {
+        readonly schema: z.ZodType;
+    };
 }
 "
 `;

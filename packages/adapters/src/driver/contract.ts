@@ -4,6 +4,7 @@ import { ContractCheckName, ContractText } from "./contract-constants.ts";
 import { captureThrow } from "./execute.ts";
 import { capabilityProblems, profileEvidenceProblems, profileFieldProblems, sdkColumnProblems } from "./contract-checks.ts";
 import { credentialProblems, engineProblems, fixtureProblems, gatingProblems, supportProblems } from "./contract-probes.ts";
+import { harnessOptionsProblems } from "./harness-options-check.ts";
 import type { HarnessDriver } from "./port.ts";
 
 /** The result of one driver contract check. */
@@ -41,6 +42,7 @@ export function driverContract<I extends string>(driver: HarnessDriver<I>, fixtu
     runCheck(ContractCheckName.EngineGarbage, () => engineProblems(driver)),
     runCheck(ContractCheckName.ProfileFields, () => profileFieldProblems(driver.profile)),
     runCheck(ContractCheckName.FixturePlanSecrets, () => fixtureProblems(driver, fixtures)),
+    runCheck(ContractCheckName.HarnessOptions, () => harnessOptionsProblems(driver)),
   ];
 }
 
