@@ -61,7 +61,7 @@ describe("the parrot, a fourth harness", () => {
   const BAD = [
     ["too few feathers", { feather_count: 0 }, "harnessOptions.feather_count"],
     ["too many feathers", { feather_count: 10 }, "harnessOptions.feather_count"],
-    ["the option of another harness", { thinking: "off" }, "harnessOptions.thinking"],
+    ["the option of another harness", { compact_at_tokens: 100_000 }, "harnessOptions.compact_at_tokens"],
   ] as const;
 
   for (const [name, harnessOptions, field] of BAD) {

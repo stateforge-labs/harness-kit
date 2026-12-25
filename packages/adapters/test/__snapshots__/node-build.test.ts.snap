@@ -119,19 +119,9 @@ export declare function statedBrokenHooks(hooks: Readonly<Record<HookPoint, Supp
 
 // claude/harness-options.d.ts
 import { z } from "zod";
-export declare const ClaudeThinking: {
-    readonly Adaptive: "adaptive";
-    readonly Off: "off";
-};
-export type ClaudeThinking = (typeof ClaudeThinking)[keyof typeof ClaudeThinking];
 /** The special options of a Claude agent run. A smaller compaction window is silently ignored by the program, so it is refused. */
 export declare const CLAUDE_HARNESS_OPTIONS: z.ZodObject<{
     compact_at_tokens: z.ZodOptional<z.ZodInt>;
-    thinking: z.ZodOptional<z.ZodEnum<{
-        adaptive: "adaptive";
-        off: "off";
-    }>>;
-    task_budget_tokens: z.ZodOptional<z.ZodInt>;
 }, z.core.$strict>;
 export type ClaudeHarnessOptions = z.infer<typeof CLAUDE_HARNESS_OPTIONS>;
 "
@@ -1057,19 +1047,9 @@ export type { Agent, AgentBinary, AgentCredential, AgentDirs, AgentEvent, AgentO
 
 // claude/harness-options.d.ts
 import { z } from "zod";
-export declare const ClaudeThinking: {
-    readonly Adaptive: "adaptive";
-    readonly Off: "off";
-};
-export type ClaudeThinking = (typeof ClaudeThinking)[keyof typeof ClaudeThinking];
 /** The special options of a Claude agent run. A smaller compaction window is silently ignored by the program, so it is refused. */
 export declare const CLAUDE_HARNESS_OPTIONS: z.ZodObject<{
     compact_at_tokens: z.ZodOptional<z.ZodInt>;
-    thinking: z.ZodOptional<z.ZodEnum<{
-        adaptive: "adaptive";
-        off: "off";
-    }>>;
-    task_budget_tokens: z.ZodOptional<z.ZodInt>;
 }, z.core.$strict>;
 export type ClaudeHarnessOptions = z.infer<typeof CLAUDE_HARNESS_OPTIONS>;
 

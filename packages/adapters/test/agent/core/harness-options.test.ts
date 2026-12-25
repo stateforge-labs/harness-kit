@@ -17,7 +17,7 @@ const OPTIONS: AgentOptions = {
   env: { kind: "closed", set: { PATH: "/usr/bin" } },
 };
 
-const SPECIAL_KEYS = ["settings", "settingsDelivery", "thinking", "taskBudget"] as const;
+const SPECIAL_KEYS = ["settings", "settingsDelivery"] as const;
 
 async function run(harnessOptions: unknown, driver: HarnessDriver<"claude"> = CLAUDE_DRIVER) {
   const query = fakeClaudeQuery([claudeMessages.init(), claudeMessages.assistantText("ok"), claudeMessages.resultSuccess("ok")]);
@@ -34,30 +34,24 @@ const withoutSchema: HarnessDriver<"claude"> = { ...CLAUDE_DRIVER, harnessOption
 
 const BAD: readonly (readonly [string, unknown, string])[] = [
   ["a compaction window the program would drop", { compact_at_tokens: 99_999 }, "harnessOptions.compact_at_tokens"],
-  ["a fraction", { task_budget_tokens: 1.5 }, "harnessOptions.task_budget_tokens"],
-  ["an unknown word for thinking", { thinking: "on" }, "harnessOptions.thinking"],
+  ["a fraction", { compact_at_tokens: 100_000.5 }, "harnessOptions.compact_at_tokens"],
+  ["a thinking switch, which the program does not obey for every model", { thinking: "off" }, "harnessOptions.thinking"],
+  ["a token budget, which is alpha", { task_budget_tokens: 50_000 }, "harnessOptions.task_budget_tokens"],
   ["a member the schema does not know", { env: { A: "b" } }, "harnessOptions.env"],
   ["no object at all", 5, "harnessOptions"],
   ["null", null, "harnessOptions"],
   [
     "a member that throws when read",
-    Object.defineProperty({}, "thinking", { enumerable: true, get: () => { throw new Error("read"); } }),
+    Object.defineProperty({}, "compact_at_tokens", { enumerable: true, get: () => { throw new Error("read"); } }),
     "harnessOptions",
   ],
 ];
 
 describe("the special options of a Claude run", () => {
-  test("each of the three reaches the query", async () => {
-    const out = await run({ compact_at_tokens: 100_000, thinking: "off", task_budget_tokens: 50_000 });
+  test("the compaction window reaches the query as the program's own setting", async () => {
+    const out = await run({ compact_at_tokens: 100_000 });
     expect(out.result).toMatchObject({ ok: true });
-    expect(out.calls.map((call) => [call.settings, call.settingsDelivery, call.thinking, call.taskBudget])).toEqual([
-      [{ autoCompactWindow: 100_000 }, "initialize", { type: "disabled" }, { total: 50_000 }],
-    ]);
-  });
-
-  test("adaptive thinking is passed as the program names it", async () => {
-    const out = await run({ thinking: "adaptive" });
-    expect(out.calls.map((call) => call.thinking)).toEqual([{ type: "adaptive" }]);
+    expect(out.calls.map((call) => [call.settings, call.settingsDelivery])).toEqual([[{ autoCompactWindow: 100_000 }, "initialize"]]);
   });
 
   for (const [name, value] of [["no options", undefined], ["empty options", {}]] as const) {
@@ -78,7 +72,7 @@ describe("the special options of a Claude run", () => {
 
   test("a driver without a schema takes empty options and no others", async () => {
     expect((await run({}, withoutSchema)).result).toMatchObject({ ok: true });
-    const refused = await run({ thinking: "off" }, withoutSchema);
+    const refused = await run({ compact_at_tokens: 100_000 }, withoutSchema);
     expect(refused.result).toMatchObject({ ok: false, failure: { kind: "invalid-config", field: "harnessOptions" } });
     expect(refused.calls).toEqual([]);
   });

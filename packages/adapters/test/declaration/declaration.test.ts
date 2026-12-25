@@ -26,8 +26,6 @@ const CLAUDE = {
     type: "object",
     properties: {
       compact_at_tokens: { type: "integer", minimum: 100000, maximum: Number.MAX_SAFE_INTEGER },
-      thinking: { type: "string", enum: ["adaptive", "off"] },
-      task_budget_tokens: { type: "integer", exclusiveMinimum: 0, maximum: Number.MAX_SAFE_INTEGER },
     },
     additionalProperties: false,
   },

@@ -1,4 +1,4 @@
-// The special options with the real SDK and a real Claude Code program: what reaches the model, and what the program does with it.
+// The special options with the real SDK and a real Claude Code program: what the program does with them.
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,13 +12,11 @@ import { messagesTextStream, messagesToolUseStream } from "../../../src/testing/
 import { PROGRAM } from "./program.ts";
 import { recordingMessagesApi } from "./recording-messages-api.ts";
 
-const OLDER_MODEL = "claude-opus-4-6";
-const NEWER_MODEL = "claude-sonnet-5-6";
-const BUDGET_BETA = "task-budgets-2026-03-13";
+const MODEL = "claude-opus-4-6";
 const OVER_THE_SMALLEST_WINDOW = 150_000;
 const NO_PROXY_TARGET = "http://127.0.0.1:9";
 
-async function run(model: string, harnessOptions: ClaudeHarnessOptions | undefined) {
+async function run(harnessOptions: ClaudeHarnessOptions | undefined) {
   const root = await mkdtemp(join(tmpdir(), "harness-options-"));
   const dirs = { cwd: join(root, "cwd"), home: join(root, "home"), configDir: join(root, "config"), tmpDir: join(root, "tmp") };
   for (const dir of Object.values(dirs)) await mkdir(dir);
@@ -39,37 +37,21 @@ async function run(model: string, harnessOptions: ClaudeHarnessOptions | undefin
   const agent = runtime.agent("claude", options);
   if (!agent.ok) throw new Error(agent.failure.message);
   const hooks = { pipeline: new Pipeline().use(counting) };
-  const result = await agent.value.start({ instructions: "You count.", prompt: "Count once.", model, maxTurns: 4, hooks, ...(harnessOptions === undefined ? {} : { harnessOptions }) }).settled;
+  const result = await agent.value.start({ instructions: "You count.", prompt: "Count once.", model: MODEL, maxTurns: 4, hooks, ...(harnessOptions === undefined ? {} : { harnessOptions }) }).settled;
   await api.close();
   await rm(root, { recursive: true, force: true });
-  const first = api.requests[0];
-  return { result, compactions, thinking: first?.body["thinking"], effort: first?.body["output_config"], budgetBeta: first?.beta.includes(BUDGET_BETA) };
+  return { result, compactions };
 }
 
 describe("the special options in a real Claude Code program, which the SDK brings or AGENT_TEST_CLAUDE_BINARY names", () => {
-  test.skipIf(PROGRAM === null)("without them: no token budget, no beta name for one, and no compaction", async () => {
-    const out = await run(OLDER_MODEL, undefined);
+  test.skipIf(PROGRAM === null)("without them the program does not compact", async () => {
+    const out = await run(undefined);
     expect(out.result).toMatchObject({ ok: true });
-    expect(out.effort).not.toHaveProperty("task_budget");
-    expect(out.budgetBeta).toBe(false);
     expect(out.compactions).toBe(0);
   });
 
-  test.skipIf(PROGRAM === null)("the token budget goes to the model with its beta name, and thinking off reaches an older model", async () => {
-    const out = await run(OLDER_MODEL, { thinking: "off", task_budget_tokens: 50_000 });
-    expect(out.result).toMatchObject({ ok: true });
-    expect(out.thinking).toEqual({ type: "disabled" });
-    expect(out.effort).toMatchObject({ task_budget: { type: "tokens", total: 50_000 } });
-    expect(out.budgetBeta).toBe(true);
-  });
-
-  test.skipIf(PROGRAM === null)("thinking off does not reach a newer model: the program keeps adaptive thinking", async () => {
-    const out = await run(NEWER_MODEL, { thinking: "off" });
-    expect(out.thinking).toMatchObject({ type: "adaptive" });
-  });
-
   test.skipIf(PROGRAM === null)("the smallest compaction window makes the program compact", async () => {
-    const out = await run(OLDER_MODEL, { compact_at_tokens: 100_000 });
+    const out = await run({ compact_at_tokens: 100_000 });
     expect(out.result).toMatchObject({ ok: true });
     expect(out.compactions).toBeGreaterThan(0);
   });

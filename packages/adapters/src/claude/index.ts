@@ -1,5 +1,5 @@
 export { claudeToolClass, claudeToolTarget } from "./tools.ts";
-export { ClaudeThinking, type ClaudeHarnessOptions } from "./harness-options.ts";
+export type { ClaudeHarnessOptions } from "./harness-options.ts";
 export { scanClaudeBackground, type ClaudeBackgroundScan, type ClaudeBackgroundTask } from "./background.ts";
 export { claudeSessionIdOfPid } from "./sessions.ts";
 export { claudeHome, claudeProjectsRoot, listClaudeTranscripts, locateClaudeTranscript, transcriptHasCompactBoundary, type LocatedTranscript } from "./locate.ts";

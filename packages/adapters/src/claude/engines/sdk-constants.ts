@@ -36,15 +36,11 @@ export const SdkOption = {
   SpawnClaudeCodeProcess: "spawnClaudeCodeProcess",
   Settings: "settings",
   SettingsDelivery: "settingsDelivery",
-  Thinking: "thinking",
-  TaskBudget: "taskBudget",
 } as const;
 
 export const SdkPermissionMode = { DontAsk: "dontAsk" } as const;
 
 export const SdkDelivery = { Initialize: "initialize" } as const;
-
-export const SdkThinking = { Adaptive: "adaptive", Disabled: "disabled" } as const;
 
 export const SdkMcp = {
   ServerType: "http",

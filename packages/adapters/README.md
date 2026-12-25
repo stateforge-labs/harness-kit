@@ -172,8 +172,8 @@ process.exitCode = await main();
   emitted and it is last.
 - **Usage.** Raw token counts per model message. No cost is computed for an agent run.
 
-`start` also takes `harnessOptions`, the options only one harness has; for Claude `compact_at_tokens`, `thinking` and `task_budget_tokens`,
-with limits you should read first. What each harness can do is also plain data, in the `declaration` subpath. Both, and how to add a harness, are
+`start` also takes `harnessOptions`, the options only one harness has; for Claude `compact_at_tokens`,
+with a limit you should read first. What each harness can do is also plain data, in the `declaration` subpath. Both, and how to add a harness, are
 in [docs/agent.md](https://github.com/stateforge-labs/harness-kit/blob/main/packages/adapters/docs/agent.md).
 
 The full reference, with what was measured for each capability cell, is in

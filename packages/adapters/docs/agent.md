@@ -221,23 +221,19 @@ before they leave the run.
 member it does not know, a value out of range, or any option for a driver that takes none is `invalid-config`, and `field` is
 `harnessOptions.<path>`. An option never carries an address, a key, tools, hooks or settings; the driver contract refuses a schema that could.
 
-Claude takes these three, and no more. All are optional. The type is `ClaudeHarnessOptions`.
+Claude takes one, and it is optional. The type is `ClaudeHarnessOptions`.
 
 | Member | Value | What it does |
 | --- | --- | --- |
 | `compact_at_tokens` | integer, at least 100000 | the context size at which the program compacts (its setting `autoCompactWindow`) |
-| `thinking` | `"adaptive"` or `"off"` | the thinking mode the program is asked for |
-| `task_budget_tokens` | positive integer | a token budget for the whole task, told to the model. **Alpha in the SDK** |
 
-Measured with Claude Code 2.1.358 and the SDK 0.3.345 against a local stand-in for the model API:
+The program silently ignores a compaction window below 100000, so the schema refuses it (measured with Claude Code 2.1.358 and the SDK
+0.3.345 against a local stand-in for the model API).
 
-- `thinking: "off"` is **not obeyed for every model**. The program still sent adaptive thinking for `claude-opus-5-6`, `claude-opus-5-5` and
-  `claude-sonnet-5-6`; it turned thinking off for `claude-haiku-4-5-20251001` and `claude-opus-4-6`. Do not rely on it to save tokens without
-  checking the usage of your model.
-- The program silently ignores a compaction window below 100000, so the schema refuses it.
-- With `task_budget_tokens` the program adds the beta name `task-budgets-2026-03-13` to the request. A proxy or gateway between the program and
-  the model API must let that name through, or the call fails there. The program sends the number as it is; the smallest number the model API
-  takes was not measured.
+Two further switches of the SDK were measured there and are not offered. A `thinking: "off"` still went out as adaptive thinking for
+`claude-opus-5-6`, `claude-opus-5-5` and `claude-sonnet-5-6` (it took effect for `claude-haiku-4-5-20251001` and `claude-opus-4-6`), and the
+task budget is alpha: the program adds the beta name `task-budgets-2026-03-13`, which a proxy has to let through, and the smallest number the
+model API takes is not known.
 
 ## The declaration
 
