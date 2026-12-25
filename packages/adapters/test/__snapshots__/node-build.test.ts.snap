@@ -1444,6 +1444,7 @@ export { fakeProcessRunner, type FakeProcessRunner, type FakeProcessScript } fro
 export { fakeFs, type FakeDir, type FakeFs, type FakeFsInit } from "./fake-fs.ts";
 export { fakeClock } from "./fake-clock.ts";
 export { fakeAgentEngine, type FakeAgentEngine, type FakeAgentScript } from "./fake-agent-engine.ts";
+export { fakeHarness, type FakeHarness, type FakeHarnessBehaviour } from "./fake-harness.ts";
 export { claudeMessages, fakeClaudeQuery, type FakeClaudeMessages, type FakeClaudeQuery, type FakeClaudeQueryBehaviour, type FakeClaudeQueryCall, type FakeClaudeQueryFn, type FakeClaudeQueryOptions, type FakeClaudeQueryStream, } from "./fake-claude-query.ts";
 export { fakeTranscriptStore, type FakeTranscriptStore } from "./fake-transcript-store.ts";
 export { messagesTextStream, messagesToolUseStream, scriptedMessagesApi, type ScriptedMessagesApi, type ScriptedRequest, type ScriptedUsage } from "./scripted-messages-api.ts";
@@ -1581,6 +1582,19 @@ export declare function abortablePause(ms: number, signal: AbortSignal): Promise
 /** An agent engine for tests with no model and no binary. Each \`start\` replays the next script; a run past the last script ends with a FAKE-marked unavailable failure. It never emits \`finished\`. */
 export declare function fakeAgentEngine<I extends string>(harness: I, scripts: readonly FakeAgentScript[]): FakeAgentEngine<I>;
 
+// testing/fake-harness.d.ts
+import type { AgentRunInput } from "../agent/engine.ts";
+import type { HarnessDriver } from "../driver/port.ts";
+import { type FakeHarnessBehaviour } from "./fake-harness-engine.ts";
+export type { FakeHarnessBehaviour } from "./fake-harness-engine.ts";
+/** A whole harness written outside the library, and the runs its agent engine was given. */
+export interface FakeHarness {
+    readonly driver: HarnessDriver<"parrot">;
+    readonly starts: readonly AgentRunInput[];
+}
+/** A harness that only repeats what it hears: no hooks, one odd option, its own session entries and no plan account. */
+export declare function fakeHarness(behaviour?: FakeHarnessBehaviour): FakeHarness;
+
 // testing/fake-claude-query.d.ts
 import type { ClaudeQueryOptions } from "../claude/engines/sdk-options.ts";
 /** The options the Claude SDK engine hands to its query function. */
@@ -1709,7 +1723,7 @@ export interface AgentContractSubject {
     readonly echo?: AgentContractEcho;
     readonly deadlineMs?: number;
 }
-/** The checks every agent engine must pass, run through \`subject.runtime()\`: exactly one terminal event and it is last; \`settled\` never rejects and equals the terminal result; cancel ends as cancelled; \`maxTurns\` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name; usage is raw per message and priceless; session events carry id and checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
+/** The checks every agent engine must pass, run through \`subject.runtime()\`: exactly one terminal event and it is last; \`settled\` never rejects and equals the terminal result; cancel ends as cancelled; \`maxTurns\` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
 export declare function agentContract(subject: AgentContractSubject): Promise<readonly ContractCheck[]>;
 
 // testing/agent-constants.d.ts

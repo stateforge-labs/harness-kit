@@ -8,7 +8,7 @@ import { claudeSdkEngine } from "../../../src/claude/engines/sdk.ts";
 import { TOOLS_OFF } from "../../../src/core/policy.ts";
 import { secret } from "../../../src/core/secret.ts";
 import { createRuntime } from "../../../src/runtime/index.ts";
-import { agentContract, AgentContractCheck, claudeMessages, fakeAgentEngine, fakeClaudeQuery, fakeFs, type AgentContractSubject, type AgentRuntime, type FakeClaudeMessages, type FakeClaudeQueryBehaviour, type FakeClaudeQueryCall } from "../../../src/testing/index.ts";
+import { agentContract, AgentContractCheck, claudeMessages, fakeAgentEngine, fakeClaudeQuery, fakeFs, fakeHarness, type AgentContractSubject, type AgentRuntime, type FakeClaudeMessages, type FakeHarness, type FakeHarnessBehaviour, type FakeClaudeQueryBehaviour, type FakeClaudeQueryCall } from "../../../src/testing/index.ts";
 import { fixture } from "../hooks/support.ts";
 import { DENIED_TOOL, denyEvents, echoEvents, normalEvents } from "../../testing/agent/support/subjects.ts";
 import { fail } from "../../../src/core/result.ts";
@@ -135,6 +135,46 @@ function claudeSubject(): AgentContractSubject {
   };
 }
 
+function parrotRuntime(harness: FakeHarness, source?: EnvSource): AgentRuntime {
+  return createRuntime<"parrot">({ drivers: { parrot: harness.driver }, source: source ?? {}, fs: fakeFs({ dirs: Object.values(OPTIONS.dirs) }) });
+}
+
+function parrot(behaviour: FakeHarnessBehaviour = {}): { readonly runtime: (source?: EnvSource) => AgentRuntime; readonly inputs: () => readonly AgentRunInput[] } {
+  let latest = fakeHarness(behaviour);
+  return {
+    runtime: (source) => {
+      latest = fakeHarness(behaviour);
+      return parrotRuntime(latest, source);
+    },
+    inputs: () => latest.starts,
+  };
+}
+
+/** The parrot has no hooks, so it gives the suite no deny scenario. */
+function parrotSubject(): AgentContractSubject {
+  let echo = fakeHarness();
+  return {
+    ...parrot(),
+    options: OPTIONS,
+    id: "parrot",
+    engine: fakeHarness().driver.run.agent as AgentEngineImpl<string>,
+    cancel: parrot({ holdOpen: true }),
+    resumeMiss: parrot(),
+    echo: {
+      runtime: (values) => {
+        echo = fakeHarness({ echo: values });
+        return parrotRuntime(echo);
+      },
+      inputs: () => echo.starts,
+    },
+  };
+}
+
+const SUBJECTS: readonly (readonly [string, () => AgentContractSubject])[] = [
+  ["the Claude engine over the injected query", claudeSubject],
+  ["the parrot, a harness written outside the library", parrotSubject],
+];
+
 describe("the exported contract suite against the real facet", () => {
   test("the fake engine passes every check", async () => {
     let latest = fakeAgentEngine("claude", []);
@@ -191,11 +231,13 @@ describe("the exported contract suite against the real facet", () => {
     expect(checks.map((check) => check.name)).toEqual(ALL);
   });
 
-  test("the Claude engine over the injected query passes every check", async () => {
-    const checks = await agentContract(claudeSubject());
-    expect(checks.filter((check) => !check.ok)).toEqual([]);
-    expect(checks.map((check) => check.name)).toEqual(ALL);
-  });
+  for (const [name, subject] of SUBJECTS) {
+    test(`${name} passes every check`, async () => {
+      const checks = await agentContract(subject());
+      expect(checks.filter((check) => !check.ok)).toEqual([]);
+      expect(checks.map((check) => check.name)).toEqual(ALL);
+    });
+  }
 });
 
 describe("the facet and the Claude engine agree on the bearer slot", () => {

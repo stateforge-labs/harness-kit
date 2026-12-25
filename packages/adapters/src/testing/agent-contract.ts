@@ -1,7 +1,8 @@
+import { Pipeline } from "@stateforge-labs/harness-hooks";
 import type { AgentEngineImpl, AgentRunInput } from "../agent/engine.ts";
 import { AgentWhy } from "../agent/constants.ts";
 import type { Agent, AgentEvent, AgentOptions, AgentOutput, AgentRun, AgentStart } from "../agent/types.ts";
-import { ENGINE_CAPABILITY } from "../core/capability.ts";
+import { ENGINE_CAPABILITY, SupportState } from "../core/capability.ts";
 import type { RunFailure } from "../core/failure.ts";
 import { REDACTED } from "../core/redact.ts";
 import type { Result } from "../core/result.ts";
@@ -303,6 +304,7 @@ interface Wiring {
   readonly secrets: AgentOptions;
   readonly base: Lookup;
   readonly badTurns: readonly Lookup[];
+  readonly hooked: Lookup;
   readonly cli: Lookup;
   readonly poisoned: Lookup;
   readonly cancel: Lookup | null;
@@ -327,6 +329,7 @@ function wire(subject: AgentContractSubject): Wiring {
     secrets,
     base: make("base", () => subject.runtime(), subject.inputs, secrets, baseStart()),
     badTurns: BAD_MAX_TURNS.map((turns) => make(`max-turns ${String(turns)}`, () => subject.runtime(), subject.inputs, secrets, { ...baseStart(), maxTurns: turns as number })),
+    hooked: make("hooked", () => subject.runtime(), subject.inputs, secrets, baseStart({ hooks: { pipeline: new Pipeline() } })),
     cli: make("cli", () => subject.runtime(), subject.inputs, { ...secrets, engine: CliEngineValue as unknown as "sdk" }, baseStart()),
     poisoned: make("poisoned", () => subject.runtime({ [ContractSubject.PoisonName]: ContractSubject.PoisonValue }), subject.inputs, secrets, baseStart()),
     cancel: scenario("cancel", subject.cancel, baseStart(), true),
@@ -656,6 +659,31 @@ function unrecoveredProblems(observed: Observed): readonly string[] {
   return out;
 }
 
+function declaresNoHooks({ subject, secrets }: Wiring): boolean {
+  const made = captureThrow(() => subject.runtime().agent(subject.id, secrets));
+  if (!made.ok || !made.value.ok) {
+    return false;
+  }
+  const points = Object.values(made.value.value.hooks);
+  return points.length > 0 && points.every((support) => support.state === SupportState.Unsupported);
+}
+
+function hooksRefusedProblems(observed: Observed): readonly string[] {
+  const failure = failureOf(observed);
+  const out: string[] = [...refusalProblems(observed)];
+  if (failure !== null && failure.kind !== "unsupported") {
+    out.push(`${observed.label}: ${AgentContractText.WrongRefusalKind}${failure.kind}`);
+  }
+  return [...out, ...neverStarted(observed)];
+}
+
+async function hookProblems(wiring: Wiring): Promise<readonly string[]> {
+  if (wiring.deny === null && declaresNoHooks(wiring)) {
+    return hooksRefusedProblems(await wiring.hooked());
+  }
+  return scenarioProblems(wiring.deny, "deny", (observed) => denyProblems(observed, wiring.subject.deny?.tool ?? ""));
+}
+
 async function judged(name: AgentContractCheck, work: () => Promise<readonly string[]>): Promise<ContractCheck> {
   const done = await work().then(
     (problems) => ({ problems }),
@@ -665,7 +693,7 @@ async function judged(name: AgentContractCheck, work: () => Promise<readonly str
   return { name, ok: problems.length === 0, detail: problems.length === 0 ? AgentContractText.Pass : problems.join(AgentContractText.Separator) };
 }
 
-/** The checks every agent engine must pass, run through `subject.runtime()`: exactly one terminal event and it is last; `settled` never rejects and equals the terminal result; cancel ends as cancelled; `maxTurns` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name; usage is raw per message and priceless; session events carry id and checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
+/** The checks every agent engine must pass, run through `subject.runtime()`: exactly one terminal event and it is last; `settled` never rejects and equals the terminal result; cancel ends as cancelled; `maxTurns` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
 export async function agentContract(subject: AgentContractSubject): Promise<readonly ContractCheck[]> {
   const wiring = wire(subject);
   const runs = (): Promise<readonly Observed[]> => everyRun(wiring);
@@ -705,7 +733,7 @@ export async function agentContract(subject: AgentContractSubject): Promise<read
   );
   checks.push(await judged(AgentContractCheck.ClosedEnv, async () => envProblems(await wiring.poisoned(), subject.options)));
   checks.push(await judged(AgentContractCheck.DescribeNamesOnly, async () => planProblems(subject, await wiring.base())));
-  checks.push(await judged(AgentContractCheck.DenyRefused, () => scenarioProblems(wiring.deny, "deny", (observed) => denyProblems(observed, subject.deny?.tool ?? ""))));
+  checks.push(await judged(AgentContractCheck.DenyRefused, () => hookProblems(wiring)));
   checks.push(await judged(AgentContractCheck.UsagePerMessage, async () => usageProblems(await wiring.base())));
   checks.push(await judged(AgentContractCheck.UsageNoPrice, async () => priceProblems(await wiring.base())));
   checks.push(await judged(AgentContractCheck.SessionEvent, async () => sessionProblems(await wiring.base())));

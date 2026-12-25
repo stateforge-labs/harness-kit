@@ -4,6 +4,7 @@ export { fakeProcessRunner, type FakeProcessRunner, type FakeProcessScript } fro
 export { fakeFs, type FakeDir, type FakeFs, type FakeFsInit } from "./fake-fs.ts";
 export { fakeClock } from "./fake-clock.ts";
 export { fakeAgentEngine, type FakeAgentEngine, type FakeAgentScript } from "./fake-agent-engine.ts";
+export { fakeHarness, type FakeHarness, type FakeHarnessBehaviour } from "./fake-harness.ts";
 export {
   claudeMessages,
   fakeClaudeQuery,

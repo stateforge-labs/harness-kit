@@ -50,6 +50,7 @@ describe("public export keys", () => {
       "fakeClaudeQuery",
       "fakeClock",
       "fakeFs",
+      "fakeHarness",
       "fakeOutput",
       "fakeProcessRunner",
       "fakeRuntime",
