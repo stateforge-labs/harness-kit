@@ -145,7 +145,9 @@ server tool that is called `Read` as `Read`: test `tool.server` too. `ctx.raw` i
 
 The program writes every other character of a server or tool name as `_`, so two servers can end up with one prefix. A run is refused with
 `invalid-config` (field `tools.mcp`) before anything starts when the prefix of a server equals the prefix of another or is the start of it
-(`a b` and `a.b`, `a` and `a__b`, one name twice), and when two entries of one `allow` list are one word (`a.b` and `a b`).
+(`a b` and `a.b`, `a` and `a__b`, one name twice), and when two entries of one `allow` list are one word (`a.b` and `a b`). The command
+line engine writes its allow and deny lists with the same words, refuses the same runs, and refuses a listed tool it would deny that is
+one word with an allowed one.
 
 The tool with which a run with an `outputSchema` hands in its answer is answered by the library. The pipeline is not called for it and no
 `tool` or `refused` event names it; the answer arrives as the `output` event. A tool of a server that happens to have the same name is an

@@ -150,3 +150,48 @@ describe("claude runs through the policy", () => {
     expect(specs.find((spec) => spec.args.includes("-p"))?.env).toEqual({ PATH: "/bin", HOME: "/h/u", ...ClaudeQuietEnv, ANTHROPIC_API_KEY: SENTINEL });
   });
 });
+
+const stdio = (name: string, allow: readonly string[], listed?: readonly string[]): McpStdioEndpoint => ({ ...PROBE, name, allow, ...(listed === undefined ? {} : { listed }) });
+const planned = (...servers: McpStdioEndpoint[]) => claudePolicy({ tools: resolveTools({ ...TOOLS_OFF, mcp: servers }, undefined), credentialMode: "api-key" });
+
+function listAfter(servers: readonly McpStdioEndpoint[], flag: string): string | undefined {
+  const result = planned(...servers);
+  const args = result.ok ? result.value.args : [];
+  return args[args.indexOf(flag) + 1];
+}
+
+describe("the allow and deny lists carry the names as the program writes them", () => {
+  const server = stdio("my.probe", ["record colour"], ["record colour", "write.all"]);
+
+  test("the allow list", () => {
+    expect(listAfter([server], "--allowedTools")).toBe("mcp__my_probe__record_colour");
+  });
+
+  test("the deny list", () => {
+    expect(listAfter([server], "--disallowedTools")).toBe("mcp__my_probe__write_all");
+  });
+
+  test("a server with no allow list is named as a whole", () => {
+    expect(listAfter([stdio("my.probe", [])], "--allowedTools")).toBe("mcp__my_probe");
+  });
+});
+
+describe("a run whose tools could not be told apart is refused", () => {
+  const REFUSED: readonly (readonly [string, readonly McpStdioEndpoint[]])[] = [
+    ["two server names that are one word", [stdio("a b", []), stdio("a.b", [])]],
+    ["a server whose prefix starts with the prefix of another", [stdio("a", []), stdio("a__b", [])]],
+    ["the same server name twice", [stdio("a", []), stdio("a", [])]],
+    ["two entries of one allow list that are one word", [stdio("a", ["a.b", "a b"])]],
+    ["a denied tool that is one word with an allowed one", [stdio("a", ["a.b"], ["a.b", "a b"])]],
+  ];
+
+  for (const [name, servers] of REFUSED) {
+    test(name, () => {
+      expect(planned(...servers)).toMatchObject({ ok: false, failure: { kind: "invalid-config", field: "tools.mcp" } });
+    });
+  }
+
+  test("servers a and ab are taken", () => {
+    expect(planned(stdio("a", []), stdio("ab", [])).ok).toBe(true);
+  });
+});

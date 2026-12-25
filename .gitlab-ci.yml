@@ -174,7 +174,7 @@ test:claude-program:
     - bun install --frozen-lockfile
     - AGENT_TEST_CLAUDE_BINARY="$(ci/claude-program.sh claude-program)"
     - export AGENT_TEST_CLAUDE_BINARY
-    - ci/run-tests.sh junit/claude-program.xml none packages/adapters/test/agent/integration/hook-refusal.test.ts packages/adapters/test/agent/integration/harness-options.test.ts packages/adapters/test/agent/integration/refused-ends.test.ts
+    - ci/run-tests.sh junit/claude-program.xml none packages/adapters/test/agent/integration/hook-refusal.test.ts packages/adapters/test/agent/integration/harness-options.test.ts packages/adapters/test/agent/integration/refused-ends.test.ts packages/adapters/test/agent/integration/deny-list.test.ts
   artifacts:
     when: always
     paths:
