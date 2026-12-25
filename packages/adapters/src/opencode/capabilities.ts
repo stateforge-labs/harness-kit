@@ -17,7 +17,6 @@ export const OPENCODE_BASE_URL = unmeasuredSupport("which config key points an O
 export const AGENT_UNMEASURED = "has this harness been measured for the agent facet?";
 export const OPENCODE_SDK_UNMEASURED = unmeasuredSupport(AGENT_UNMEASURED);
 const sdk = (name: CapabilityName): Support => measuredSupport(OPENCODE_MEASUREMENTS, name);
-export const OPENCODE_SDK_NO_STORE = unsupported(UnsupportedReason.HarnessLimit);
 
 export const OPENCODE_CAPABILITIES: Capabilities = {
   [CapabilityName.Effort]: cell(unmeasuredSupport("2.2.6 documents provider/model#variant in --model; is there an effort flag?")),
@@ -32,11 +31,11 @@ export const OPENCODE_CAPABILITIES: Capabilities = {
   [CapabilityName.McpStdio]: cell(unsupported(UnsupportedReason.NotImplemented)),
   [CapabilityName.ClosedEnv]: cell(OPENCODE_CLOSED_ENV, sdk(CapabilityName.ClosedEnv)),
   [CapabilityName.BaseUrl]: cell(OPENCODE_BASE_URL, sdk(CapabilityName.BaseUrl)),
-  [CapabilityName.Resume]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
-  [CapabilityName.ResumeCheckpoint]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
+  [CapabilityName.Resume]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.Resume)),
+  [CapabilityName.ResumeCheckpoint]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.ResumeCheckpoint)),
   [CapabilityName.PerTurnUsage]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.PerTurnUsage)),
   [CapabilityName.UnknownToolDetection]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.UnknownToolDetection)),
-  [CapabilityName.SessionStore]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_NO_STORE),
+  [CapabilityName.SessionStore]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.SessionStore)),
   [CapabilityName.MaxBudget]: cell(unsupported(UnsupportedReason.NotImplemented)),
 };
 

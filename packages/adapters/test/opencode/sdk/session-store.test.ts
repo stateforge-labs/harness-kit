@@ -134,6 +134,32 @@ describe("what a run writes to the store", () => {
     expect(child.heard.filter((message) => message.type === "go")).toHaveLength(failing - 1);
   });
 
+  test("a cancel leaves the child its chance to keep the session before it is ended", async () => {
+    let signal: AbortSignal | undefined;
+    let endedEarly: boolean | undefined;
+    let waits: () => void = () => {};
+    const working = new Promise<void>((resolve) => (waits = resolve));
+    const child = fakeChild((message, fake) => {
+      if (message.type === "init") fake.say({ type: "ready", tools: [TOOL], session: SESSION });
+      if (message.type === "prompt") waits();
+      if (message.type === "interrupt") {
+        endedEarly = signal?.aborted;
+        [...save([user("msg_1", "go")]), { type: "failed", reason: "interrupted", message: "", error: null } as const].forEach(fake.say);
+      }
+      if (message.type === "close") fake.exit(0);
+    });
+    const launch: typeof child.launch = (request, clock) => ((signal = request.signal), child.launch(request, clock));
+    const store = memory();
+    const run = openCodeSdkEngine({ launch, tools: countingTools().open }).start(runInput({ start: { store } }));
+    const events = collected(run.events);
+    await working;
+    run.cancel();
+    expect(await run.done).toMatchObject({ ok: false, failure: { kind: "cancelled" } });
+    await events;
+    expect(endedEarly).toBe(false);
+    expect(store.entries.map((entry) => entry.uuid)).toEqual(["msg_1", SESSION]);
+  });
+
   test("a cancelled run settles although the store never answers", async () => {
     const clock = fakeClock();
     let called: () => void = () => {};

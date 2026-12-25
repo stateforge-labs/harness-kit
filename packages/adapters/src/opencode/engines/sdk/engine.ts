@@ -101,7 +101,8 @@ async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: Abort
     return fail(tools.failure);
   }
   const launcher = seam.launch ?? launchChild;
-  const launch = () => launcher(request.value, input.clock);
+  const unsignalled = { ...request.value, signal: new AbortController().signal };
+  const launch = () => launcher(unsignalled, input.clock);
   const parts = { input, entry: install.value.entry, tools: offeredTools(tools.value, finishing.value), finishing: finishing.value, restored: restored.value, launch, signal: abort, emit };
   const ran = abort.aborted ? { result: fail(cancelled()), tree: AgentTree.Gone } : await runSession(parts);
   progress.tree = ran.tree;
