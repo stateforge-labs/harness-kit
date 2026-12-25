@@ -1,5 +1,141 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`Step 11c: the built package the declaration entry type surface matches its snapshot 1`] = `
+"// declaration/index.d.ts
+import { type HarnessDeclaration } from "./build.ts";
+export { DECLARATION_VERSION, type HarnessDeclaration } from "./build.ts";
+export { AccountKind, type Account } from "../core/declared.ts";
+export type { ClaudeHarnessOptions } from "../claude/harness-options.ts";
+/** The declarations of the built-in harnesses that have an agent engine. */
+export declare function harnessDeclarations(): readonly HarnessDeclaration[];
+/** The declaration of the harness with this word or alias, or null. */
+export declare function declarationOf(word: string): HarnessDeclaration | null;
+/** The fingerprint of \`harnessDeclarations()\`, to compare two builds of this package. */
+export declare function declarationDigest(): string;
+
+// declaration/build.d.ts
+import type { Account } from "../core/declared.ts";
+import type { JsonObject } from "../core/json.ts";
+import type { DriverFacts } from "../driver/port.ts";
+export declare const DECLARATION_VERSION = 1;
+export declare const HookAbility: {
+    readonly Refuses: "refuses";
+    readonly RunFails: "run-fails";
+};
+/** What one harness with an agent engine can do, as plain data for a wire. */
+export interface HarnessDeclaration {
+    readonly version: typeof DECLARATION_VERSION;
+    readonly harness: {
+        readonly word: string;
+        readonly also: readonly string[];
+        readonly program: string | null;
+    };
+    readonly options: {
+        readonly effort: readonly string[];
+        readonly max_turns: boolean;
+        readonly output_schema: boolean;
+        readonly resume: boolean;
+    };
+    readonly harness_options: JsonObject;
+    readonly accounts: readonly Account[];
+    readonly protocols: readonly string[];
+    readonly abilities: {
+        readonly hooks: {
+            readonly before_tool?: "refuses";
+            readonly stop?: "run-fails";
+        };
+        readonly resume: boolean;
+        readonly usage: boolean;
+        readonly structured_output: boolean;
+    };
+}
+/** The declaration of one driver, or null when it has no agent engine. */
+export declare function declarationFrom(facts: DriverFacts<string>): HarnessDeclaration | null;
+
+// declaration/build.d.ts
+import type { Account } from "../core/declared.ts";
+import type { JsonObject } from "../core/json.ts";
+import type { DriverFacts } from "../driver/port.ts";
+export declare const DECLARATION_VERSION = 1;
+export declare const HookAbility: {
+    readonly Refuses: "refuses";
+    readonly RunFails: "run-fails";
+};
+/** What one harness with an agent engine can do, as plain data for a wire. */
+export interface HarnessDeclaration {
+    readonly version: typeof DECLARATION_VERSION;
+    readonly harness: {
+        readonly word: string;
+        readonly also: readonly string[];
+        readonly program: string | null;
+    };
+    readonly options: {
+        readonly effort: readonly string[];
+        readonly max_turns: boolean;
+        readonly output_schema: boolean;
+        readonly resume: boolean;
+    };
+    readonly harness_options: JsonObject;
+    readonly accounts: readonly Account[];
+    readonly protocols: readonly string[];
+    readonly abilities: {
+        readonly hooks: {
+            readonly before_tool?: "refuses";
+            readonly stop?: "run-fails";
+        };
+        readonly resume: boolean;
+        readonly usage: boolean;
+        readonly structured_output: boolean;
+    };
+}
+/** The declaration of one driver, or null when it has no agent engine. */
+export declare function declarationFrom(facts: DriverFacts<string>): HarnessDeclaration | null;
+
+// core/declared.d.ts
+export declare const AccountKind: {
+    readonly Key: "key";
+    readonly Plan: "plan";
+};
+export type AccountKind = (typeof AccountKind)[keyof typeof AccountKind];
+/** One kind of model account a harness can run on. */
+export interface Account {
+    readonly provider: string;
+    readonly kind: AccountKind;
+}
+/** Who may use a plan account, and with which program. */
+export declare const PlanTerm: {
+    readonly OwnerOnly: "account-owner-only";
+    readonly UnmodifiedProgramOnly: "unmodified-makers-program-only";
+};
+export type PlanTerm = (typeof PlanTerm)[keyof typeof PlanTerm];
+/** The facts of a harness with an agent engine that no capability cell holds. */
+export interface AgentFacts {
+    readonly program: string | null;
+    readonly accounts: readonly Account[];
+    readonly planTerms?: readonly PlanTerm[];
+    readonly protocols: readonly string[];
+}
+
+// claude/harness-options.d.ts
+import { z } from "zod";
+export declare const ClaudeThinking: {
+    readonly Adaptive: "adaptive";
+    readonly Off: "off";
+};
+export type ClaudeThinking = (typeof ClaudeThinking)[keyof typeof ClaudeThinking];
+/** The special options of a Claude agent run. A smaller compaction window is silently ignored by the program, so it is refused. */
+export declare const CLAUDE_HARNESS_OPTIONS: z.ZodObject<{
+    compact_at_tokens: z.ZodOptional<z.ZodInt>;
+    thinking: z.ZodOptional<z.ZodEnum<{
+        adaptive: "adaptive";
+        off: "off";
+    }>>;
+    task_budget_tokens: z.ZodOptional<z.ZodInt>;
+}, z.core.$strict>;
+export type ClaudeHarnessOptions = z.infer<typeof CLAUDE_HARNESS_OPTIONS>;
+"
+`;
+
 exports[`Step 11c: the built package the runtime declaration surface matches its snapshot 1`] = `
 "// runtime/index.d.ts
 import { type HarnessId } from "@stateforge-labs/harness-hooks";
@@ -66,7 +202,7 @@ export interface Runtime<H extends string = HarnessId> extends AsyncDisposable {
     driver(id: string): HarnessDriver | null;
     available(order: readonly H[], io: ProbeIo): Promise<readonly Availability[]>;
     headless<I extends H>(id: I, options: HeadlessOptions<I>): HeadlessHandle<I>;
-    agent<I extends H>(id: I, options: AgentOptions): Result<Agent, RunFailure>;
+    agent(word: H | (string & {}), options: AgentOptions): Result<Agent, RunFailure>;
     credentialFrom<I extends H>(id: I, spec: CredentialSpec): Result<CredentialOf<I>, RunFailure>;
     policyNotice(id: H, mode: string): PolicyNotice | null;
     inspectCredentials(id: H): Promise<Result<CredentialInspection, RunFailure>>;
@@ -86,6 +222,7 @@ import type { z } from "zod";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
+import type { AgentFacts } from "../core/declared.ts";
 import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection, InspectIo } from "../core/inspect.ts";
 import type { ResolvedTools } from "../core/policy.ts";
@@ -159,17 +296,23 @@ export interface PlanNotesInput {
     readonly settings: string;
     readonly injected: readonly string[];
 }
-export interface HarnessDriver<I extends string = HarnessId> {
+/** What a driver says about itself without loading anything that runs it: pure data and schemas. */
+export interface DriverFacts<I extends string = HarnessId> {
     readonly id: I;
+    readonly word?: string;
+    readonly also?: readonly string[];
     readonly profile: Profile;
     readonly capabilities: Capabilities;
-    readonly credentials: CredentialFacet<I>;
-    readonly run: RunFacet<I>;
     readonly hooks?: Readonly<Record<HookPoint, Support>>;
-    planNotes?(input: PlanNotesInput): readonly string[];
     readonly harnessOptions?: {
         readonly schema: z.ZodType;
     };
+    readonly agentFacts?: AgentFacts;
+}
+export interface HarnessDriver<I extends string = HarnessId> extends DriverFacts<I> {
+    readonly credentials: CredentialFacet<I>;
+    readonly run: RunFacet<I>;
+    planNotes?(input: PlanNotesInput): readonly string[];
 }
 
 // driver/ports.d.ts
@@ -887,7 +1030,7 @@ export interface Runtime<H extends string = HarnessId> extends AsyncDisposable {
     driver(id: string): HarnessDriver | null;
     available(order: readonly H[], io: ProbeIo): Promise<readonly Availability[]>;
     headless<I extends H>(id: I, options: HeadlessOptions<I>): HeadlessHandle<I>;
-    agent<I extends H>(id: I, options: AgentOptions): Result<Agent, RunFailure>;
+    agent(word: H | (string & {}), options: AgentOptions): Result<Agent, RunFailure>;
     credentialFrom<I extends H>(id: I, spec: CredentialSpec): Result<CredentialOf<I>, RunFailure>;
     policyNotice(id: H, mode: string): PolicyNotice | null;
     inspectCredentials(id: H): Promise<Result<CredentialInspection, RunFailure>>;
@@ -960,6 +1103,7 @@ import type { z } from "zod";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
+import type { AgentFacts } from "../core/declared.ts";
 import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection, InspectIo } from "../core/inspect.ts";
 import type { ResolvedTools } from "../core/policy.ts";
@@ -1033,17 +1177,23 @@ export interface PlanNotesInput {
     readonly settings: string;
     readonly injected: readonly string[];
 }
-export interface HarnessDriver<I extends string = HarnessId> {
+/** What a driver says about itself without loading anything that runs it: pure data and schemas. */
+export interface DriverFacts<I extends string = HarnessId> {
     readonly id: I;
+    readonly word?: string;
+    readonly also?: readonly string[];
     readonly profile: Profile;
     readonly capabilities: Capabilities;
-    readonly credentials: CredentialFacet<I>;
-    readonly run: RunFacet<I>;
     readonly hooks?: Readonly<Record<HookPoint, Support>>;
-    planNotes?(input: PlanNotesInput): readonly string[];
     readonly harnessOptions?: {
         readonly schema: z.ZodType;
     };
+    readonly agentFacts?: AgentFacts;
+}
+export interface HarnessDriver<I extends string = HarnessId> extends DriverFacts<I> {
+    readonly credentials: CredentialFacet<I>;
+    readonly run: RunFacet<I>;
+    planNotes?(input: PlanNotesInput): readonly string[];
 }
 
 // driver/ports.d.ts
@@ -1127,7 +1277,7 @@ export interface Runtime<H extends string = HarnessId> extends AsyncDisposable {
     driver(id: string): HarnessDriver | null;
     available(order: readonly H[], io: ProbeIo): Promise<readonly Availability[]>;
     headless<I extends H>(id: I, options: HeadlessOptions<I>): HeadlessHandle<I>;
-    agent<I extends H>(id: I, options: AgentOptions): Result<Agent, RunFailure>;
+    agent(word: H | (string & {}), options: AgentOptions): Result<Agent, RunFailure>;
     credentialFrom<I extends H>(id: I, spec: CredentialSpec): Result<CredentialOf<I>, RunFailure>;
     policyNotice(id: H, mode: string): PolicyNotice | null;
     inspectCredentials(id: H): Promise<Result<CredentialInspection, RunFailure>>;
@@ -1191,6 +1341,7 @@ import type { z } from "zod";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
+import type { AgentFacts } from "../core/declared.ts";
 import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection, InspectIo } from "../core/inspect.ts";
 import type { ResolvedTools } from "../core/policy.ts";
@@ -1264,17 +1415,23 @@ export interface PlanNotesInput {
     readonly settings: string;
     readonly injected: readonly string[];
 }
-export interface HarnessDriver<I extends string = HarnessId> {
+/** What a driver says about itself without loading anything that runs it: pure data and schemas. */
+export interface DriverFacts<I extends string = HarnessId> {
     readonly id: I;
+    readonly word?: string;
+    readonly also?: readonly string[];
     readonly profile: Profile;
     readonly capabilities: Capabilities;
-    readonly credentials: CredentialFacet<I>;
-    readonly run: RunFacet<I>;
     readonly hooks?: Readonly<Record<HookPoint, Support>>;
-    planNotes?(input: PlanNotesInput): readonly string[];
     readonly harnessOptions?: {
         readonly schema: z.ZodType;
     };
+    readonly agentFacts?: AgentFacts;
+}
+export interface HarnessDriver<I extends string = HarnessId> extends DriverFacts<I> {
+    readonly credentials: CredentialFacet<I>;
+    readonly run: RunFacet<I>;
+    planNotes?(input: PlanNotesInput): readonly string[];
 }
 "
 `;

@@ -1,0 +1,34 @@
+import { AccountKind, PlanTerm } from "../core/declared.ts";
+import { deepFreeze } from "../core/profile.ts";
+import type { DriverFacts } from "../driver/port.ts";
+import { CLAUDE_CAPABILITIES } from "./capabilities.ts";
+import { CLAUDE_HARNESS_OPTIONS } from "./harness-options.ts";
+import { CLAUDE_HOOK_SUPPORT } from "./hook-support.ts";
+import { CLAUDE_AGENT_WORD, CLAUDE_ID } from "./id.ts";
+import { CLAUDE_PROFILE } from "./profile.ts";
+import { CLAUDE_SDK_VERSION } from "./sdk-version.ts";
+
+const PROVIDER = "anthropic";
+const PROTOCOL = "anthropic-messages";
+
+/** Everything the Claude driver says about itself without loading what runs it. The schema stays unfrozen: zod writes into it. */
+export const CLAUDE_FACTS: DriverFacts<"claude"> = Object.freeze({
+  ...deepFreeze({
+    id: CLAUDE_ID,
+    word: CLAUDE_AGENT_WORD,
+    also: [CLAUDE_ID],
+    profile: CLAUDE_PROFILE,
+    capabilities: CLAUDE_CAPABILITIES,
+    hooks: CLAUDE_HOOK_SUPPORT,
+    agentFacts: {
+      program: CLAUDE_SDK_VERSION,
+      accounts: [
+        { provider: PROVIDER, kind: AccountKind.Key },
+        { provider: PROVIDER, kind: AccountKind.Plan },
+      ],
+      planTerms: [PlanTerm.OwnerOnly, PlanTerm.UnmodifiedProgramOnly],
+      protocols: [PROTOCOL],
+    },
+  }),
+  harnessOptions: Object.freeze({ schema: CLAUDE_HARNESS_OPTIONS }),
+});

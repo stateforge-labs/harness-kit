@@ -1,0 +1,98 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { CLAUDE_DRIVER } from "../../src/claude/driver.ts";
+import { PlanTerm } from "../../src/core/declared.ts";
+import { declarationDigest, declarationOf, harnessDeclarations } from "../../src/declaration/index.ts";
+import { canonicalDigest } from "../../src/declaration/digest.ts";
+import { builtinDrivers } from "../../src/drivers.ts";
+import { reachable } from "../support/module-graph.ts";
+
+const pkg = join(import.meta.dir, "..", "..");
+const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as { peerDependencies: Record<string, string> };
+
+const CLAUDE = {
+  version: 1,
+  harness: { word: "claude-agent-sdk", also: ["claude"], program: "0.3.345" },
+  options: { effort: ["low", "medium", "high", "xhigh", "max"], max_turns: true, output_schema: true, resume: true },
+  harness_options: {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties: {
+      compact_at_tokens: { type: "integer", minimum: 100000, maximum: Number.MAX_SAFE_INTEGER },
+      thinking: { type: "string", enum: ["adaptive", "off"] },
+      task_budget_tokens: { type: "integer", exclusiveMinimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    },
+    additionalProperties: false,
+  },
+  accounts: [
+    { provider: "anthropic", kind: "key" },
+    { provider: "anthropic", kind: "plan" },
+  ],
+  protocols: ["anthropic-messages"],
+  abilities: { hooks: { before_tool: "refuses", stop: "run-fails" }, resume: true, usage: true, structured_output: true },
+};
+
+describe("the declaration", () => {
+  test("lists Claude, the one harness with an agent engine", () => {
+    expect(harnessDeclarations()).toEqual([CLAUDE] as never);
+  });
+
+  test("names the version of the maker's package that the manifest pins", () => {
+    expect(harnessDeclarations()[0]?.harness.program).toBe(manifest.peerDependencies["@anthropic-ai/claude-agent-sdk"] as string);
+  });
+
+  test("has one declaration for each built-in driver with an agent engine, under the words of that driver", () => {
+    const withEngine = Object.values(builtinDrivers()).filter((driver) => driver.run.agent !== undefined);
+    expect(harnessDeclarations().map(({ harness }) => [harness.word, harness.also])).toEqual(withEngine.map((driver) => [driver.word, driver.also]) as never);
+  });
+
+  test("is found by its word and by its alias, and by nothing else", () => {
+    expect(declarationOf("claude-agent-sdk")).toBe(harnessDeclarations()[0] ?? null);
+    expect(declarationOf("claude")).toBe(harnessDeclarations()[0] ?? null);
+    for (const word of ["codex", "opencode", "Claude", "", "__proto__", "constructor"]) {
+      expect(declarationOf(word)).toBeNull();
+    }
+  });
+
+  test("cannot be changed by a reader", () => {
+    const [declaration] = harnessDeclarations();
+    expect(() => (declaration?.protocols as string[]).push("other")).toThrow();
+    expect(Object.isFrozen(declaration?.harness_options)).toBe(true);
+  });
+
+  test("goes over a wire unchanged, with snake_case names", () => {
+    expect(JSON.parse(JSON.stringify(harnessDeclarations()))).toEqual(harnessDeclarations() as never);
+  });
+
+  test("the digest is the sha256 of the JSON with sorted members and no white space", () => {
+    const written = '[{"a":1,"b":[{"c":2,"d":3}]}]';
+    expect(canonicalDigest([{ b: [{ d: 3, c: 2 }], a: 1 }])).toBe(createHash("sha256").update(written).digest("hex"));
+    expect(declarationDigest()).toBe(canonicalDigest([CLAUDE]));
+    expect(declarationDigest()).not.toBe(canonicalDigest([{ ...CLAUDE, protocols: [] }]));
+  });
+
+  test("the plan account comes with its two terms on the driver, which the wire form does not carry", () => {
+    expect(CLAUDE_DRIVER.agentFacts?.planTerms).toEqual([PlanTerm.OwnerOnly, PlanTerm.UnmodifiedProgramOnly]);
+    for (const driver of [builtinDrivers().codex, builtinDrivers().opencode]) {
+      expect(driver.agentFacts).toBeUndefined();
+    }
+  });
+});
+
+const LOADABLE = new Set(["zod", "node:buffer", "node:crypto", "node:os", "node:path"]);
+const RUNS_SOMETHING = ["engine/", "driver/", "runtime/", "claude/engines/", "claude/hooks/", "codex/engines/", "opencode/engines/", "drivers.ts"];
+
+describe("loading the declaration loads nothing that runs", () => {
+  const { files, bare } = reachable(["declaration/index.ts"], { loadedOnly: true });
+
+  test("no maker's package, no child process and no package that would bring one", () => {
+    expect(files.has("claude/facts.ts")).toBe(true);
+    expect([...bare].filter((spec) => !LOADABLE.has(spec))).toEqual([]);
+  });
+
+  test("no engine, driver or hook wiring", () => {
+    expect([...files].filter((file) => RUNS_SOMETHING.some((part) => file.startsWith(part)))).toEqual([]);
+  });
+});

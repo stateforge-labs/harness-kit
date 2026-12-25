@@ -4,10 +4,11 @@ import type { RunEvent, RunRequest } from "../core/run.ts";
 import type { RunFailure } from "../core/failure.ts";
 import { buildRuntime, type Runtime } from "../driver/create-runtime.ts";
 import { captureThrow } from "../driver/execute.ts";
-import { driversFailure } from "../driver/finish.ts";
+import { driversFailure, sharedWordFailure } from "../driver/finish.ts";
 import type { HeadlessHandle } from "../driver/handle.ts";
 import type { Drivers } from "../driver/port.ts";
 import type { RuntimeConfig } from "../driver/ports.ts";
+import { sharedWord } from "../driver/words.ts";
 import { builtinDrivers } from "../drivers.ts";
 
 export { Harness, type HarnessId } from "@stateforge-labs/harness-hooks";
@@ -101,8 +102,8 @@ function snapshotDrivers<H extends string>(drivers: Drivers<H>): Drivers<H> {
   return Object.freeze(Object.fromEntries(entries)) as unknown as Drivers<H>;
 }
 
-function refusedHandle<I extends string>(id: I): HeadlessHandle<I> {
-  const refused = (): RunFailure => driversFailure();
+function refusedHandle<I extends string>(id: I, failure: RunFailure): HeadlessHandle<I> {
+  const refused = (): RunFailure => ({ ...failure });
   async function* stream(_request: RunRequest): AsyncGenerator<RunEvent> {
     yield { kind: "finished", result: fail(refused()) };
   }
@@ -114,15 +115,21 @@ function refusedHandle<I extends string>(id: I): HeadlessHandle<I> {
   };
 }
 
-function refusedRuntime<H extends string>(): Runtime<H> {
+function refusedRuntime<H extends string>(failure: RunFailure): Runtime<H> {
   const base = buildRuntime<H>(Object.freeze({}) as Drivers<H>, {});
-  return Object.assign(Object.create(base) as Runtime<H>, { headless: <I extends H>(id: I) => refusedHandle<I>(id), agent: () => fail(driversFailure()) });
+  return Object.assign(Object.create(base) as Runtime<H>, { headless: <I extends H>(id: I) => refusedHandle<I>(id, failure), agent: () => fail({ ...failure }) });
+}
+
+function runtimeOver(config: RuntimeConfig | undefined): Runtime<HarnessId> {
+  const drivers: Drivers<HarnessId> = snapshotDrivers(config?.drivers ?? builtinDrivers());
+  const shared = sharedWord(drivers);
+  return shared === null ? buildRuntime(drivers, config ?? {}) : refusedRuntime<HarnessId>(sharedWordFailure(shared));
 }
 
 /** Creates a runtime over the three built-in harnesses. */
 export function createRuntime(config?: RuntimeConfig & { readonly drivers?: undefined }): Runtime<HarnessId>;
 export function createRuntime<H extends string>(config: RuntimeConfig<H> & { readonly drivers: Drivers<H> }): Runtime<H>;
 export function createRuntime(config?: RuntimeConfig): Runtime<HarnessId> {
-  const built = captureThrow((): Runtime<HarnessId> => buildRuntime(snapshotDrivers(config?.drivers ?? builtinDrivers()), config ?? {}));
-  return built.ok ? built.value : refusedRuntime<HarnessId>();
+  const built = captureThrow((): Runtime<HarnessId> => runtimeOver(config));
+  return built.ok ? built.value : refusedRuntime<HarnessId>(driversFailure());
 }

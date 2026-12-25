@@ -56,3 +56,7 @@ export function credentialEvidence(plan: CredentialPlan, scrubbed: readonly stri
     acknowledgement: plan.acknowledgement,
   };
 }
+
+export function sharedWordFailure(word: string): RunFailure {
+  return { kind: "invalid-config", message: `${HandleMessage.SharedWord}: ${word}`, field: ConfigField.Drivers };
+}

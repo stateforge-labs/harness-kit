@@ -62,6 +62,11 @@
       "types": "./dist/src/runtime/index.d.ts",
       "default": "./dist/src/runtime/index.js"
     },
+    "./declaration": {
+      "stateforge-source": "./src/declaration/index.ts",
+      "types": "./dist/src/declaration/index.d.ts",
+      "default": "./dist/src/declaration/index.js"
+    },
     "./engine": {
       "stateforge-source": "./src/engine/index.ts",
       "types": "./dist/src/engine/index.d.ts",

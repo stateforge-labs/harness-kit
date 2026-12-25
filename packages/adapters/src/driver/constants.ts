@@ -178,6 +178,7 @@ export const HandleMessage = {
   EnvPathMissing: "a closed environment needs PATH in set",
   ModeNotAllowed: "the runtime does not allow this credential mode",
   DriversThrew: "the driver table could not be read",
+  SharedWord: "two drivers answer to the same word",
   ScratchFailed: "a run directory could not be created",
   NoResult: "the run ended without a result",
   HelpUnavailable: "the harness help output could not be read",

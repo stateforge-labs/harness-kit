@@ -47,7 +47,8 @@ export function edgesOf(rel: string): Edge[] {
   }));
 }
 
-export function reachable(entries: readonly string[]): { readonly files: Set<string>; readonly bare: Set<string> } {
+/** What the entries reach. With `loadedOnly`, imports that exist only for the type checker are not followed. */
+export function reachable(entries: readonly string[], { loadedOnly = false } = {}): { readonly files: Set<string>; readonly bare: Set<string> } {
   const files = new Set<string>();
   const bare = new Set<string>();
   const queue = [...entries];
@@ -55,7 +56,7 @@ export function reachable(entries: readonly string[]): { readonly files: Set<str
     const rel = queue.shift()!;
     if (files.has(rel)) continue;
     files.add(rel);
-    for (const edge of edgesOf(rel)) {
+    for (const edge of edgesOf(rel).filter((found) => !(loadedOnly && found.typeOnly))) {
       if (edge.to === null) bare.add(edge.spec);
       else queue.push(edge.to);
     }

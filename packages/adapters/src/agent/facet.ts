@@ -5,6 +5,7 @@ import { captureThrow, guardSync, settle } from "../driver/execute.ts";
 import { abortedFailure, closedFailure, unknownFailure } from "../driver/finish.ts";
 import type { Drivers, HarnessDriver } from "../driver/port.ts";
 import { lookupDriver } from "../driver/runtime-ops.ts";
+import { driverKeyOf } from "../driver/words.ts";
 import { AbortReason, AgentEventKind, AgentTree, AgentLabel, AgentMessage, RECOVERY_RUN_SUFFIX, SESSION_NOT_FOUND } from "./constants.ts";
 import type { AgentEngineImpl, AgentEngineRun, AgentRunInput } from "./engine.ts";
 import { channel, drain, internalFailure, merge, newSeen, observe, scrub } from "./fold.ts";
@@ -205,17 +206,22 @@ export function agentOf<H extends string>(
   ctx: RuntimeContext,
   drivers: Drivers<H>,
   engines: Readonly<Record<string, AgentEngineImpl<string> | undefined>> | undefined,
-  id: string,
+  word: string,
   options: AgentOptions,
 ): Result<Agent, RunFailure> {
   if (ctx.state.closed) {
     return fail(closedFailure());
   }
-  const driver = lookupDriver(drivers, id) as unknown as HarnessDriver<string> | null;
-  if (driver === null) {
-    return fail(unknownFailure(id));
+  const found = guardSync(AgentLabel.Facet, () => ok(driverKeyOf(drivers, word)));
+  if (!found.ok) {
+    return fail(found.failure);
   }
-  const injected = engines !== undefined && Object.hasOwn(engines, id) ? engines[id] : undefined;
+  const key = found.value;
+  const driver = key === null ? null : (lookupDriver(drivers, key) as unknown as HarnessDriver<string> | null);
+  if (key === null || driver === null) {
+    return fail(unknownFailure(word));
+  }
+  const injected = engines !== undefined && Object.hasOwn(engines, key) ? engines[key] : undefined;
   const prepared = guardSync(AgentLabel.Facet, () => prepareAgent({ driver, engine: injected ?? driver.run.agent, options, allowedModes: ctx.allowedModes }));
   if (!prepared.ok) {
     return fail(prepared.failure);

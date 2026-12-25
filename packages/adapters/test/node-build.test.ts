@@ -3,13 +3,14 @@ import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bunImportScript, importProbeScript, processGroupScript, TRAPPED_MODULES } from "./support/node-probes.ts";
+import { declarationDigest } from "../src/declaration/index.ts";
 
 const pkg = join(import.meta.dir, "..");
 const NAME = "@stateforge-labs/harness-adapters";
-const SUBPATHS = ["", "/claude", "/codex", "/opencode", "/opencode/store", "/tui", "/runtime", "/engine", "/testing", "/jsonl", "/text", "/telemetry"];
+const SUBPATHS = ["", "/claude", "/codex", "/opencode", "/opencode/store", "/tui", "/runtime", "/declaration", "/engine", "/testing", "/jsonl", "/text", "/telemetry"];
 const SDK_PACKAGES = ["@anthropic-ai", "@openai/codex", "@opencode-ai"];
 const SCRIPT = `
-const out = { resolved: {}, loaded: {}, env: null };
+const out = { resolved: {}, loaded: {}, env: null, digest: null };
 for (const sub of ${JSON.stringify(SUBPATHS)}) {
   const name = "${NAME}" + sub;
   out.resolved[name] = import.meta.resolve(name);
@@ -17,6 +18,7 @@ for (const sub of ${JSON.stringify(SUBPATHS)}) {
 }
 const root = await import("${NAME}");
 out.env = root.adapterEnv({ HOME: "/h/u" });
+out.digest = (await import("${NAME}/declaration")).declarationDigest();
 console.log(JSON.stringify(out));
 `;
 
@@ -27,6 +29,7 @@ let env: { home: string; xdgDataHome: string; xdgCacheHome: string; codexHome: s
 let packedFiles: string[];
 let packedSize: number;
 let packedUnpackedSize: number;
+let digest: string;
 
 function consumerEnv(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -80,10 +83,11 @@ beforeAll(async () => {
   await writeFile(join(consumer, "resolve.mjs"), SCRIPT);
   const run = await runNode(["resolve.mjs"], consumer);
   if (run.code !== 0) throw new Error(`node failed:\n${run.stderr}`);
-  const parsed = JSON.parse(run.stdout) as { resolved: Record<string, string>; loaded: Record<string, boolean>; env: typeof env };
+  const parsed = JSON.parse(run.stdout) as { resolved: Record<string, string>; loaded: Record<string, boolean>; env: typeof env; digest: string };
   resolved = parsed.resolved;
   loaded = parsed.loaded;
   env = parsed.env;
+  digest = parsed.digest;
 
   const pack = Bun.spawn(["npm", "pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: pkg, stdout: "pipe", stderr: "pipe", env: consumerEnv() });
   const packOut = await new Response(pack.stdout).text();
@@ -210,6 +214,14 @@ describe("Step 11c: the built package", () => {
   test("package.json declares sideEffects false", async () => {
     const manifest = JSON.parse(await readFile(join(pkg, "package.json"), "utf8")) as { sideEffects: unknown };
     expect(manifest.sideEffects).toBe(false);
+  });
+
+  test("the built declaration under Node has the digest of the sources", () => {
+    expect(digest).toBe(declarationDigest());
+  });
+
+  test("the declaration entry type surface matches its snapshot", async () => {
+    expect(await concatenatedDeclarations("declaration/index.d.ts")).toMatchSnapshot();
   });
 
   test("the runtime declaration surface matches its snapshot", async () => {

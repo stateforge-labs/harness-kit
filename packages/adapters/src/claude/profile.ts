@@ -1,7 +1,7 @@
-import { Harness } from "@stateforge-labs/harness-hooks";
 import { EvidenceKind, measured, unmeasured, type EvidenceRef } from "../core/evidence.ts";
 import { deepFreeze, type Profile } from "../core/profile.ts";
 import { LINUX_ARGV_EVIDENCE, LINUX_MAX_ARG_BYTES, LINUX_MAX_ARGV_BYTES } from "../core/limits.ts";
+import { CLAUDE_ID } from "./id.ts";
 import { CLAUDE_BINARY, CLAUDE_NESTED_ENV } from "./launch.ts";
 import { ClaudeCli, ClaudeQuietEnv } from "./constants.ts";
 
@@ -14,7 +14,7 @@ const ENV_VARS_DOC = "https://code.claude.com/docs/en/env-vars";
 const HELP: EvidenceRef = { kind: EvidenceKind.Capture, ref: "fixtures/claude/headless/help.txt", harnessVersion: CLAUDE_VERSION, capturedAt: CAPTURED_AT };
 
 export const CLAUDE_PROFILE: Profile = deepFreeze({
-  id: Harness.Claude,
+  id: CLAUDE_ID,
   binary: CLAUDE_BINARY,
   nestedEnv: measured([...CLAUDE_NESTED_ENV], { kind: EvidenceKind.Shipped, ref: "src/claude/launch.ts", harnessVersion: null, capturedAt: CAPTURED_AT }),
   model: { syntax: measured("alias or full model id", HELP) },

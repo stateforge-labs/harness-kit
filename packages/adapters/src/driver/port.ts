@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
+import type { AgentFacts } from "../core/declared.ts";
 import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection, InspectIo } from "../core/inspect.ts";
 import type { ResolvedTools } from "../core/policy.ts";
@@ -102,13 +103,20 @@ export interface PlanNotesInput {
   readonly injected: readonly string[];
 }
 
-export interface HarnessDriver<I extends string = HarnessId> {
+/** What a driver says about itself without loading anything that runs it: pure data and schemas. */
+export interface DriverFacts<I extends string = HarnessId> {
   readonly id: I;
+  readonly word?: string;
+  readonly also?: readonly string[];
   readonly profile: Profile;
   readonly capabilities: Capabilities;
+  readonly hooks?: Readonly<Record<HookPoint, Support>>;
+  readonly harnessOptions?: { readonly schema: z.ZodType };
+  readonly agentFacts?: AgentFacts;
+}
+
+export interface HarnessDriver<I extends string = HarnessId> extends DriverFacts<I> {
   readonly credentials: CredentialFacet<I>;
   readonly run: RunFacet<I>;
-  readonly hooks?: Readonly<Record<HookPoint, Support>>;
   planNotes?(input: PlanNotesInput): readonly string[];
-  readonly harnessOptions?: { readonly schema: z.ZodType };
 }

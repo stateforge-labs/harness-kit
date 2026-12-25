@@ -34,6 +34,11 @@ describe("public export keys", () => {
     expect(keys).toEqual(["RESOURCE_ATTRIBUTES_ENV", "mergeResourceAttributes", "serializeJobAttribute", "withJobAttribute"]);
   });
 
+  test("the declaration entry exports exactly the declaration functions and constants", async () => {
+    const keys = Object.keys(await import(src("declaration/index.ts"))).sort();
+    expect(keys).toEqual(["AccountKind", "DECLARATION_VERSION", "declarationDigest", "declarationOf", "harnessDeclarations"]);
+  });
+
   test("the testing entry exports exactly the fake helpers", async () => {
     const keys = Object.keys(await import(src("testing/index.ts"))).sort();
     expect(keys).toEqual([

@@ -1,4 +1,6 @@
-export const CLAUDE_SDK_VERSION = "0.3.345";
+import { CLAUDE_SDK_VERSION } from "../sdk-version.ts";
+
+export { CLAUDE_SDK_VERSION };
 
 export const SdkRuntime = { Node: "node", Bun: "bun" } as const;
 export type SdkRuntime = (typeof SdkRuntime)[keyof typeof SdkRuntime];
