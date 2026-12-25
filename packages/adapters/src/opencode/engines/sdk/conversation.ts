@@ -1,4 +1,5 @@
 import { HookPoint } from "../../../agent/constants.ts";
+import { maxTurnsReached, noStructuredOutput } from "../../../agent/ends.ts";
 import type { AgentRunInput } from "../../../agent/engine.ts";
 import type { AgentEvent, AgentOutput } from "../../../agent/types.ts";
 import { UnavailableReason, type RunFailure } from "../../../core/failure.ts";
@@ -8,12 +9,14 @@ import { fail, ok, type Result } from "../../../core/result.ts";
 import { LINE_LIMIT, Message, Part } from "./constants.ts";
 import { decoder } from "./decode.ts";
 import { cancelled, exited, failureOf, unavailable, unparsable } from "./failures.ts";
+import type { FinishingTool } from "./output-tool.ts";
 import { RunMessage, RunTiming } from "./parent-constants.ts";
 import { encodeLine } from "./parent-protocol.ts";
 import type { AnswerPart, ChildMessage, ToolCallMessage } from "./protocol.ts";
 import { labelled, type Gate, type RunHooks, type StopVerdict } from "./run-hooks.ts";
 import type { ChildSession } from "./session.ts";
 import type { RunToolHost, ToolAnswer } from "./tool-host.ts";
+import { turnCounter } from "./turns.ts";
 
 /** What can happen to a run, one at a time. */
 export type Happening =
@@ -43,6 +46,7 @@ export interface ConversationParts {
   readonly session: ChildSession;
   readonly tools: RunToolHost;
   readonly hooks: (sessionId: string) => RunHooks | null;
+  readonly finishing: FinishingTool | null;
   readonly calls: AbortSignal;
   emit(event: AgentEvent): void;
   push(happening: Happening): void;
@@ -56,7 +60,8 @@ const NO_GATE: Gate = { refused: null, context: null };
 
 /** The state of one talk: waiting for ready, then running, then over. */
 export function conversation(parts: ConversationParts): Conversation {
-  const { input, session, tools } = parts;
+  const { input, session, tools, finishing } = parts;
+  const turns = turnCounter(input.start.maxTurns);
   const own = new Set(tools.tools.map((tool) => tool.name));
   const read = decoder({ redact: input.redact, runTools: tools.runTools, own });
   let ready = false;
@@ -107,6 +112,24 @@ export function conversation(parts: ConversationParts): Conversation {
     work.then(parts.push, () => parts.push({ kind: "faulted" }));
   };
 
+  const finish = (call: ToolCallMessage, finishingOf: FinishingTool): void => {
+    const given = finishingOf.answer(call.input);
+    session.send(lineOf(call.ask, { ok: given.ok, content: [{ type: Part.Text, text: given.text }] }));
+  };
+
+  const completed = (): Ending => {
+    const output = finishing?.output();
+    if (finishing !== null && output === undefined) {
+      return settled(fail(noStructuredOutput()));
+    }
+    if (output !== undefined) {
+      parts.emit({ kind: "output", value: output });
+    }
+    return settled(ok({ ...read.output(), output: output ?? null }));
+  };
+
+  const outOfTurns = (): Ending => settled(fail(maxTurnsReached(turns.count())));
+
   const prompt = (text: string): void => {
     busy = true;
     session.send(encodeLine({ type: Message.Prompt, text }));
@@ -143,8 +166,11 @@ export function conversation(parts: ConversationParts): Conversation {
     if (aborted) {
       return settled(fail(cancelled()));
     }
+    if (turns.over() && finishing?.output() === undefined) {
+      return outOfTurns();
+    }
     if (hooks === null) {
-      return settled(ok(read.output()));
+      return completed();
     }
     later(hooks.stop().then((verdict) => ({ kind: "stopped", verdict })));
     return null;
@@ -155,15 +181,19 @@ export function conversation(parts: ConversationParts): Conversation {
       return settled(fail({ kind: "hook-broken", message: RunMessage.StopHookBroken, point: HookPoint.Stop }));
     }
     if (verdict.next === null) {
-      return settled(ok(read.output()));
+      return completed();
     }
+    if (turns.spent()) {
+      return outOfTurns();
+    }
+    finishing?.reopen();
     prompt(verdict.next);
     return null;
   };
 
   const said = (message: ChildMessage): Ending | null => {
     if (message.type === Message.Failed) {
-      return settled(fail(aborted ? cancelled() : failureOf(message, input.redact)));
+      return settled(fail(aborted ? cancelled() : failureOf(message, input.redact, input.clock.now())));
     }
     if (message.type === Message.Ready) {
       return offered(message.tools, message.session);
@@ -184,13 +214,23 @@ export function conversation(parts: ConversationParts): Conversation {
       running.get(message.ask)?.abort();
       return null;
     }
-    if (!own.has(message.name)) {
-      return broken(unparsable(RunMessage.ForeignCall));
-    }
     if (!busy) {
       return broken(unparsable(RunMessage.OutOfPlace));
     }
-    if (!aborted) {
+    if (message.type === Message.Request) {
+      const send = !aborted && finishing?.done() !== true && turns.allow(message.retry);
+      session.send(encodeLine({ type: Message.Go, ask: message.ask, send }));
+      return null;
+    }
+    if (!own.has(message.name)) {
+      return broken(unparsable(RunMessage.ForeignCall));
+    }
+    if (aborted) {
+      return null;
+    }
+    if (finishing !== null && message.name === finishing.tool.name) {
+      finish(message, finishing);
+    } else {
       answer(message).then(undefined, () => undefined);
     }
     return null;

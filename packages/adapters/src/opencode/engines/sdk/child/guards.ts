@@ -1,6 +1,6 @@
-import { ChildMessage, NEEDED_PLUGINS, PluginState, PLUGINS_OFF, Rule } from "../constants.ts";
+import { ChildMessage, NEEDED_PLUGINS, PluginState, PLUGINS_OFF, Rule, RequestKind, Retry } from "../constants.ts";
 import type { ChildTool, InitMessage } from "../protocol.ts";
-import type { ContextEvent, ExecutionEvent, LibraryTool, PermissionRule, RequestEvent, ToolContext, ToolDraft, ToolOutcome } from "./library.ts";
+import type { ContextEvent, ExecutionEvent, LibraryTool, PermissionRule, RequestEvent, RetryEvent, ToolContext, ToolDraft, ToolOutcome } from "./library.ts";
 import { localEnd } from "./local-answer.ts";
 import { requestProblem } from "./request-check.ts";
 
@@ -21,7 +21,8 @@ export interface Guards {
   guardExecution(own: ReadonlySet<string>): (event: ExecutionEvent) => void;
   cleanContext(own: ReadonlySet<string>, instructions: string): (event: ContextEvent) => void;
   cleanCompaction(instructions: string): (event: ContextEvent) => void;
-  guardRequest(own: ReadonlySet<string>, instructions: string, onForeign: (what: string) => void): (event: RequestEvent) => Promise<void>;
+  guardRequest(own: ReadonlySet<string>, instructions: string, onForeign: (what: string) => void, mayGo: () => Promise<boolean>): (event: RequestEvent) => Promise<void>;
+  limitRetries(onRetry: () => void): (event: RetryEvent) => void;
   verifyReady(view: StartView, init: InitMessage): string | null;
 }
 
@@ -65,12 +66,29 @@ function cleanCompaction(instructions: string): (event: ContextEvent) => void {
   return cleanContext(new Set(), instructions);
 }
 
-function guardRequest(own: ReadonlySet<string>, instructions: string, onForeign: (what: string) => void): (event: RequestEvent) => Promise<void> {
+function guardRequest(own: ReadonlySet<string>, instructions: string, onForeign: (what: string) => void, mayGo: () => Promise<boolean>): (event: RequestEvent) => Promise<void> {
   return async (event) => {
     const problem = await requestProblem(event.kind, event.request, own, instructions);
     if (problem !== null) {
       event.response = localEnd();
       onForeign(problem);
+    } else if (event.kind === RequestKind.Primary && !(await mayGo())) {
+      event.response = localEnd();
+    }
+  };
+}
+
+function limitRetries(onRetry: () => void): (event: RetryEvent) => void {
+  return (event) => {
+    const { decision } = event;
+    if (!decision.retry) {
+      return;
+    }
+    const wait = Math.max(decision.delay ?? 0, event.error.retryAfterMs ?? 0);
+    if (event.attempt > Retry.Max + 1 || wait > Retry.MaxDelayMs) {
+      event.decision = { retry: false };
+    } else {
+      onRetry();
     }
   };
 }
@@ -107,5 +125,6 @@ export const GUARDS: Guards = Object.freeze({
   cleanContext,
   cleanCompaction,
   guardRequest,
+  limitRetries,
   verifyReady,
 });

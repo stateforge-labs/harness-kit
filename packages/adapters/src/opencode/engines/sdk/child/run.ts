@@ -6,6 +6,7 @@ import { asks } from "./asks.ts";
 import { readParentLine } from "./check.ts";
 import type { Guards, RunTool } from "./guards.ts";
 import { startHost, type Host, type HostLink } from "./host.ts";
+import { turnGate } from "./turn-gate.ts";
 
 /** The three ends of the child process, so that nothing here touches the process itself. */
 export interface ChildIo {
@@ -60,7 +61,10 @@ export function runChild(io: ChildIo, guards: Guards): void {
     leave(EXIT_BROKEN);
   };
 
+  const gate = turnGate((ask, retry) => send({ type: Message.Request, ask, retry }));
+
   const runTool: RunTool = (tool, input, context) => {
+    gate.ran();
     const tell = (ask: number): void => send({ type: Message.ToolCall, ask, name: tool.name, callId: context.id, input: (input ?? null) as JsonValue });
     const give = (ask: number): void => send({ type: Message.CancelCall, ask });
     return pending.wait(context.signal, tell, give);
@@ -68,6 +72,8 @@ export function runChild(io: ChildIo, guards: Guards): void {
 
   const link: HostLink = {
     runTool,
+    mayGo: () => gate.mayGo(),
+    retrying: () => gate.retrying(),
     event: (event, data) => {
       if (!over) {
         send({ type: Message.Event, event, data: data as JsonObject });
@@ -101,6 +107,8 @@ export function runChild(io: ChildIo, guards: Guards): void {
     } else if (message.type === Message.Prompt && host !== null && !busy && !over) {
       busy = true;
       host.prompt(message.text).then(undefined, (error: unknown) => failed(FailedReason.Execution, messageOf(error), null));
+    } else if (message.type === Message.Go) {
+      gate.answer(message.ask, message.send);
     } else if (message.type === Message.Answer) {
       pending.answer(message);
     } else if (message.type === Message.Interrupt) {

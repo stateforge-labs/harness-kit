@@ -1,4 +1,5 @@
 import { Harness } from "@stateforge-labs/harness-hooks";
+import { noStructuredOutput } from "../../agent/ends.ts";
 import type { AgentEngineImpl, AgentEngineRun, AgentEnd, AgentRunInput } from "../../agent/engine.ts";
 import { AgentTree, HookPoint } from "../../agent/constants.ts";
 import type { AgentEvent, HookTarget } from "../../agent/types.ts";
@@ -303,7 +304,7 @@ async function execute(seam: ClaudeSdkSeam, input: AgentRunInput, abort: AbortCo
       return fail(final.failure);
     }
     if (input.start.outputSchema !== undefined && final.output === null) {
-      return fail({ kind: "no-output", message: SdkMessage.NoStructured });
+      return fail(noStructuredOutput());
     }
     if (stopBroken) {
       return fail(stopHookBroken());

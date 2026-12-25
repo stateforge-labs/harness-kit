@@ -8,6 +8,16 @@ export type AgentTree = (typeof AgentTree)[keyof typeof AgentTree];
 export const HookPoint = { PreTool: "pre-tool", PostTool: "post-tool", Stop: "stop", SessionStart: "session-start", PromptSubmit: "prompt-submit" } as const;
 export type HookPoint = (typeof HookPoint)[keyof typeof HookPoint];
 
+/** What every engine says for the ends that have the same name everywhere. */
+export const EndMessage = {
+  MaxTurns: "the agent run stopped at the turn limit",
+  AuthRejected: "the agent run was rejected as unauthorised",
+  NoStructured: "the agent run produced no structured output",
+  NoCredit: "the model account has no credit",
+  LimitReached: "the model account reached a limit",
+  Overloaded: "the model API is overloaded",
+} as const;
+
 /** The reason of every refusal made because the hooks broke. It never carries the text of the error. */
 export const HOOK_BROKEN = "hook-broken";
 

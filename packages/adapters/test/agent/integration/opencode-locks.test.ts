@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findOpenCode } from "../../../src/opencode/engines/sdk/install.ts";
@@ -30,6 +32,7 @@ interface Setup {
   readonly calls?: string;
   readonly open?: readonly string[];
   readonly scripts?: readonly (readonly unknown[])[];
+  readonly baseUrl?: string;
 }
 
 async function started(setup: Setup = {}) {
@@ -49,6 +52,7 @@ async function started(setup: Setup = {}) {
   let woken: () => void = () => {};
   const hear = (message: Said): void => {
     said.push(message);
+    if (message.type === "request") say({ type: "go", ask: message.ask, send: true });
     woken();
   };
   const read = lineReader(1 << 24, (line) => hear(readChildLine(line) ?? { type: "failed", reason: "protocol", message: line, error: null }), () => {});
@@ -65,7 +69,7 @@ async function started(setup: Setup = {}) {
     return first(...types) as Said;
   };
   const say = (message: ParentMessage): void => void child.stdin.write(encodeLine(message));
-  say({ type: "init", entry: found.value.entry, key, baseUrl: childBaseUrl(api.baseUrl), model: "stand-in-model", instructions: INSTRUCTIONS, tools: [{ name: TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }], cwd: dirs.cwd, configDir: dirs.configDir });
+  say({ type: "init", entry: found.value.entry, key, baseUrl: childBaseUrl(setup.baseUrl ?? api.baseUrl), model: "stand-in-model", instructions: INSTRUCTIONS, tools: [{ name: TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }], cwd: dirs.cwd, configDir: dirs.configDir });
   const stop = async (): Promise<void> => {
     child.kill("SIGKILL");
     await api.close();
@@ -191,6 +195,28 @@ describe.skipIf(!HAS_OPENCODE)("the locks of the child in the real OpenCode libr
     await turn(run, tooLong);
     expect(run.first("failed")).toMatchObject({ reason: "foreign-request" });
     expect(run.api.requests).toHaveLength(1);
+    await run.stop();
+  });
+
+  test("a model that stays overloaded is called six times for one message, and each further try says it is one", async () => {
+    let calls = 0;
+    const server = createServer((request, response) => {
+      request.resume();
+      request.on("end", () => {
+        calls += 1;
+        response.writeHead(529, { "content-type": "application/json" });
+        response.end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "refused by the stand-in" } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const run = await started({ open: ["nowait"], baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+    await run.until("ready", "failed");
+    run.say({ type: "prompt", text: "count" });
+    expect(await run.until("failed")).toMatchObject({ reason: "execution", error: { type: "provider.internal", status: 529 } });
+    expect(calls).toBe(6);
+    expect(run.said.flatMap((message) => (message.type === "request" ? [message.retry] : []))).toEqual([false, true, true, true, true, true]);
+    server.closeAllConnections();
+    server.close();
     await run.stop();
   });
 

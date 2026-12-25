@@ -1,3 +1,4 @@
+import { maxTurnsReached } from "../../agent/ends.ts";
 import { CostBasis, EngineMessage, EngineReason, PromptText } from "../../core/engine-constants.ts";
 import { exitFailure, unparsable } from "../../core/kit.ts";
 import { arr, count, isJsonValue, num, obj, parseRow, str, type Row } from "../../core/rows.ts";
@@ -76,7 +77,7 @@ function userEvents(row: Row): readonly EngineEvent[] {
 
 function resultEvents(row: Row): readonly EngineEvent[] {
   if (str(row[SdkField.Subtype]) === SdkSubtype.MaxTurns) {
-    return [{ kind: "failure", failure: { kind: "max-turns", message: SdkMessage.MaxTurns, turns: count(row[SdkField.NumTurns]) } }];
+    return [{ kind: "failure", failure: maxTurnsReached(count(row[SdkField.NumTurns])) }];
   }
   if (str(row[SdkField.Subtype]) === SdkSubtype.StructuredRetries) {
     return [{ kind: "failure", failure: { kind: "unparsable", message: SdkMessage.StructuredRetries, reason: SdkReason.StructuredRetries } }];

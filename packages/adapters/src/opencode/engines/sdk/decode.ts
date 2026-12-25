@@ -1,5 +1,5 @@
 import { Harness } from "@stateforge-labs/harness-hooks";
-import { toolNameOf, type RunTools } from "../../../agent/tool-names.ts";
+import { isFinishingTool, toolNameOf, type RunTools } from "../../../agent/tool-names.ts";
 import type { AgentEvent, AgentOutput, TurnUsage } from "../../../agent/types.ts";
 import type { JsonObject } from "../../../core/json.ts";
 import { obj, str, type Row } from "../../../core/rows.ts";
@@ -26,7 +26,12 @@ function usageOf(turn: number, model: string | null, tokens: Row): TurnUsage {
   return { turn, model, input: count(tokens["input"]), cacheWrite: count(cache["write"]), cacheRead: count(cache["read"]), output };
 }
 
-/** Reads the events of the library. A turn is one model message that gave something, whatever came of the call that asked for it. */
+function spentTokens(tokens: Row): boolean {
+  const entry = usageOf(0, null, tokens);
+  return entry.input + entry.output + entry.cacheRead + entry.cacheWrite > 0;
+}
+
+/** Reads the events of the library. A turn is one model message that gave something; an answer made in the child gives nothing and spends nothing. */
 export function decoder(input: DecoderInput): Decoder {
   const turns = new Map<string, number>();
   const models = new Map<string, string>();
@@ -47,10 +52,15 @@ export function decoder(input: DecoderInput): Decoder {
     return turn;
   };
 
+  const counted = (entry: TurnUsage, out: AgentEvent[]): void => {
+    usage.push(entry);
+    out.push({ kind: "usage", ...entry });
+  };
+
   const called = (row: Row, out: AgentEvent[]): void => {
     const id = text(row["id"]);
     const raw = names.get(id);
-    if (raw === undefined) {
+    if (raw === undefined || isFinishingTool(raw, input.runTools)) {
       return;
     }
     const { name, server } = toolNameOf(raw, input.runTools);
@@ -73,18 +83,19 @@ export function decoder(input: DecoderInput): Decoder {
       } else if (event === StepEvent.Called) {
         turnOf(message, out);
         called(row, out);
-      } else if (event === StepEvent.Text) {
+      } else if (event === StepEvent.Text && text(row["text"]) !== "") {
         turnOf(message, out);
         const said = input.redact(text(row["text"]));
         texts.set(message, `${texts.get(message) ?? ""}${said}`);
         out.push({ kind: "text", text: said });
-      } else if (event === StepEvent.Ended) {
+      } else if (event === StepEvent.Ended && (turns.has(message) || spentTokens(obj(row["tokens"])))) {
         const turn = turnOf(message, out);
         model = models.get(message) ?? model;
         answer = texts.get(message) ?? "";
-        const entry = usageOf(turn, models.get(message) ?? null, obj(row["tokens"]));
-        usage.push(entry);
-        out.push({ kind: "usage", ...entry });
+        counted(usageOf(turn, models.get(message) ?? null, obj(row["tokens"])), out);
+      } else if (event === StepEvent.Compacted) {
+        out.push({ kind: "compacted" });
+        counted(usageOf(turns.size, str(obj(row["model"])["id"]), obj(row["tokens"])), out);
       }
       return out;
     },

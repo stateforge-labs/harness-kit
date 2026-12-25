@@ -58,10 +58,11 @@ describe.skipIf(!HAS_OPENCODE)("MCP tools with the real OpenCode library, which 
     expect((toolResult(ran)?.content as Block[]).map((block) => block.type).sort()).toEqual(["document", "image"]);
   });
 
-  test("a zip is a tool error, and the run and its next model call go on", async () => {
+  test("a zip is named and not shown, the call stays good, and the next model call works", async () => {
     const content = [{ type: "resource", resource: { uri: "z://1", mimeType: "application/zip", blob: "UEsDBA==" } }];
     const ran = await finished({ result: () => ({ content }) });
-    expect(toolResult(ran)).toMatchObject({ is_error: true });
+    expect(toolResult(ran)?.is_error).not.toBe(true);
+    expect(JSON.stringify(toolResult(ran))).toContain("went well");
     expect(JSON.stringify(toolResult(ran))).toContain("application/zip");
     expect(ran.api.requests).toHaveLength(2);
   });

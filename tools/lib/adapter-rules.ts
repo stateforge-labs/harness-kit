@@ -27,8 +27,11 @@ const SDK_NAME = /@anthropic-ai\/|@openai\/codex|@opencode-ai\//;
 const SDK_ENTRY_FILE = "src/claude/engines/sdk.ts";
 const SDK_ENTRY_SPECIFIER = "@anthropic-ai/claude-agent-sdk";
 const SDK_ENTRY_CALL = `import("${SDK_ENTRY_SPECIFIER}")`;
-const MCP_ENTRY_FILE = "src/opencode/engines/sdk/mcp-client.ts";
-const MCP_ENTRY_SPECIFIERS = new Set(["@modelcontextprotocol/sdk/client/index.js", "@modelcontextprotocol/sdk/client/streamableHttp.js"]);
+const MCP_ENTRY_FILES = new Map([
+  ["@modelcontextprotocol/sdk/client/index.js", "src/opencode/engines/sdk/mcp-client.ts"],
+  ["@modelcontextprotocol/sdk/client/streamableHttp.js", "src/opencode/engines/sdk/mcp-client.ts"],
+  ["@modelcontextprotocol/sdk/validation/ajv", "src/opencode/engines/sdk/output-tool.ts"],
+]);
 const SDK_ENTRY_NAME = new RegExp(`^const SDK_PACKAGE = "${SDK_ENTRY_SPECIFIER}";$`, "gm");
 
 function packageOf(spec: string): string {
@@ -43,7 +46,7 @@ export function isAllowedBareImport(spec: string): boolean {
 export function sourceViolations(rel: string, pkgRel: string, src: string, bareSpecs: readonly string[]): string[] {
   const out: string[] = [];
   const entry = pkgRel === SDK_ENTRY_FILE;
-  const mcp = (spec: string): boolean => pkgRel === MCP_ENTRY_FILE && MCP_ENTRY_SPECIFIERS.has(spec);
+  const mcp = (spec: string): boolean => MCP_ENTRY_FILES.get(spec) === pkgRel;
   for (const spec of bareSpecs) if (!isAllowedBareImport(spec) && !(entry && spec === SDK_ENTRY_SPECIFIER) && !mcp(spec)) out.push(`${rel}: third-party import not allowed in adapters: ${spec}`);
   if (CONSOLE_USE.test(src)) out.push(`${rel}: console use in library src`);
   if (STDIO_WRITE.test(src) && !STDIO_ALLOWED.has(pkgRel)) out.push(`${rel}: direct stdout or stderr write in library src`);

@@ -25,10 +25,10 @@ const request = (body: unknown): Request => new Request("http://127.0.0.1:1/v1/m
 const ours = [{ name: OURS }];
 const system = [{ type: "text", text: "be brief", cache_control: { type: "ephemeral" } }];
 
-async function guarded(body: unknown, kind = "primary", instructions = "be brief") {
+async function guarded(body: unknown, kind = "primary", instructions = "be brief", mayGo = true) {
   const foreign: string[] = [];
   const event: { kind: string; request: Request; response?: Response } = { kind, request: request(body) };
-  await GUARDS.guardRequest(own, instructions, (what) => foreign.push(what))(event);
+  await GUARDS.guardRequest(own, instructions, (what) => foreign.push(what), async () => mayGo)(event);
   return { foreign, event };
 }
 
@@ -122,6 +122,40 @@ describe("the check of every outgoing request", () => {
 
   test("a title request, or one of a kind nobody knows, never leaves", async () => {
     for (const kind of ["title", "generate", "something-new"]) await stopped({ system }, kind);
+  });
+});
+
+describe("a request the parent does not let go", () => {
+  test("is answered here, and is no foreign request", async () => {
+    const { foreign, event } = await guarded({ tools: ours, system }, "primary", "be brief", false);
+    expect(foreign).toEqual([]);
+    expect(await event.response?.text()).toContain("end_turn");
+  });
+});
+
+describe("the retries of one model message", () => {
+  const decided = (attempt: number, decision: { retry: boolean; delay?: number }, retryAfterMs?: number) => {
+    let retries = 0;
+    const event = { attempt, error: { type: "provider.internal", ...(retryAfterMs === undefined ? {} : { retryAfterMs }) }, decision: { ...decision } };
+    GUARDS.limitRetries(() => (retries += 1))(event);
+    return { retry: event.decision.retry, retries };
+  };
+
+  test("are at most five, the library counting the first try as number one", () => {
+    const made = [2, 3, 4, 5, 6, 7, 8].map((attempt) => decided(attempt, { retry: true, delay: 2_000 }).retry);
+    expect(made).toEqual([true, true, true, true, true, false, false]);
+    expect(decided(2, { retry: true, delay: 2_000 }).retries).toBe(1);
+    expect(decided(7, { retry: true, delay: 2_000 }).retries).toBe(0);
+  });
+
+  test("wait at most 30 seconds, whether the library or the answer chose the wait", () => {
+    expect(decided(2, { retry: true, delay: 30_000 }).retry).toBe(true);
+    expect(decided(2, { retry: true, delay: 30_001 }).retry).toBe(false);
+    expect(decided(2, { retry: true, delay: 12_000 }, 3_600_000).retry).toBe(false);
+  });
+
+  test("are never made out of a refusal", () => {
+    expect(decided(2, { retry: false })).toEqual({ retry: false, retries: 0 });
   });
 });
 

@@ -42,6 +42,7 @@ export const RunMessage = {
   RunFailed: "the agent run ended with an error",
   Interrupted: "the agent run was interrupted",
   StreamBroken: "OpenCode stopped telling what happens in the run",
+  BadSchema: "the output schema is no JSON Schema that can be checked",
   StopHookBroken: "a stop check of the run gave no sound answer",
   NodeRefused: "the OpenCode child needs Node 24.15 or later, up to 26: the program reports",
   NoNodeVersion: "no version",
@@ -58,6 +59,7 @@ export const RunField = {
   Model: "model",
   Builtins: "tools.builtins",
   Settings: "tools.settings",
+  OutputSchema: "outputSchema",
   Key: "credential.key",
   Mcp: "tools.mcp",
   HarnessOptions: "harnessOptions",
@@ -69,6 +71,7 @@ export const PlanFacts = {
 } as const;
 
 export const StepEvent = {
+  Compacted: "session.compaction.ended",
   InputStarted: "session.tool.input.started",
   Called: "session.tool.called",
   Text: "session.text.ended",
@@ -92,6 +95,7 @@ export const McpBlock = { Text: "text", Image: "image", Resource: "resource", Li
 export const McpOutput = { CharsPerToken: 4 } as const;
 
 export const McpMessage = {
+  NoValidator: "an output schema needs the optional peer dependency @modelcontextprotocol/sdk",
   NotInstalled: "an MCP server needs the optional peer dependency @modelcontextprotocol/sdk",
   HttpOnly: "an OpenCode agent run reaches MCP servers over HTTP only",
   BearerMissing: "the closed environment carries no value for an endpoint bearer",
@@ -111,3 +115,12 @@ export const McpMessage = {
 export const ManagedConfig = ["/etc/opencode/opencode.json", "/etc/opencode/opencode.jsonc"] as const;
 
 export const NodeRange = { OldestMajor: 24, OldestMinor: 15, NewestMajor: 26, Prefix: "v", Separator: ".", Flag: "--version", LimitMs: 30_000 } as const;
+
+export const Finishing = {
+  Description: "Gives the final output of this run. Call it once, with the whole output as its input, when the work is done.",
+  Accepted: "The output is accepted.",
+  Refused: "The output does not fit the schema",
+  AlreadyGiven: "The output of this run was already given.",
+} as const;
+
+export const ModelError = { Auth: "provider.auth", Quota: "provider.quota", RateLimit: "provider.rate-limit", OverloadedStatus: 529 } as const;

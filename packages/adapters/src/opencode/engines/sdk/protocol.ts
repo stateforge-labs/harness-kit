@@ -44,7 +44,7 @@ export interface CloseMessage {
   readonly type: typeof Message.Close;
 }
 
-export type ParentMessage = InitMessage | PromptMessage | AnswerMessage | InterruptMessage | CloseMessage;
+export type ParentMessage = InitMessage | PromptMessage | AnswerMessage | GoMessage | InterruptMessage | CloseMessage;
 
 export interface ReadyMessage {
   readonly type: typeof Message.Ready;
@@ -71,6 +71,19 @@ export interface CancelCallMessage {
   readonly ask: number;
 }
 
+/** The child asks before every model request of the run; `retry` says it is another try of a message already asked for. */
+export interface RequestMessage {
+  readonly type: typeof Message.Request;
+  readonly ask: number;
+  readonly retry: boolean;
+}
+
+export interface GoMessage {
+  readonly type: typeof Message.Go;
+  readonly ask: number;
+  readonly send: boolean;
+}
+
 export interface EndedMessage {
   readonly type: typeof Message.Ended;
 }
@@ -82,4 +95,4 @@ export interface FailedMessage {
   readonly error: JsonObject | null;
 }
 
-export type ChildMessage = ReadyMessage | ToolCallMessage | CancelCallMessage | EventMessage | EndedMessage | FailedMessage;
+export type ChildMessage = ReadyMessage | ToolCallMessage | CancelCallMessage | RequestMessage | EventMessage | EndedMessage | FailedMessage;

@@ -1,6 +1,7 @@
+import { limitReached, noCredit, overloaded } from "../../agent/ends.ts";
 import type { RunFailure } from "../../core/failure.ts";
 import { num, obj, str, type Row } from "../../core/rows.ts";
-import { SdkApiError, SdkField, SdkMessage, SdkRateStatus, SdkStatus } from "./sdk-constants.ts";
+import { SdkApiError, SdkField, SdkRateStatus, SdkStatus } from "./sdk-constants.ts";
 
 /** An account the maker has closed for now, and when it opens again if the maker said so. */
 export interface Rejection {
@@ -33,13 +34,13 @@ const isUntyped = (apiError: string | null): boolean => apiError === null || api
 /** The end that a refusal of the model API gets a name of its own for, or null. */
 export function refusedEnd(status: number | null, { apiError, rejection }: RefusalSignals): RunFailure | null {
   if (apiError === SdkApiError.Billing || status === SdkStatus.PaymentRequired) {
-    return { kind: "no-credit", message: SdkMessage.NoCredit };
+    return noCredit();
   }
   if (apiError === SdkApiError.RateLimit || status === SdkStatus.TooManyRequests) {
-    return { kind: "limit-reached", message: SdkMessage.LimitReached, opensAt: rejection?.opensAt ?? null };
+    return limitReached(rejection?.opensAt ?? null);
   }
   if (apiError === SdkApiError.Overloaded || status === SdkStatus.Overloaded) {
-    return { kind: "overloaded", message: SdkMessage.Overloaded };
+    return overloaded();
   }
-  return rejection !== null && isUntyped(apiError) ? { kind: "limit-reached", message: SdkMessage.LimitReached, opensAt: rejection.opensAt } : null;
+  return rejection !== null && isUntyped(apiError) ? limitReached(rejection.opensAt) : null;
 }

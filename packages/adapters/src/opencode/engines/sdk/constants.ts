@@ -13,6 +13,8 @@ export const Message = {
   Ended: "ended",
   Failed: "failed",
   CancelCall: "cancel_call",
+  Request: "request",
+  Go: "go",
 } as const;
 
 export const FailedReason = {
@@ -28,6 +30,9 @@ export type FailedReason = (typeof FailedReason)[keyof typeof FailedReason];
 
 /** No line of the protocol is longer than this many characters. */
 export const LINE_LIMIT = 16 * 1024 * 1024;
+
+/** What one model message may cost in tries. The library counts the first try as attempt one. */
+export const Retry = { Max: 5, MaxDelayMs: 30_000 } as const;
 
 export const Part = { Text: "text", File: "file" } as const;
 

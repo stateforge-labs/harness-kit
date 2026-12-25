@@ -14,6 +14,7 @@ import { conversation, type Ending, type Happening } from "./conversation.ts";
 import { cancelled, unavailable } from "./failures.ts";
 import { childBaseUrl } from "./launch.ts";
 import { lineReader } from "./lines.ts";
+import type { FinishingTool } from "./output-tool.ts";
 import { RunMessage, RunTiming } from "./parent-constants.ts";
 import { encodeLine, readChildLine } from "./parent-protocol.ts";
 import { runHooks, type RunHooks } from "./run-hooks.ts";
@@ -25,6 +26,7 @@ export interface RunParts {
   readonly input: AgentRunInput;
   readonly entry: string;
   readonly tools: RunToolHost;
+  readonly finishing: FinishingTool | null;
   launch(): ChildSession;
   readonly signal: AbortSignal;
   emit(event: AgentEvent): void;
@@ -87,7 +89,7 @@ async function talk(parts: RunParts, session: ChildSession, calls: AbortSignal):
   const abort = (): void => happenings.push({ kind: "aborted" });
   parts.signal.addEventListener("abort", abort, { once: true });
   const hooks = hooksOf(parts);
-  const state = conversation({ input: parts.input, session, tools: parts.tools, hooks, calls, emit: parts.emit, push: happenings.push, readied: stopReady });
+  const state = conversation({ input: parts.input, session, tools: parts.tools, finishing: parts.finishing, hooks, calls, emit: parts.emit, push: happenings.push, readied: stopReady });
   session.send(encodeLine(initOf(parts)));
   let ending: Ending = { result: fail(cancelled()), trusted: false };
   for await (const happening of happenings.iterable) {

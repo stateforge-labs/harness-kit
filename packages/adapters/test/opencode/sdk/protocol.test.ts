@@ -20,12 +20,13 @@ const FROM_CHILD = [
   { type: "tool_call", ask: 1, name: "a", callId: "c1", input: { n: 1 } },
   { type: "event", event: "session.step.ended", data: {} },
   { type: "cancel_call", ask: 1 },
+  { type: "request", ask: 1, retry: false },
   { type: "ended" },
   { type: "failed", reason: "execution", message: "no", error: { status: 401 } },
   { type: "failed", reason: "start", message: "no", error: null },
 ];
 
-const FROM_PARENT = [INIT, { type: "prompt", text: "go" }, { type: "answer", ask: 1, ok: true, content: [{ type: "text", text: "r" }, { type: "file", mime: "image/png", data: "AA==" }] }, { type: "interrupt" }, { type: "close" }];
+const FROM_PARENT = [INIT, { type: "prompt", text: "go" }, { type: "answer", ask: 1, ok: true, content: [{ type: "text", text: "r" }, { type: "file", mime: "image/png", data: "AA==" }] }, { type: "interrupt" }, { type: "go", ask: 1, send: true }, { type: "close" }];
 
 const BROKEN = ["", "not json", "3", "null", "[]", '{"type":"other"}', '{"tools":[]}'];
 
@@ -50,7 +51,7 @@ describe("the child reads what the parent says", () => {
   });
 
   test("nothing else", () => {
-    const wrong = [...BROKEN, '{"type":"prompt"}', '{"type":"prompt","text":"a","more":1}', '{"type":"answer","ask":1,"ok":"yes","content":[]}', '{"type":"answer","ask":1,"ok":true,"content":[{"type":"audio","data":""}]}', '{"type":"answer","ask":1,"ok":true,"content":[{"type":"text","text":1}]}', '{"type":"answer","ask":1,"ok":true,"content":"r"}', '{"type":"answer","ask":1,"ok":true,"content":[]}', '{"type":"answer","ask":1,"ok":true,"content":[{"type":"file","mime":"application/zip","data":"AA=="}]}', JSON.stringify({ ...INIT, key: 3 }), JSON.stringify({ ...INIT, tools: [{ name: "a*", description: "", inputSchema: {} }] }), JSON.stringify({ ...INIT, tools: [{ name: "", description: "", inputSchema: {} }] })];
+    const wrong = [...BROKEN, '{"type":"prompt"}', '{"type":"prompt","text":"a","more":1}', '{"type":"answer","ask":1,"ok":"yes","content":[]}', '{"type":"answer","ask":1,"ok":true,"content":[{"type":"audio","data":""}]}', '{"type":"answer","ask":1,"ok":true,"content":[{"type":"text","text":1}]}', '{"type":"answer","ask":1,"ok":true,"content":"r"}', '{"type":"go","ask":1}', '{"type":"go","ask":1,"send":"yes"}', '{"type":"answer","ask":1,"ok":true,"content":[]}', '{"type":"answer","ask":1,"ok":true,"content":[{"type":"file","mime":"application/zip","data":"AA=="}]}', JSON.stringify({ ...INIT, key: 3 }), JSON.stringify({ ...INIT, tools: [{ name: "a*", description: "", inputSchema: {} }] }), JSON.stringify({ ...INIT, tools: [{ name: "", description: "", inputSchema: {} }] })];
     for (const line of [...wrong, ...FROM_CHILD.map((message) => JSON.stringify(message))]) expect({ line, read: readParentLine(line) }).toEqual({ line, read: null });
   });
 });

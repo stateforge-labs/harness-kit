@@ -11,6 +11,7 @@ import type { SpawnRequest } from "../../../engine/process-tree.ts";
 import { cancelled, unavailable } from "./failures.ts";
 import { findOpenCode, type OpenCodeInstall } from "./install.ts";
 import { openMcpTools } from "./mcp-tools.ts";
+import { finishingTool, type FinishingTool } from "./output-tool.ts";
 import { readNodeVersion, type NodeVersion } from "./node-version.ts";
 import { childEnvOf, childProgramFile, nodeProgram } from "./launch.ts";
 import { PlanFacts, RunMessage } from "./parent-constants.ts";
@@ -18,7 +19,7 @@ import { machineFiles, refusedMachine, refusedNode, type FileSeam } from "./prec
 import { refusedRun } from "./refusals.ts";
 import { runSession } from "./run.ts";
 import { launchChild, type ChildLauncher } from "./session.ts";
-import type { OpenTools } from "./tool-host.ts";
+import type { OpenTools, RunToolHost } from "./tool-host.ts";
 
 /** What a consumer says about the OpenCode it installed. It is no dependency of this package. */
 export interface OpenCodeSdkOptions {
@@ -56,6 +57,13 @@ async function refusedEnvironment(seam: OpenCodeSdkSeam, request: SpawnRequest):
   return machine ?? (read === null ? null : await refusedNode(read, request));
 }
 
+function offeredTools(host: RunToolHost, finishing: FinishingTool | null): RunToolHost {
+  if (finishing === null) {
+    return host;
+  }
+  return { ...host, tools: [...host.tools, finishing.tool], runTools: { ...host.runTools, finishingTool: finishing.tool.name } };
+}
+
 async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: AbortSignal, emit: (event: AgentEvent) => void, progress: Progress): Promise<Result<AgentEnd, RunFailure>> {
   emit({ kind: "started", engine: Engine.Sdk });
   if (abort.aborted) {
@@ -77,13 +85,18 @@ async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: Abort
   if (unfit !== null) {
     return fail(abort.aborted ? cancelled() : unfit);
   }
+  const schema = input.start.outputSchema;
+  const finishing = schema === undefined ? ok(null) : await finishingTool(schema);
+  if (!finishing.ok) {
+    return fail(finishing.failure);
+  }
   const tools = await (seam.tools ?? openMcpTools)(input, abort);
   if (!tools.ok) {
     return fail(tools.failure);
   }
   const launcher = seam.launch ?? launchChild;
   const launch = () => launcher(request.value, input.clock);
-  const parts = { input, entry: install.value.entry, tools: tools.value, launch, signal: abort, emit };
+  const parts = { input, entry: install.value.entry, tools: offeredTools(tools.value, finishing.value), finishing: finishing.value, launch, signal: abort, emit };
   const ran = abort.aborted ? { result: fail(cancelled()), tree: AgentTree.Gone } : await runSession(parts);
   progress.tree = ran.tree;
   await tools.value.close().then(undefined, () => undefined);

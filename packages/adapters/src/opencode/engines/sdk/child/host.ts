@@ -8,6 +8,8 @@ import type { Library, LibraryEvent as Event, LibraryModule, Plugin, PluginConte
 /** What the host tells the run that owns it. */
 export interface HostLink {
   readonly runTool: RunTool;
+  mayGo(): Promise<boolean>;
+  retrying(): void;
   event(event: string, data: Readonly<Record<string, unknown>>): void;
   ended(): void;
   failed(reason: FailedReason, message: string, error: unknown): void;
@@ -36,7 +38,8 @@ function bridge(init: InitMessage, guards: Guards, link: HostLink, started: Star
       await context.tool.hook("execute.before", guards.guardExecution(own));
       await context.session.hook("context", guards.cleanContext(own, init.instructions));
       await context.session.hook("compaction", guards.cleanCompaction(init.instructions));
-      await context.session.hook("http.request", guards.guardRequest(own, init.instructions, refuse));
+      await context.session.hook("retry", guards.limitRetries(() => link.retrying()));
+      await context.session.hook("http.request", guards.guardRequest(own, init.instructions, refuse, () => link.mayGo()));
       started.context = context;
     },
   };

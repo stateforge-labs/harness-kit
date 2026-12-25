@@ -26,6 +26,15 @@ const allowAll = [{ action: "*", resource: "*", effect: "allow" }];
 const keeping = (draft: ToolDraft): ToolDraft => ({ list: () => [], remove: () => {}, add: (tool) => draft.add(tool) });
 const unguarded = () => () => {};
 
+/** The real bound on retries, with the chosen wait set to nothing, so that tries are counted and not waited for. */
+function withoutWaiting(onRetry: () => void): ReturnType<Guards["limitRetries"]> {
+  const real = GUARDS.limitRetries(onRetry);
+  return (event) => {
+    real(event);
+    if (event.decision.retry) event.decision = { retry: true, delay: 0 };
+  };
+}
+
 const guards: Guards = {
   ...GUARDS,
   ...(open.has("rules") ? { permissions: () => allowAll } : {}),
@@ -35,6 +44,7 @@ const guards: Guards = {
   ...(open.has("compaction") ? { cleanCompaction: unguarded } : {}),
   ...(open.has("request") ? { guardRequest: () => async () => {} } : {}),
   ...(open.has("ready") ? { verifyReady: () => null } : {}),
+  ...(open.has("nowait") ? { limitRetries: withoutWaiting } : {}),
   register(draft, tools, run) {
     if (open.has("broken-start")) throw new Error("the plugin could not start");
     GUARDS.register(open.has("builtins") ? keeping(draft) : draft, tools, run);

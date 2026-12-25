@@ -27,6 +27,8 @@ export interface Setup {
   readonly env?: Readonly<Record<string, string>>;
   readonly secrets?: readonly string[];
   readonly start?: Partial<AgentStart>;
+  /** A model of the test's own, in place of the stand-in that plays `scripts`. */
+  readonly baseUrl?: string;
 }
 
 export async function started(setup: Setup = {}) {
@@ -35,7 +37,7 @@ export async function started(setup: Setup = {}) {
   const dirs = { cwd: join(root, "cwd"), home: join(root, "home"), configDir: join(root, "config"), tmpDir: join(root, "tmp") };
   for (const dir of Object.values(dirs)) await mkdir(dir);
   const api = await recordingMessagesApi(setup.scripts ?? [messagesTextStream("done")], setup.asked);
-  const credential = { mode: "api-key" as const, key: runInput().options.credential.key, baseUrl: api.baseUrl };
+  const credential = { mode: "api-key" as const, key: runInput().options.credential.key, baseUrl: setup.baseUrl ?? api.baseUrl };
   const tools = { builtins: "off" as const, mcp: setup.mcp ?? [], settings: "none" as const };
   const input = runInput({ options: { dirs, binary: { path: NODE_PROGRAM, runtime: "node" }, credential, tools }, start: setup.start ?? {} });
   const env = { HOME: dirs.home, TMPDIR: dirs.tmpDir, ANTHROPIC_API_KEY: KEY, ...setup.env };

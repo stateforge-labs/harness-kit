@@ -344,7 +344,6 @@ describe("what a run refuses before a child is started", () => {
   test("everything that this engine does not do yet, each by its own name, and never silently", async () => {
     const asked: readonly { readonly start: InputParts["start"]; readonly capability: string }[] = [
       { start: { effort: "high" }, capability: "effort" },
-      { start: { outputSchema: { type: "object" } }, capability: "structured-output" },
       { start: { resume: { sessionId: "s" as never } }, capability: "resume" },
       { start: { store: { append: async () => {}, load: async () => null, listSubkeys: async () => [] } }, capability: "session-store" },
       { start: { limits: { maxBudgetUsd: 1 } }, capability: "max-budget" },

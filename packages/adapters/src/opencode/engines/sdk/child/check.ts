@@ -33,6 +33,7 @@ const content: Check = (value) => Array.isArray(value) && value.length > 0 && va
 const FIELDS: Readonly<Record<string, Readonly<Record<string, Check>>>> = {
   [Message.Init]: { type: text, entry: text, key: text, baseUrl: text, model: text, instructions: text, tools, cwd: text, configDir: text },
   [Message.Prompt]: { type: text, text },
+  [Message.Go]: { type: text, ask: whole, send: flag },
   [Message.Answer]: { type: text, ask: whole, ok: flag, content },
   [Message.Interrupt]: { type: text },
   [Message.Close]: { type: text },

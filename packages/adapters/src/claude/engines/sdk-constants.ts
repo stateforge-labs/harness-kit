@@ -145,25 +145,19 @@ export const SdkStatus = { Unauthorized: 401, PaymentRequired: 402, Forbidden: 4
 
 export const SdkMessage = {
   Cancelled: "the agent run was cancelled",
-  MaxTurns: "the agent run stopped at the turn limit",
   SdkLoadFailed: "the agent SDK could not be loaded",
   QueryFailed: "the agent SDK could not start the query",
   StreamFailed: "the agent SDK stream failed",
   RunFailed: "the agent run ended with an error",
-  AuthRejected: "the agent run was rejected as unauthorised",
   StoreFailed: "the transcript store rejected a write",
   SessionNotFound: "the session to resume was not found",
   NoResult: "the agent stream ended without a result",
-  NoStructured: "the agent run produced no structured output",
   StructuredRetries: "the agent could not produce the requested structured output",
   BearerMissing: "the closed environment carries no value for an endpoint bearer",
   McpNotList: "agent runs need an explicit list of MCP endpoints",
   HooksUnavailable: "the hook wiring for the agent SDK is not installed",
   InternalFailure: "the agent engine failed internally",
   BudgetReached: "the agent run stopped at its budget",
-  NoCredit: "the model account has no credit",
-  LimitReached: "the model account reached a limit",
-  Overloaded: "the model API is overloaded",
   StopHookBroken: "the last Stop hook check of the agent run broke, so the run does not count as done",
 } as const;
 

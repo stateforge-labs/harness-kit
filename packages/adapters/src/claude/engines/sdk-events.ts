@@ -1,4 +1,5 @@
 import { FAILURE_TAIL_BYTES } from "../../core/engine-constants.ts";
+import { authRejected, maxTurnsReached } from "../../agent/ends.ts";
 import type { AgentEvent, AgentOutput, TurnUsage } from "../../agent/types.ts";
 import { isFinishingTool, NO_RUN_TOOLS, toolNameOf, type RunTools } from "../../agent/tool-names.ts";
 import type { RunFailure } from "../../core/failure.ts";
@@ -87,7 +88,7 @@ export function errorText(error: unknown, redact: (text: string) => string): str
 function runFailure(row: Row, message: string, stderrTail: string, redact: (text: string) => string, signals: RefusalSignals): RunFailure {
   const status = num(row[SdkField.ApiErrorStatus]);
   if (status === SdkStatus.Unauthorized || status === SdkStatus.Forbidden) {
-    return { kind: "auth-rejected", message: SdkMessage.AuthRejected, stderrTail: redact(tailBytes(message, FAILURE_TAIL_BYTES)) };
+    return authRejected(redact(tailBytes(message, FAILURE_TAIL_BYTES)));
   }
   const refused = refusedEnd(status, signals);
   if (refused !== null) {
@@ -105,7 +106,7 @@ function finalOf(row: Row, input: SdkDecoderInput, seenAssistant: boolean, signa
     return { ok: true, text: str(row[SdkField.Result]) ?? "", output: structured === undefined ? null : (structured as JsonValue), turns };
   }
   if (subtype === SdkSubtype.MaxTurns) {
-    return { ok: false, failure: { kind: "max-turns", message: SdkMessage.MaxTurns, turns } };
+    return { ok: false, failure: maxTurnsReached(turns) };
   }
   if (subtype === SdkSubtype.MaxBudget) {
     return { ok: false, failure: { kind: "budget-reached", message: SdkMessage.BudgetReached } };

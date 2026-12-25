@@ -36,6 +36,12 @@ export interface ContextEvent {
   readonly system: SystemPart[];
 }
 
+export interface RetryEvent {
+  readonly attempt: number;
+  readonly error: { readonly retryAfterMs?: number };
+  decision: { readonly retry: boolean; readonly delay?: number };
+}
+
 export interface RequestEvent {
   readonly kind: string;
   readonly request: Request;
@@ -54,6 +60,7 @@ export interface PluginContext {
   };
   readonly session: {
     hook(name: "context" | "compaction", hook: (event: ContextEvent) => void): Promise<unknown>;
+    hook(name: "retry", hook: (event: RetryEvent) => void): Promise<unknown>;
     hook(name: "http.request", hook: (event: RequestEvent) => Promise<void>): Promise<unknown>;
   };
 }
