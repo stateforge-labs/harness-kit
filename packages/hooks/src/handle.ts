@@ -54,6 +54,13 @@ interface Verdict {
   fallback(event: NeutralEvent | null): NeutralReply | null;
 }
 
+/** A deny that says why. One without a text reason gets the reason of `fallback` and keeps what else it holds. */
+function withReason(given: Deny, fallback: Deny): Deny {
+  if (typeof given.reason === "string" && given.reason !== "") return given;
+  const kept = typeof given === "object" ? given : {};
+  return { ...fallback, ...kept, reason: fallback.reason };
+}
+
 function failClosedReply(pipeline: Pipeline): NeutralReply {
   const deny = pipeline.failClosed;
   return deny ? { deny } : {};
@@ -96,8 +103,9 @@ function strictVerdict(pipeline: Pipeline, deny: Deny): Verdict {
       return failClosedReply(pipeline);
     },
     replied(event, reply) {
-      if (isGate(event) && !event.tool) return { deny: reply.deny ?? deny };
-      return reply;
+      if (!isGate(event)) return reply;
+      if (reply.deny) return { ...reply, deny: withReason(reply.deny, deny) };
+      return event.tool ? reply : { deny };
     },
     fallback: (event) => (isGate(event) ? { deny } : null),
   };

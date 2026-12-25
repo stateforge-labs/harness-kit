@@ -7,6 +7,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 ### `@stateforge-labs/harness-hooks`
 
+- Changed: with `strict`, a deny of a gate event that has no reason of its own (`{ deny: true }`, `{ deny: {} }`) carries the reason of the strict deny.
 - Changed: `ToolRef` also carries `input`, the arguments of the call, and `server`, the MCP server that owns the tool where the caller knows it (`null` from a decoded payload, which keeps the raw name).
 - Changed: `NeutralEvent.harness` also takes the word of an engine written outside the library.
 - Added the `trusted-proxy` admission mode (`AdmissionMode.TrustedProxy`): no token or `Host` check, the identity (uid, user, groups, locale) comes from configured headers, and a missing or malformed uid header is `401`.

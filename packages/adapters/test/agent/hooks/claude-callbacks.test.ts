@@ -130,6 +130,13 @@ describe("faults", () => {
     expect(await fire(option, fixture("p1-PreToolUse-1.json"))).toEqual(direct.body as Record<string, unknown>);
   });
 
+  test("a deny without a reason of its own is reported with the reason of the strict deny", async () => {
+    const heard = observer();
+    const pipeline = new Pipeline().use(() => ({ deny: true }) as never);
+    await fire(claudeHookCallbacks({ pipeline }, heard), fixture("p1-PreToolUse-1.json"));
+    expect(heard.refusals.map((refusal) => refusal.reason)).toEqual(["hook-broken"]);
+  });
+
   test("an observer that throws does not turn a deny into an allow", async () => {
     const hostile = {
       refused() {

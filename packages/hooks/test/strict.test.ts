@@ -403,7 +403,30 @@ describe("strict: an answer of a layer that is no reply is a fault", () => {
       const out = await handle(claude, preTool(), new Pipeline().use(answeringRaw({ deny })), strict);
       expect((out.body as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision).toBe("deny");
     });
+
+    for (const [event, raw] of GATES) {
+      test(`${event}: a deny written as ${name} carries the reason of the strict deny`, async () => {
+        const out = await handle(claude, raw(), new Pipeline().use(answeringRaw({ deny })), strict);
+        expect(out.reply.deny).toEqual(STRICT);
+        expect(JSON.stringify(out.body)).toContain(STRICT.reason);
+      });
+    }
+
+    test(`without strict a deny written as ${name} is left as it is`, async () => {
+      const out = await handle(claude, preTool(), new Pipeline().use(answeringRaw({ deny })));
+      expect(out.reply.deny).toBe(deny as never);
+    });
   }
+
+  test("a deny with a hint and no reason keeps its hint", async () => {
+    const out = await handle(claude, preTool(), new Pipeline().use(answeringRaw({ deny: { hint: "use Read" } })), strict);
+    expect(out.reply.deny).toEqual({ ...STRICT, hint: "use Read" });
+  });
+
+  test("a deny with a reason of its own is not changed", async () => {
+    const out = await handle(claude, preTool(), new Pipeline().use(denying), strict);
+    expect(out.reply.deny).toBe(LAYER_DENY);
+  });
 });
 
 /** A pipeline of a harness-hooks version that knows nothing of strict: no mark, and its faults are its own. */
