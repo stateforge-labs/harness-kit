@@ -612,8 +612,12 @@ export type RunFailure = {
     readonly kind: "tool-server-failed";
     readonly message: string;
     readonly server: string;
+} | {
+    readonly kind: "hook-broken";
+    readonly message: string;
+    readonly point: "stop";
 };
-export declare const RUN_FAILURE_KINDS: readonly ["invalid-config", "unknown-harness", "credential", "credential-unsupported", "policy-not-acknowledged", "credential-mismatch", "auth-rejected", "timeout", "aborted", "exit", "unparsable", "unavailable", "too-large", "output-too-large", "unsupported", "cancelled", "max-turns", "no-output", "store-failed", "session-not-found", "tool-server-failed"];
+export declare const RUN_FAILURE_KINDS: readonly ["invalid-config", "unknown-harness", "credential", "credential-unsupported", "policy-not-acknowledged", "credential-mismatch", "auth-rejected", "timeout", "aborted", "exit", "unparsable", "unavailable", "too-large", "output-too-large", "unsupported", "cancelled", "max-turns", "no-output", "store-failed", "session-not-found", "tool-server-failed", "hook-broken"];
 type MissingKinds = Exclude<RunFailure["kind"], (typeof RUN_FAILURE_KINDS)[number]>;
 export declare const RUN_FAILURE_KINDS_COMPLETE: [MissingKinds] extends [never] ? true : never;
 export {};

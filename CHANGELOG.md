@@ -33,6 +33,9 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 - **Breaking:** the optional peer `@anthropic-ai/claude-agent-sdk` is now exactly 0.3.345 (was 0.3.316).
 - The MCP servers of an agent run reach Claude Code over stdin (`mcpServersDelivery: "initialize"`). A `binary.path` older than 2.1.326 now fails at startup.
+- A broken hook now refuses the tool. A `PreToolUse` or `PermissionRequest` with no sound answer is denied, or its callback throws under `onFailure: "block"`; a layer given no `onFault` of its own is no longer skipped there. A `refused` event with `source: "hook"` and `reason: "hook-broken"` says so.
+- **Breaking:** added the run failure kind `hook-broken` (`point: "stop"`): a run whose last `Stop` hook check broke no longer ends ok. `SubagentStop` is not covered.
+- Needs the `harness-hooks` release that has `HandleOptions.strict`.
 
 ## harness-adapters 0.7.0 - 2026-11-23
 

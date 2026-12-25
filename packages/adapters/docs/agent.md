@@ -111,6 +111,16 @@ Hooks are the consumer's: it passes a [`harness-hooks`](https://github.com/state
   the encoded body. The library builds no layer and opens no port. A deny from the pipeline also becomes a `refused` event with
   `source: "hook"` and the bare tool name.
 - The SDK never fires `SessionStart`. Context a pipeline would give at session start is delivered with the first `UserPromptSubmit`.
+- A broken hook refuses. The engine calls `handle` with `strict` (see `harness-hooks`), so a `PreToolUse` or `PermissionRequest` with no
+  sound answer is denied: the pipeline threw, the call names no tool, or a layer given no `onFault` of its own failed. A layer set to
+  `onFault: "skip"` is still skipped. When there is no answer to give at all (the event was not decoded, or nothing could be encoded)
+  the callback throws, and the matchers of `PreToolUse`, `PermissionRequest` and `UserPromptSubmit` carry `onFailure: "block"`, so the
+  SDK blocks the action. Either way a `refused` event with `source: "hook"` and `reason: "hook-broken"` is emitted for a tool call, without the
+  text of the error.
+- The SDK cannot block on `Stop`: a broken check lets the agent end. A run whose last `Stop` check broke, or was still open when the run
+  ended, therefore ends with the failure `hook-broken` (`point: "stop"`) and never `ok`. A later `Stop` check that is answered makes the run
+  fine again. A cancel, a timeout and a store failure keep their own kind, and a result that already was a failure keeps its kind.
+  `SubagentStop` is not covered.
 
 `agent.hooks` is a table, per hook point (`pre-tool`, `post-tool`, `stop`, `session-start`, `prompt-submit`), of the support state for the
 harness under its SDK: `supported`, `emulated` (with how) or `unmeasured`. For Claude, `session-start` is `emulated`. For every harness
@@ -160,6 +170,7 @@ the run keeps a transcript; without one, an agent run leaves no transcript file 
 | `max-turns` | the run reached `maxTurns` without ending |
 | `no-output` | the run ended without a result, or without the structured output that was asked for |
 | `store-failed` | the store rejected an append |
+| `hook-broken` | the last `Stop` hook check broke; `point` is `"stop"`. See Hooks |
 | `session-not-found` | the resumed session does not exist and no `recoveryPrompt` was given |
 | `auth-rejected`, `exit`, `unparsable`, `unavailable` | the engine or the child failed; `stderrTail` is redacted |
 

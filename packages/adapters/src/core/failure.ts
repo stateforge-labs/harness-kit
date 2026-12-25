@@ -49,7 +49,8 @@ export type RunFailure =
   | { readonly kind: "no-output"; readonly message: string }
   | { readonly kind: "store-failed"; readonly message: string; readonly reason: string }
   | { readonly kind: "session-not-found"; readonly message: string; readonly sessionId: string }
-  | { readonly kind: "tool-server-failed"; readonly message: string; readonly server: string };
+  | { readonly kind: "tool-server-failed"; readonly message: string; readonly server: string }
+  | { readonly kind: "hook-broken"; readonly message: string; readonly point: "stop" };
 
 export const RUN_FAILURE_KINDS = [
   "invalid-config",
@@ -73,6 +74,7 @@ export const RUN_FAILURE_KINDS = [
   "store-failed",
   "session-not-found",
   "tool-server-failed",
+  "hook-broken",
 ] as const satisfies readonly RunFailure["kind"][];
 
 type MissingKinds = Exclude<RunFailure["kind"], (typeof RUN_FAILURE_KINDS)[number]>;

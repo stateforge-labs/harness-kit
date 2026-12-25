@@ -1,6 +1,8 @@
 import { ClaudeHook, adapters, handle, Harness, mergeReplies, type Handled } from "@stateforge-labs/harness-hooks";
 import type { HookTarget } from "../types.ts";
-import { observe, type HookObserver } from "./observer.ts";
+import { HookBrokenError } from "./broken.ts";
+import { BLOCKING_EVENTS, BROKEN_DENY, GATE_EVENTS, HookFailureMode } from "./constants.ts";
+import { observe, observeBroken, observeStopCheck, type HookObserver } from "./observer.ts";
 import { sessionStartGate, syntheticSessionStart, type SessionStartGate } from "./session-start.ts";
 
 /** An SDK hook callback: the input of one hook event in, the hook output out. */
@@ -10,9 +12,17 @@ export type HookCallbackBody = (
   ctx: { readonly signal: AbortSignal },
 ) => Promise<Record<string, unknown>>;
 
+/** One matcher entry of the `hooks` option. With `onFailure`, a callback that throws blocks the action. */
+export interface ClaudeHookMatcher {
+  readonly matcher?: string;
+  readonly timeout?: number;
+  readonly onFailure?: "block";
+  readonly hooks: readonly HookCallbackBody[];
+}
+
 /** The `hooks` option of the Claude Agent SDK: per event, matcher entries that hold callbacks. */
 export interface ClaudeHookOption {
-  readonly [event: string]: readonly { readonly matcher?: string; readonly timeout?: number; readonly hooks: readonly HookCallbackBody[] }[];
+  readonly [event: string]: readonly ClaudeHookMatcher[];
 }
 
 const EVENTS: readonly string[] = Object.values(ClaudeHook).sort();
@@ -27,11 +37,22 @@ function callbackFor(
   observer: HookObserver,
   gate: SessionStartGate,
 ): HookCallbackBody {
-  const run = async (input: Record<string, unknown>, toolUseId: string | undefined): Promise<Handled> => {
-    const handled = await handle(adapter, input, target.pipeline);
+  const answered = async (input: Record<string, unknown>, toolUseId: string | undefined): Promise<Handled> => {
+    const handled = await handle(adapter, input, target.pipeline, { strict: { deny: BROKEN_DENY } });
+    if (handled.unanswered !== null && GATE_EVENTS.includes(event)) {
+      await observeBroken(handled, toolUseId, observer);
+      throw new HookBrokenError(handled.unanswered);
+    }
     await observe(handled, toolUseId, observer);
     return handled;
   };
+  const stopChecked = async (input: Record<string, unknown>, toolUseId: string | undefined): Promise<Handled> => {
+    await observeStopCheck(true, observer);
+    const handled = await answered(input, toolUseId);
+    await observeStopCheck(handled.unanswered !== null, observer);
+    return handled;
+  };
+  const run = event === ClaudeHook.Stop ? stopChecked : answered;
   if (event === ClaudeHook.SessionStart) {
     return async (input, toolUseId) => {
       gate.take();
@@ -51,12 +72,17 @@ function callbackFor(
   return async (input, toolUseId) => asBody((await run(input, toolUseId)).body);
 }
 
+function matcherOf(event: string, callback: HookCallbackBody): ClaudeHookMatcher {
+  const hooks = [callback];
+  return BLOCKING_EVENTS.includes(event) ? { onFailure: HookFailureMode.Block, hooks } : { hooks };
+}
+
 /** One in-process callback per Claude hook event for the SDK hooks option; the first prompt of a run is preceded by an emulated SessionStart. */
 export function claudeHookCallbacks(target: HookTarget, observer: HookObserver): ClaudeHookOption {
   const adapter = adapters.get(Harness.Claude);
   if (!adapter) return {};
   const gate = sessionStartGate();
-  const out: Record<string, { readonly hooks: readonly HookCallbackBody[] }[]> = {};
-  for (const event of EVENTS) out[event] = [{ hooks: [callbackFor(event, adapter, target, observer, gate)] }];
+  const out: Record<string, ClaudeHookMatcher[]> = {};
+  for (const event of EVENTS) out[event] = [matcherOf(event, callbackFor(event, adapter, target, observer, gate))];
   return out;
 }

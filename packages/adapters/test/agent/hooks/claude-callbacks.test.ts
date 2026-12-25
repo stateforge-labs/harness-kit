@@ -138,6 +138,9 @@ describe("faults", () => {
       context() {
         throw new Error("observer failure");
       },
+      stopCheck() {
+        throw new Error("observer failure");
+      },
     };
     const option = claudeHookCallbacks({ pipeline: stockPipeline() }, hostile);
     const body = await fire(option, fixture("p1-PreToolUse-1.json"));

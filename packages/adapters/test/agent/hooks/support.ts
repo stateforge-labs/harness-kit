@@ -70,5 +70,6 @@ export function observer(): Heard {
     contexts,
     refused: (r) => void refusals.push(r),
     context: (point, text) => void contexts.push({ point, text }),
+    stopCheck: () => {},
   };
 }

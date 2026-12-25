@@ -1,6 +1,6 @@
 import { Harness } from "@stateforge-labs/harness-hooks";
 import type { AgentEngineImpl, AgentEngineRun, AgentEnd, AgentRunInput } from "../../agent/engine.ts";
-import { AgentTree } from "../../agent/constants.ts";
+import { AgentTree, HookPoint } from "../../agent/constants.ts";
 import type { AgentEvent, HookTarget } from "../../agent/types.ts";
 import { Engine } from "../../core/capability.ts";
 import type { Clock } from "../../core/io.ts";
@@ -112,6 +112,10 @@ function guarded<T>(work: () => Promise<Result<T, RunFailure>>): Promise<Result<
 
 function cancelled(): RunFailure {
   return { kind: "cancelled", message: SdkMessage.Cancelled };
+}
+
+function stopHookBroken(): RunFailure {
+  return { kind: "hook-broken", message: SdkMessage.StopHookBroken, point: HookPoint.Stop };
 }
 
 function unavailable(message: string): RunFailure {
@@ -226,7 +230,11 @@ async function execute(seam: ClaudeSdkSeam, input: AgentRunInput, abort: AbortCo
   const store = input.start.store === undefined ? null : sessionStoreAdapter(input.start.store, (reason) => {
     storeReason ??= reason;
   });
+  let stopBroken = false;
   const observer: HookObserver = {
+    stopCheck: (broken) => {
+      stopBroken = broken;
+    },
     refused: (r) => channel.push({ kind: "refused", id: r.id, tool: r.tool, source: "hook", reason: r.reason, text: r.text }),
     context: () => undefined,
   };
@@ -292,6 +300,9 @@ async function execute(seam: ClaudeSdkSeam, input: AgentRunInput, abort: AbortCo
     }
     if (input.start.outputSchema !== undefined && final.output === null) {
       return fail({ kind: "no-output", message: SdkMessage.NoStructured });
+    }
+    if (stopBroken) {
+      return fail(stopHookBroken());
     }
     return ok({ output: decoder.output(final.text, final.output, final.turns), stderrTail });
   }

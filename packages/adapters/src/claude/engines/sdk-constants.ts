@@ -143,6 +143,7 @@ export const SdkMessage = {
   McpNotList: "agent runs need an explicit list of MCP endpoints",
   HooksUnavailable: "the hook wiring for the agent SDK is not installed",
   InternalFailure: "the agent engine failed internally",
+  StopHookBroken: "the last Stop hook check of the agent run broke, so the run does not count as done",
 } as const;
 
 export const SdkConfigField = {

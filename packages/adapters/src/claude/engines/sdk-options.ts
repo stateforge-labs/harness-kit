@@ -32,7 +32,7 @@ export interface ClaudeQueryOptions {
   readonly tools?: readonly string[];
   readonly strictMcpConfig: boolean;
   readonly mcpServers: Readonly<Record<string, ClaudeMcpServer>>;
-  readonly mcpServersDelivery: "initialize";
+  readonly mcpServersDelivery?: "initialize";
   readonly settingSources: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly cwd: string;
