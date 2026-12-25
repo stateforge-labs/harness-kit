@@ -332,7 +332,8 @@ turn and a `compacted` event. A message that fails in the middle has no usage, b
 An `outputSchema` offers the model a tool `StructuredOutput`, the same name as Claude's. Its input is checked in your process with the
 validator of `@modelcontextprotocol/sdk` (OpenCode's own check is silently off for some schemas), wrong input goes back to the model as an
 error, and a right one ends the run without another call. A run that ends without it is `no-output`. There is no limit of tries besides
-`maxTurns`.
+`maxTurns`, so a call that never fits ends `max-turns`, while the Claude engine can also end `unparsable` after a limit of tries of the
+program.
 
 The same scripts were run with Claude Code 2.1.358 and a stand-in model. Besides the table of hooks above:
 
@@ -340,7 +341,6 @@ The same scripts were run with Claude Code 2.1.358 and a stand-in model. Besides
 | --- | --- | --- |
 | `max-turns` after one tool call with `maxTurns: 1` | `turns: 2` | `turns: 1`, the calls that were made |
 | events of that run | `started`, `session`, `turn`, `tool`, `session`, `usage` | `started`, `turn`, `tool`, `usage` (no `session` events yet) |
-| a finishing call that never fits | ends `unparsable` after a number of tries of its own | goes on until `max-turns` |
 
 ### Account and declaration
 

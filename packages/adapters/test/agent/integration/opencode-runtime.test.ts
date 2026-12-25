@@ -18,31 +18,46 @@ afterAll(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 
+async function ran(maxTurns: number) {
+  const root = await mkdtemp(join(tmpdir(), "opencode-runtime-"));
+  roots.push(root);
+  const dirs = { cwd: join(root, "cwd"), home: join(root, "home"), configDir: join(root, "config"), tmpDir: join(root, "tmp") };
+  for (const dir of Object.values(dirs)) await mkdir(dir);
+  const server = await countingMcpServer();
+  const api = await recordingMessagesApi([messagesToolUseStream(`mcp__counter__${COUNT_TOOL}`, {}), messagesTextStream("done")]);
+  await using runtime = createRuntime({ agentEngines: { opencode: openCodeSdkEngine({ installDir: OPENCODE_DIR ?? "" }) } });
+  const agent = runtime.agent("opencode", {
+    credential: { mode: "api-key", key: secret(KEY), baseUrl: api.baseUrl },
+    dirs,
+    tools: { builtins: "off", mcp: [{ name: "counter", url: server.url, bearer: null, allow: [COUNT_TOOL] }], settings: "none" },
+    env: { kind: "closed", set: { PATH: "/usr/bin:/bin" } },
+    binary: { path: NODE_PROGRAM ?? "", runtime: "node" },
+  });
+  if (!agent.ok) throw new Error(agent.failure.message);
+  const run = agent.value.start({ instructions: "Count.", prompt: "count", model: "claude-sonnet-4-6", maxTurns });
+  const events: string[] = [];
+  for await (const event of run.events) events.push(event.kind);
+  const result = await run.settled;
+  const seen = { result, events, calls: server.calls(), keys: api.requests.map((request) => request.key) };
+  await api.close();
+  await server.close();
+  return seen;
+}
+
 describe.skipIf(!HAS_OPENCODE)("the runtime with the real OpenCode library, which AGENT_TEST_OPENCODE_DIR names", () => {
   test("a key that names no provider runs a tool of an MCP server and answers", async () => {
-    const root = await mkdtemp(join(tmpdir(), "opencode-runtime-"));
-    roots.push(root);
-    const dirs = { cwd: join(root, "cwd"), home: join(root, "home"), configDir: join(root, "config"), tmpDir: join(root, "tmp") };
-    for (const dir of Object.values(dirs)) await mkdir(dir);
-    const server = await countingMcpServer();
-    const api = await recordingMessagesApi([messagesToolUseStream(`mcp__counter__${COUNT_TOOL}`, {}), messagesTextStream("done")]);
-    await using runtime = createRuntime({ agentEngines: { opencode: openCodeSdkEngine({ installDir: OPENCODE_DIR ?? "" }) } });
-    const agent = runtime.agent("opencode", {
-      credential: { mode: "api-key", key: secret(KEY), baseUrl: api.baseUrl },
-      dirs,
-      tools: { builtins: "off", mcp: [{ name: "counter", url: server.url, bearer: null, allow: [COUNT_TOOL] }], settings: "none" },
-      env: { kind: "closed", set: { PATH: "/usr/bin:/bin" } },
-      binary: { path: NODE_PROGRAM ?? "", runtime: "node" },
-    });
-    if (!agent.ok) throw new Error(agent.failure.message);
-    const run = agent.value.start({ instructions: "Count.", prompt: "count", model: "claude-sonnet-4-6", maxTurns: 3 });
-    const events: string[] = [];
-    for await (const event of run.events) events.push(event.kind);
-    expect(await run.settled).toMatchObject({ ok: true, value: { text: "done", turns: 2 } });
-    expect(events).toEqual(["started", "turn", "tool", "usage", "turn", "text", "usage", "finished"]);
-    expect(server.calls()).toBe(1);
-    expect(api.requests.map((request) => request.key)).toEqual([KEY, KEY]);
-    await api.close();
-    await server.close();
+    const seen = await ran(3);
+    expect(seen.result).toMatchObject({ ok: true, value: { text: "done", turns: 2 } });
+    expect(seen.events).toEqual(["started", "turn", "tool", "usage", "turn", "text", "usage", "finished"]);
+    expect(seen.calls).toBe(1);
+    expect(seen.keys).toEqual([KEY, KEY]);
+  });
+
+  test("with one turn allowed the tool runs, the second call is not sent and one turn is reported", async () => {
+    const seen = await ran(1);
+    expect(seen.result).toMatchObject({ ok: false, failure: { kind: "max-turns", turns: 1 } });
+    expect(seen.events).toEqual(["started", "turn", "tool", "usage", "finished"]);
+    expect(seen.calls).toBe(1);
+    expect(seen.keys).toEqual([KEY]);
   });
 });
