@@ -16,7 +16,13 @@ describe("the hook support a driver declares", () => {
     expect(hooks[HookPoint.SessionStart].state).toBe("emulated");
   });
 
-  for (const [id, hooks] of [[codex.id, hooksOf(codex)], [opencode.id, hooksOf(opencode)]] as const) {
+  test("opencode supports every hook point, each with a measurement", () => {
+    for (const point of POINTS) {
+      expect(hooksOf(opencode)[point]).toMatchObject({ state: "supported", evidence: { version: "2.5.1" } });
+    }
+  });
+
+  for (const [id, hooks] of [[codex.id, hooksOf(codex)]] as const) {
     test(`${id} has no measured hook point`, () => {
       for (const point of POINTS) {
         expect(hooks[point].state).toBe("unmeasured");

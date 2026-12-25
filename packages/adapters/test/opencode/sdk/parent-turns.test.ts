@@ -6,62 +6,10 @@ import type { ChildMessage, ParentMessage } from "../../../src/opencode/engines/
 import type { AgentStart } from "../../../src/agent/types.ts";
 import { fakeClock } from "../../../src/testing/fake-clock.ts";
 import { fakeChild, type FakeChild } from "./fake-child.ts";
+import { FINISH, words, event, modelChild } from "./model-child.ts";
 import { collected, countingTools, runInput, TOOL, type CountingTools } from "./run-input.ts";
 
-const FINISH = "StructuredOutput";
 const SCHEMA = { type: "object", properties: { total: { type: "integer" } }, required: ["total"], additionalProperties: false };
-const COUNTS = { input: 10, output: 2, reasoning: 1, cache: { read: 0, write: 0 } };
-const NOTHING = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
-
-const event = (id: string, name: string, data: Record<string, unknown>): ChildMessage => ({ type: "event", event: name, data: { assistantMessageID: id, ...data } as never });
-const words = (id: string, text: string): ChildMessage[] => [event(id, "session.step.started", { model: { id: "stand-in-model" } }), event(id, "session.text.ended", { text }), event(id, "session.step.ended", { tokens: COUNTS })];
-/** What the library reports for the answer the child made itself: an empty text and no token. */
-const localAnswer = (id: string): ChildMessage[] => [event(id, "session.step.started", { model: { id: "stand-in-model" } }), event(id, "session.text.ended", { text: "" }), event(id, "session.step.ended", { tokens: NOTHING })];
-
-interface Call {
-  readonly name: string;
-  readonly input?: unknown;
-}
-
-/** One turn of the model: the calls it asks for, or the words it says. */
-type Turn = readonly Call[] | string;
-
-/** A child that asks before every model request, as the real one does, and plays `turns`. */
-function modelChild(turns: readonly Turn[]) {
-  let turn = 0;
-  let asks = 0;
-  let open = 0;
-  const request = (child: FakeChild): void => child.say({ type: "request", ask: (asks += 1), retry: false });
-  const play = (child: FakeChild, send: boolean): void => {
-    turn += 1;
-    const id = `msg_${turn}`;
-    const played = turns[turn - 1] ?? "done";
-    if (!send) {
-      localAnswer(id).forEach(child.say);
-      child.say({ type: "ended" });
-    } else if (typeof played === "string") {
-      words(id, played).forEach(child.say);
-      child.say({ type: "ended" });
-    } else {
-      open = played.length;
-      played.forEach((call, index) => {
-        child.say(event(id, "session.tool.input.started", { id: `c${turn}-${index}`, name: call.name }));
-        child.say(event(id, "session.tool.called", { id: `c${turn}-${index}`, input: {} }));
-      });
-      played.forEach((call, index) => child.say({ type: "tool_call", ask: turn * 100 + index, name: call.name, callId: `c${turn}-${index}`, input: (call.input ?? {}) as never }));
-    }
-  };
-  return fakeChild((message: ParentMessage, child) => {
-    if (message.type === "init") child.say({ type: "ready", tools: message.tools.map((tool) => tool.name), session: "ses_1" });
-    if (message.type === "prompt") request(child);
-    if (message.type === "go") play(child, message.send);
-    if (message.type === "answer" && (open -= 1) === 0) {
-      words(`msg_${turn}`, "").slice(2).forEach(child.say);
-      request(child);
-    }
-    if (message.type === "close") child.exit(0);
-  });
-}
 
 const sends = (child: FakeChild) => child.heard.flatMap((message) => (message.type === "go" ? [message.send] : []));
 const answers = (child: FakeChild) => child.heard.flatMap((message) => (message.type === "answer" ? [message] : []));

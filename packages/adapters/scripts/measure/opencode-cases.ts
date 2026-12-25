@@ -1,38 +1,33 @@
-// One case for each measured cell of the OpenCode agent engine. A case passes only when its control shows that it could have failed.
-import { mkdir, mkdtemp, readdir, readFile, readlink, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+// One case for each cell and hook point of the OpenCode agent engine. A case passes only when its control shows that it could have failed.
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentOptions } from "../../src/agent/types.ts";
-import { secret } from "../../src/core/secret.ts";
-import { openCodeSdkEngine } from "../../src/opencode/agent.ts";
-import { createRuntime } from "../../src/runtime/index.ts";
-import type { HarnessDriver } from "../../src/driver/port.ts";
-import { OPENCODE_DRIVER } from "../../src/opencode/driver.ts";
-import { CapabilityName, cell, Engine, supported } from "../../src/core/capability.ts";
-import { messagesTextStream } from "../../src/testing/index.ts";
-import { recordingMessagesApi } from "../../test/agent/integration/recording-messages-api.ts";
+import { isDeepStrictEqual } from "node:util";
+import { Kind, Pipeline, type Middleware, type NeutralKind, type NeutralReply } from "@stateforge-labs/harness-hooks";
+import { HookPoint } from "../../src/agent/constants.ts";
+import type { AgentEvent } from "../../src/agent/types.ts";
+import { CapabilityName } from "../../src/core/capability.ts";
+import { messagesTextStream, messagesToolUseStream } from "../../src/testing/index.ts";
+import { recordingMessagesApi, type RecordedRequest } from "../../test/agent/integration/recording-messages-api.ts";
+import { CANARY, filesWith, GIVEN, INSTRUCTIONS, KEY, makeWorld, PROMPT, run, TOOL, type Seen } from "./opencode-world.ts";
 
 /** What a case saw: each entry is one thing that must hold, by name. */
 export type Checks = Readonly<Record<string, boolean>>;
 export type Case = () => Promise<Checks>;
 
-export const INSTALL_DIR = process.env["AGENT_TEST_OPENCODE_DIR"] ?? "";
-export const NODE = process.env["AGENT_TEST_NODE"] ?? "";
-
 const PARENT_ONLY = "MEASURE_PARENT_ONLY";
-const GIVEN = "MEASURE_GIVEN";
-const CANARY = "canary-6b0e41";
-const KEY = `sk-ant-not-a-real-key-${CANARY}`;
+const PLANTED = "planted-4d91aa";
+const CONTEXT = "context-77c0de";
+const FINISH = "StructuredOutput";
+const TOTAL = { type: "object", properties: { total: { type: "integer" } }, required: ["total"], additionalProperties: false };
+const DONE = messagesTextStream("done", { input: 11, output: 3 });
+const callOf = (tool: string, input: unknown = {}) => messagesToolUseStream(tool, input, { input: 7, output: 2 });
+const COUNT_ONCE = [callOf(TOOL), DONE];
 
-/** The cells under measurement are opened for the measuring run only: the shipped driver opens them from what is written here. */
-const measuring: HarnessDriver<"opencode"> = {
-  ...OPENCODE_DRIVER,
-  capabilities: {
-    ...OPENCODE_DRIVER.capabilities,
-    [CapabilityName.ClosedEnv]: cell(OPENCODE_DRIVER.capabilities[CapabilityName.ClosedEnv][Engine.Cli], supported),
-    [CapabilityName.BaseUrl]: cell(OPENCODE_DRIVER.capabilities[CapabilityName.BaseUrl][Engine.Cli], supported),
-  },
-};
+const toolNames = (request: RecordedRequest | undefined): string[] => ((request?.body["tools"] as { name: string }[] | undefined) ?? []).map((tool) => tool.name);
+const carries = (request: RecordedRequest | undefined, text: string): boolean => request !== undefined && JSON.stringify(request.body).includes(text);
+const anyCarries = (seen: Seen, text: string): boolean => seen.requests.some((request) => carries(request, text));
+const unknownTools = (events: readonly AgentEvent[]): number => events.filter((event) => event.kind === "refused" && event.source === "unknown-tool").length;
 
 async function environmentsIn(directory: string): Promise<string[]> {
   const found: string[] = [];
@@ -46,33 +41,13 @@ async function environmentsIn(directory: string): Promise<string[]> {
   return found;
 }
 
-/** One run through the runtime; `during` looks at the run while the model request waits for its answer. */
-async function run(baseUrl: string | null, during: (cwd: string) => Promise<void> = () => Promise.resolve()) {
-  const root = await mkdtemp(join(tmpdir(), "opencode-measure-"));
-  const dirs = { cwd: join(root, "cwd"), home: join(root, "home"), configDir: join(root, "config"), tmpDir: join(root, "tmp") };
-  for (const dir of Object.values(dirs)) await mkdir(dir);
-  const api = await recordingMessagesApi([messagesTextStream("done")], () => during(dirs.cwd));
-  const options: AgentOptions = {
-    credential: { mode: "api-key", key: secret(KEY), baseUrl: baseUrl ?? api.baseUrl },
-    dirs,
-    tools: { builtins: "off", mcp: [], settings: "none" },
-    env: { kind: "closed", set: { PATH: "/usr/bin:/bin", [GIVEN]: CANARY } },
-    binary: { path: NODE, runtime: "node" },
-  };
-  await using runtime = createRuntime({ drivers: { opencode: measuring }, agentEngines: { opencode: openCodeSdkEngine({ installDir: INSTALL_DIR }) } });
-  const agent = runtime.agent("opencode", options);
-  if (!agent.ok) throw new Error(agent.failure.message);
-  const result = await agent.value.start({ instructions: "Answer.", prompt: "Say done.", model: "claude-sonnet-4-6", maxTurns: 1 }).settled;
-  await api.close();
-  await rm(root, { recursive: true, force: true });
-  return { ok: result.ok, requests: api.requests };
-}
-
 async function closedEnvironment(): Promise<Checks> {
   process.env[PARENT_ONLY] = CANARY;
   let seen: string[] = [];
-  const ran = await run(null, async (cwd) => {
-    seen = await environmentsIn(cwd);
+  const ran = await run({
+    during: async (cwd) => {
+      seen = await environmentsIn(cwd);
+    },
   });
   delete process.env[PARENT_ONLY];
   return {
@@ -85,11 +60,11 @@ async function closedEnvironment(): Promise<Checks> {
 }
 
 async function baseUrl(): Promise<Checks> {
-  const planted = await recordingMessagesApi([messagesTextStream("done")]);
+  const planted = await recordingMessagesApi([DONE]);
   process.env["ANTHROPIC_BASE_URL"] = planted.baseUrl;
-  const ran = await run(null);
+  const ran = await run();
   delete process.env["ANTHROPIC_BASE_URL"];
-  const elsewhere = await run(planted.baseUrl);
+  const elsewhere = await run({ baseUrl: planted.baseUrl });
   await planted.close();
   return {
     ran: ran.ok && elsewhere.ok,
@@ -99,7 +74,198 @@ async function baseUrl(): Promise<Checks> {
   };
 }
 
+async function builtinToolsOff(): Promise<Checks> {
+  const world = await makeWorld();
+  const mark = join(world.root, "mark");
+  const ran = await run({ world, scripts: [callOf("shell", { command: `touch ${mark}` }), callOf("bash", { command: `touch ${mark}` }), callOf(TOOL), DONE] });
+  const executed = existsSync(mark);
+  await rm(world.root, { recursive: true, force: true });
+  return {
+    ran: ran.ok,
+    "only the tool of the server is offered": ran.requests.every((request) => isDeepStrictEqual(toolNames(request), [TOOL])),
+    "a shell call runs nothing": !executed,
+    "a call of an offered tool does run (control)": ran.calls === 1,
+  };
+}
+
+async function unknownToolDetection(): Promise<Checks> {
+  const unknown = await run({ scripts: [callOf("no_such_tool"), DONE] });
+  const known = await run({ scripts: COUNT_ONCE });
+  return {
+    ran: unknown.ok && known.ok,
+    "a call of an unknown tool is told as refused": unknownTools(unknown.events) === 1,
+    "no server saw it": unknown.calls === 0,
+    "a call of a known tool is not (control)": unknownTools(known.events) === 0 && known.calls === 1,
+  };
+}
+
+async function mcpNone(): Promise<Checks> {
+  const none = await run({ server: false, scripts: [callOf(TOOL), DONE] });
+  const some = await run();
+  return {
+    ran: none.ok && some.ok,
+    "no tool is offered": toolNames(none.requests[0]).length === 0,
+    "a server that is not named gets no request": none.asked === 0,
+    "a named server is listed and offered (control)": some.asked > 0 && toolNames(some.requests[0]).includes(TOOL),
+  };
+}
+
+async function mcpAllowlist(): Promise<Checks> {
+  const narrow = await run({ allow: ["other"], scripts: [callOf(TOOL), DONE] });
+  const wide = await run({ allow: ["count"], scripts: COUNT_ONCE });
+  return {
+    ran: narrow.ok && wide.ok,
+    "a tool outside the list is not offered": !toolNames(narrow.requests[0]).includes(TOOL),
+    "a call of it reaches no server": narrow.calls === 0,
+    "a tool on the list is offered and runs (control)": toolNames(wide.requests[0]).includes(TOOL) && wide.calls === 1,
+  };
+}
+
+async function settingsSources(): Promise<Checks> {
+  const world = await makeWorld();
+  const planted = `${PLANTED} must not be read`;
+  const config = JSON.stringify({ instructions: ["planted.md"], mcp: { planted: { type: "remote", url: "http://127.0.0.1:1/planted" } } });
+  const places = [world.dirs.cwd, world.dirs.home, world.dirs.configDir, join(world.dirs.home, ".config", "opencode"), join(world.dirs.cwd, ".opencode"), join(world.dirs.configDir, "opencode")];
+  for (const place of places) {
+    await mkdir(place, { recursive: true });
+    for (const name of ["AGENTS.md", "CLAUDE.md", "planted.md"]) await writeFile(join(place, name), planted);
+    await writeFile(join(place, "opencode.json"), config);
+  }
+  const ran = await run({ world });
+  const spoken = await run({ start: { prompt: planted } });
+  await rm(world.root, { recursive: true, force: true });
+  return {
+    ran: ran.ok && spoken.ok,
+    "no planted text reaches the model": !anyCarries(ran, PLANTED),
+    "no planted server is offered": isDeepStrictEqual(toolNames(ran.requests[0]), [TOOL]),
+    "the instructions of the run arrive": carries(ran.requests[0], INSTRUCTIONS),
+    "the text would be found if it were sent (control)": anyCarries(spoken, PLANTED),
+  };
+}
+
+async function ephemeral(): Promise<Checks> {
+  const world = await makeWorld();
+  const ran = await run({ world, start: { prompt: PLANTED } });
+  const left = await filesWith(world, PLANTED);
+  await writeFile(join(world.dirs.home, "control"), PLANTED);
+  const found = await filesWith(world, PLANTED);
+  await rm(world.root, { recursive: true, force: true });
+  return {
+    ran: ran.ok && anyCarries(ran, PLANTED),
+    "no file of the run holds the prompt": left.length === 0,
+    "a file that holds it would be found (control)": found.length === 1,
+  };
+}
+
+async function structuredOutput(): Promise<Checks> {
+  const scripts = [callOf(FINISH, { total: "three" }), callOf(FINISH, { total: 3 })];
+  const asked = await run({ scripts, start: { outputSchema: TOTAL } });
+  const plain = await run();
+  return {
+    ran: asked.ok && plain.ok,
+    "the output is the accepted input": isDeepStrictEqual(asked.output, { total: 3 }),
+    "a wrong input went back as an error": carries(asked.requests[1], "is_error"),
+    "no call follows the accepted one": asked.requests.length === 2,
+    "a run without a schema offers no such tool (control)": !toolNames(plain.requests[0]).includes(FINISH),
+  };
+}
+
+async function perTurnUsage(): Promise<Checks> {
+  const two = await run({ scripts: COUNT_ONCE });
+  const one = await run();
+  const used = (seen: Seen) => seen.events.flatMap((event) => (event.kind === "usage" ? [event] : []));
+  return {
+    ran: two.ok && one.ok,
+    "each message has its own entry with its own counts": isDeepStrictEqual(used(two).map((entry) => [entry.turn, entry.input, entry.output]), [[1, 7, 2], [2, 11, 3]]),
+    "one message gives one entry (control)": used(one).length === 1,
+  };
+}
+
+interface Heard {
+  readonly kinds: NeutralKind[];
+  readonly pipeline: Pipeline;
+}
+
+/** A pipeline that writes down what it hears, then answers with `reply` for `on`. */
+function hearing(on: NeutralKind, reply: NeutralReply | null = null): Heard {
+  const kinds: NeutralKind[] = [];
+  const layer: Middleware = (ctx, next) => {
+    kinds.push(ctx.event.kind);
+    return ctx.event.kind === on && reply !== null ? reply : next();
+  };
+  return { kinds, pipeline: new Pipeline().use(layer) };
+}
+
+const times = (heard: Heard, kind: NeutralKind): number => heard.kinds.filter((one) => one === kind).length;
+const hooked = (heard: Heard, scripts = COUNT_ONCE) => run({ scripts, start: { hooks: { pipeline: heard.pipeline } } });
+
+async function preTool(): Promise<Checks> {
+  const denying = hearing(Kind.PreTool, { deny: { reason: PLANTED } });
+  const allowing = hearing(Kind.PreTool);
+  const denied = await hooked(denying);
+  const allowed = await hooked(allowing);
+  return {
+    ran: denied.ok && allowed.ok,
+    "the pipeline heard the call once": times(denying, Kind.PreTool) === 1,
+    "a denied call reaches no server": denied.calls === 0,
+    "the model reads the reason": carries(denied.requests[1], PLANTED),
+    "an allowed call reaches the server (control)": allowed.calls === 1,
+  };
+}
+
+async function postTool(): Promise<Checks> {
+  const adding = hearing(Kind.PostTool, { context: CONTEXT });
+  const none = hearing(Kind.PostTool);
+  const added = await hooked(adding);
+  const plain = await hooked(none);
+  return {
+    ran: added.ok && plain.ok,
+    "the pipeline heard the result once": times(adding, Kind.PostTool) === 1,
+    "its context reaches the model": carries(added.requests[1], CONTEXT),
+    "no context, none sent (control)": !carries(plain.requests[1], CONTEXT),
+  };
+}
+
+async function opening(kind: NeutralKind): Promise<Checks> {
+  const adding = hearing(kind, { context: CONTEXT });
+  const none = hearing(kind);
+  const added = await hooked(adding, [DONE]);
+  const plain = await hooked(none, [DONE]);
+  return {
+    ran: added.ok && plain.ok,
+    "the pipeline heard it once": times(adding, kind) === 1,
+    "its context is in the first request": carries(added.requests[0], CONTEXT) && carries(added.requests[0], PROMPT),
+    "no context, none sent (control)": !carries(plain.requests[0], CONTEXT),
+  };
+}
+
+async function stop(): Promise<Checks> {
+  let asked = 0;
+  const once: Middleware = (ctx, next) => (ctx.event.kind === Kind.Stop && (asked += 1) === 1 ? { continue: { reason: PLANTED } } : next());
+  const continued = await run({ start: { hooks: { pipeline: new Pipeline().use(once) } } });
+  const stopped = await run();
+  return {
+    ran: continued.ok && stopped.ok,
+    "the pipeline was asked at each end": asked === 2,
+    "continue gives a further call that carries the reason": continued.requests.length === 2 && carries(continued.requests[1], PLANTED),
+    "without it the run ends at once (control)": stopped.requests.length === 1,
+  };
+}
+
 export const OPENCODE_CASES: Readonly<Record<string, Case>> = {
+  [CapabilityName.BuiltinToolsOff]: builtinToolsOff,
+  [CapabilityName.McpNone]: mcpNone,
+  [CapabilityName.McpAllowlist]: mcpAllowlist,
   [CapabilityName.ClosedEnv]: closedEnvironment,
+  [CapabilityName.SettingsSources]: settingsSources,
   [CapabilityName.BaseUrl]: baseUrl,
+  [CapabilityName.StructuredOutput]: structuredOutput,
+  [CapabilityName.Ephemeral]: ephemeral,
+  [CapabilityName.PerTurnUsage]: perTurnUsage,
+  [CapabilityName.UnknownToolDetection]: unknownToolDetection,
+  [HookPoint.PreTool]: preTool,
+  [HookPoint.PostTool]: postTool,
+  [HookPoint.PromptSubmit]: () => opening(Kind.PromptSubmit),
+  [HookPoint.Stop]: stop,
+  [HookPoint.SessionStart]: () => opening(Kind.SessionStart),
 };

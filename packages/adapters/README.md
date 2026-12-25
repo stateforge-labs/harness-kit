@@ -233,21 +233,21 @@ SDK engine:
 | Capability | Claude | Codex | OpenCode |
 | --- | --- | --- | --- |
 | `effort` | supported | unsupported: not-implemented | unsupported: not-implemented |
-| `structured-output` | supported | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
+| `structured-output` | supported | unmeasured: has this harness been measured for the agent facet? | supported |
 | `sessions-delete` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `ephemeral` | supported | unsupported: harness-limit | unmeasured: has this harness been measured for the agent facet? |
+| `ephemeral` | supported | unsupported: harness-limit | supported |
 | `cost` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `settings-sources` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
-| `builtin-tools-off` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
-| `mcp-none` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
-| `mcp-allowlist` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
+| `settings-sources` | supported | unsupported: not-implemented | supported |
+| `builtin-tools-off` | supported | unsupported: not-implemented | supported |
+| `mcp-none` | supported | unsupported: not-implemented | supported |
+| `mcp-allowlist` | supported | unsupported: not-implemented | supported |
 | `mcp-stdio` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
 | `closed-env` | supported | unmeasured: does a closed environment keep a Codex SDK run working? | supported |
 | `base-url` | supported | unsupported: not-implemented | supported |
 | `resume` | supported | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
 | `resume-checkpoint` | supported | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
-| `per-turn-usage` | supported | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? |
-| `unknown-tool-detection` | supported | unmeasured: one exec tool nests the other tools; can an unknown tool be told apart? | unmeasured: has this harness been measured for the agent facet? |
+| `per-turn-usage` | supported | unsupported: not-implemented | supported |
+| `unknown-tool-detection` | supported | unmeasured: one exec tool nests the other tools; can an unknown tool be told apart? | supported |
 | `session-store` | supported | unsupported: harness-limit | unsupported: harness-limit |
 | `max-budget` | supported | unsupported: not-implemented | unsupported: not-implemented |
 <!-- sdk-cells:end -->

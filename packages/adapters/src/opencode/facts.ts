@@ -1,8 +1,7 @@
-import { HOOK_SUPPORT_UNKNOWN } from "../agent/constants.ts";
 import { AccountKind, BrokenHook } from "../core/declared.ts";
 import { deepFreeze } from "../core/profile.ts";
 import type { DriverFacts } from "../driver/port.ts";
-import { OPENCODE_CAPABILITIES } from "./capabilities.ts";
+import { OPENCODE_CAPABILITIES, OPENCODE_HOOK_SUPPORT } from "./capabilities.ts";
 import { OPENCODE_AGENT_WORD, OPENCODE_ID, OPENCODE_KEY_PROVIDER } from "./id.ts";
 import { OPENCODE_PROFILE } from "./profile.ts";
 import { OPENCODE_SDK_VERSION } from "./sdk-version.ts";
@@ -17,7 +16,7 @@ export const OPENCODE_FACTS: DriverFacts<"opencode"> = deepFreeze({
   also: [],
   profile: OPENCODE_PROFILE,
   capabilities: OPENCODE_CAPABILITIES,
-  hooks: HOOK_SUPPORT_UNKNOWN,
+  hooks: OPENCODE_HOOK_SUPPORT,
   agentFacts: {
     program: OPENCODE_SDK_VERSION,
     accounts: [{ provider: OPENCODE_KEY_PROVIDER, kind: AccountKind.Key }],

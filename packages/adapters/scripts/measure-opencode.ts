@@ -17,7 +17,8 @@ export const OPENCODE_MEASUREMENTS: readonly Measurement[] = [
 
 const date = new Date().toISOString().slice(0, 10);
 const outcomes: { readonly row: Measurement; readonly seen: unknown }[] = [];
-for (const [cell, measure] of Object.entries(OPENCODE_CASES)) {
+const only = process.argv.slice(2);
+for (const [cell, measure] of Object.entries(OPENCODE_CASES).filter(([name]) => only.length === 0 || only.includes(name))) {
   const seen = await measure().then(
     (checks) => checks,
     (error: unknown) => ({ [`threw: ${error instanceof Error ? error.message : String(error)}`]: false }),
@@ -25,6 +26,8 @@ for (const [cell, measure] of Object.entries(OPENCODE_CASES)) {
   const result = Object.values(seen).every((held) => held) ? MeasurementResult.Passed : MeasurementResult.Failed;
   outcomes.push({ row: { cell, version: OPENCODE_SDK_VERSION, program: OPENCODE_SDK_VERSION, date, ref: `${CASES_FILE}#${cell}`, result }, seen });
 }
-await writeFile(OUTPUT, `${HEADER}${outcomes.map((outcome) => `  ${JSON.stringify(outcome.row)},\n`).join("")}];\n`);
-console.log(JSON.stringify(outcomes, null, 1));
+if (only.length === 0) {
+  await writeFile(OUTPUT, `${HEADER}${outcomes.map((outcome) => `  ${JSON.stringify(outcome.row)},\n`).join("")}];\n`);
+}
+console.log(JSON.stringify(outcomes.map((outcome) => [outcome.row.cell, outcome.row.result === MeasurementResult.Passed ? "passed" : outcome.seen])));
 process.exit(0);

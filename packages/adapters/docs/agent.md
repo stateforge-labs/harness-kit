@@ -351,9 +351,9 @@ OpenCode runs with an API key of one account, `anthropic`; a plan is not offered
 `baseUrl`, which is what an agent run passes, is that account. It has no special options, so a run that sets `harnessOptions` is refused,
 and it has no `maxBudgetUsd`.
 
-Only `closed-env` and `base-url` are measured for this engine (`scripts/measure-opencode.ts`). Every other cell and every hook point is
-still unmeasured, so the declaration claims no resume, usage, structured output or hook ability for it yet, although a run carries them as
-described above.
+The cells and all five hook points are measured with the real library (`scripts/measure-opencode.ts`, each case with a control). Resume,
+session store and effort have no row yet, so a run that asks for them is refused. The exported `agentContract` passes over a child in
+memory except its checks of sessions and resume.
 
 ## Adding a harness
 
@@ -434,5 +434,5 @@ Not established, and therefore not claimed anywhere in the tables:
 - a cancel in the middle of a real model answer (the live cancel of 2026-11-09 came after the whole answer had arrived);
 - a cancel with a grandchild that outlives the leader, on a real SDK run (covered by a test with real processes);
 - the platform binary bundled with the SDK package, Windows and macOS (the reap uses a POSIX process group);
-- every hook point of a harness other than Claude (`unmeasured`);
-- Codex and OpenCode under their SDKs.
+- every hook point of Codex (`unmeasured`);
+- Codex under its SDK, and OpenCode under its library for resume, the session store and effort.

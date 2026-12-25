@@ -1,5 +1,6 @@
 import { CapabilityName, cell, emulated, supported, unmeasuredSupport, unsupported, UnsupportedReason, type Capabilities, type Support } from "../core/capability.ts";
 import { measuredSupport } from "../core/measurement.ts";
+import { HookPoint } from "../agent/constants.ts";
 import { OPENCODE_MEASURED, OpenCodeToolsOffLeftovers } from "./constants.ts";
 import { OPENCODE_MEASUREMENTS } from "./measurements.ts";
 
@@ -20,21 +21,29 @@ export const OPENCODE_SDK_NO_STORE = unsupported(UnsupportedReason.HarnessLimit)
 
 export const OPENCODE_CAPABILITIES: Capabilities = {
   [CapabilityName.Effort]: cell(unmeasuredSupport("2.2.6 documents provider/model#variant in --model; is there an effort flag?")),
-  [CapabilityName.StructuredOutput]: cell(unsupported(UnsupportedReason.NotImplemented), OPENCODE_SDK_UNMEASURED),
+  [CapabilityName.StructuredOutput]: cell(unsupported(UnsupportedReason.NotImplemented), sdk(CapabilityName.StructuredOutput)),
   [CapabilityName.SessionsDelete]: cell(unsupported(UnsupportedReason.NotImplemented)),
-  [CapabilityName.Ephemeral]: cell(OPENCODE_EPHEMERAL, OPENCODE_SDK_UNMEASURED),
+  [CapabilityName.Ephemeral]: cell(OPENCODE_EPHEMERAL, sdk(CapabilityName.Ephemeral)),
   [CapabilityName.Cost]: cell(supported),
-  [CapabilityName.SettingsSources]: cell(OPENCODE_SETTINGS_SKIP, OPENCODE_SDK_UNMEASURED),
-  [CapabilityName.BuiltinToolsOff]: cell(OPENCODE_BUILTINS_OFF, OPENCODE_SDK_UNMEASURED),
-  [CapabilityName.McpNone]: cell(OPENCODE_MCP_NONE, OPENCODE_SDK_UNMEASURED),
-  [CapabilityName.McpAllowlist]: cell(unsupported(UnsupportedReason.EngineLimit), OPENCODE_SDK_UNMEASURED),
+  [CapabilityName.SettingsSources]: cell(OPENCODE_SETTINGS_SKIP, sdk(CapabilityName.SettingsSources)),
+  [CapabilityName.BuiltinToolsOff]: cell(OPENCODE_BUILTINS_OFF, sdk(CapabilityName.BuiltinToolsOff)),
+  [CapabilityName.McpNone]: cell(OPENCODE_MCP_NONE, sdk(CapabilityName.McpNone)),
+  [CapabilityName.McpAllowlist]: cell(unsupported(UnsupportedReason.EngineLimit), sdk(CapabilityName.McpAllowlist)),
   [CapabilityName.McpStdio]: cell(unsupported(UnsupportedReason.NotImplemented)),
   [CapabilityName.ClosedEnv]: cell(OPENCODE_CLOSED_ENV, sdk(CapabilityName.ClosedEnv)),
   [CapabilityName.BaseUrl]: cell(OPENCODE_BASE_URL, sdk(CapabilityName.BaseUrl)),
   [CapabilityName.Resume]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
   [CapabilityName.ResumeCheckpoint]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
-  [CapabilityName.PerTurnUsage]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
-  [CapabilityName.UnknownToolDetection]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_UNMEASURED),
+  [CapabilityName.PerTurnUsage]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.PerTurnUsage)),
+  [CapabilityName.UnknownToolDetection]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.UnknownToolDetection)),
   [CapabilityName.SessionStore]: cell(unmeasuredSupport(AGENT_UNMEASURED), OPENCODE_SDK_NO_STORE),
   [CapabilityName.MaxBudget]: cell(unsupported(UnsupportedReason.NotImplemented)),
+};
+
+export const OPENCODE_HOOK_SUPPORT: Readonly<Record<HookPoint, Support>> = {
+  [HookPoint.PreTool]: measuredSupport(OPENCODE_MEASUREMENTS, HookPoint.PreTool),
+  [HookPoint.PostTool]: measuredSupport(OPENCODE_MEASUREMENTS, HookPoint.PostTool),
+  [HookPoint.PromptSubmit]: measuredSupport(OPENCODE_MEASUREMENTS, HookPoint.PromptSubmit),
+  [HookPoint.Stop]: measuredSupport(OPENCODE_MEASUREMENTS, HookPoint.Stop),
+  [HookPoint.SessionStart]: measuredSupport(OPENCODE_MEASUREMENTS, HookPoint.SessionStart),
 };
