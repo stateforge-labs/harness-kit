@@ -25,6 +25,7 @@ describe("the ./runtime value surface", () => {
       "UnavailableReason",
       "UnsupportedReason",
       "createRuntime",
+      "evidenceOf",
       "fail",
       "isSecret",
       "isUsable",
