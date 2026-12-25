@@ -21,7 +21,6 @@ const OPTIONS: AgentOptions = {
   binary: { path: "/opt/node", runtime: "node" },
 };
 
-const NOT_YET: readonly string[] = [AgentContractCheck.SessionEvent, AgentContractCheck.ResumeMissRecovered, AgentContractCheck.ResumeMissRefused];
 const CALL: Turn = [{ name: TOOL }];
 
 interface Scene {
@@ -84,6 +83,7 @@ function subject(): AgentContractSubject {
   const broken = scene(() => modelChild([CALL, "done"]));
   const stopBroken = scene(() => modelChild(["done"]));
   const cancel = scene(holding);
+  const miss = scene(() => modelChild(["done"]));
   const deny = scene(() => modelChild([CALL, "done"]), { hooks: { pipeline: DENYING } });
   let echoed: readonly string[] = [];
   const echo = scene(() => modelChild(reading(echoed)));
@@ -96,6 +96,7 @@ function subject(): AgentContractSubject {
     driver: OPENCODE_DRIVER,
     broken: { beforeTool: { runtime: broken.runtime, reached: broken.reached }, stop: { runtime: stopBroken.runtime } },
     cancel,
+    resumeMiss: { runtime: miss.runtime, inputs: miss.inputs },
     deny: { runtime: deny.runtime, inputs: deny.inputs, tool: "count" },
     echo: {
       runtime: (values) => {
@@ -108,9 +109,9 @@ function subject(): AgentContractSubject {
 }
 
 describe("the exported contract suite against the OpenCode engine over a child in memory", () => {
-  test("every check passes but those of sessions and resume, which this engine does not have yet", async () => {
+  test("every check passes", async () => {
     const checks = await agentContract(subject());
-    expect(checks.filter((check) => !check.ok && !NOT_YET.includes(check.name))).toEqual([]);
+    expect(checks.filter((check) => !check.ok)).toEqual([]);
     expect(checks.map((check) => check.name)).toEqual(Object.values(AgentContractCheck));
   });
 });
