@@ -1,4 +1,4 @@
-import { AccountKind, PlanTerm } from "../core/declared.ts";
+import { AccountKind, BrokenHook, PlanTerm } from "../core/declared.ts";
 import { deepFreeze } from "../core/profile.ts";
 import type { DriverFacts } from "../driver/port.ts";
 import { CLAUDE_CAPABILITIES } from "./capabilities.ts";
@@ -28,6 +28,7 @@ export const CLAUDE_FACTS: DriverFacts<"claude"> = Object.freeze({
       ],
       planTerms: [PlanTerm.OwnerOnly, PlanTerm.UnmodifiedProgramOnly],
       protocols: [PROTOCOL],
+      brokenHooks: { before_tool: BrokenHook.Refuses, stop: BrokenHook.RunFails },
     },
   }),
   harnessOptions: Object.freeze({ schema: CLAUDE_HARNESS_OPTIONS }),

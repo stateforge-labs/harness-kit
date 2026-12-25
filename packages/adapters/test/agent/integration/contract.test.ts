@@ -5,12 +5,13 @@ import type { AgentEngineImpl } from "../../../src/agent/engine.ts";
 import type { AgentOptions } from "../../../src/agent/types.ts";
 import { claudeHookCallbacks } from "../../../src/claude/hooks/index.ts";
 import { claudeSdkEngine } from "../../../src/claude/engines/sdk.ts";
+import { CLAUDE_DRIVER } from "../../../src/claude/driver.ts";
 import { TOOLS_OFF } from "../../../src/core/policy.ts";
 import { secret } from "../../../src/core/secret.ts";
 import { createRuntime } from "../../../src/runtime/index.ts";
 import { agentContract, AgentContractCheck, claudeMessages, fakeAgentEngine, fakeClaudeQuery, fakeFs, fakeHarness, type AgentContractSubject, type AgentRuntime, type FakeClaudeMessages, type FakeHarness, type FakeHarnessBehaviour, type FakeClaudeQueryBehaviour, type FakeClaudeQueryCall } from "../../../src/testing/index.ts";
 import { fixture } from "../hooks/support.ts";
-import { DENIED_TOOL, denyEvents, echoEvents, normalEvents } from "../../testing/agent/support/subjects.ts";
+import { brokenCallEvents, DENIED_TOOL, denyEvents, echoEvents, normalEvents } from "../../testing/agent/support/subjects.ts";
 import { fail } from "../../../src/core/result.ts";
 import type { EnvSource } from "../../../src/env.ts";
 
@@ -88,7 +89,19 @@ function seam(messages: FakeClaudeMessages, behaviour: FakeClaudeQueryBehaviour 
   return recording(claudeSdkEngine({ query: fakeClaudeQuery(messages, behaviour), hooks: claudeHookCallbacks }));
 }
 
+function stopMessages(): readonly unknown[] {
+  const messages = baseMessages();
+  return [...messages.slice(0, -1), claudeMessages.hookCall("Stop", fixture("p1-Stop-1.json")), messages.at(-1)];
+}
+
+/** Whether a hook reply of the fake query lets the asked-about call go on. */
+function wentOn(reply: Record<string, unknown>): boolean {
+  const output = reply["hookSpecificOutput"] as Record<string, unknown> | undefined;
+  return output?.["permissionDecision"] !== "deny";
+}
+
 function claudeSubject(): AgentContractSubject {
+  let asked = fakeClaudeQuery(denyMessages());
   let base = seam(baseMessages());
   let cancel = seam(baseMessages(), { holdOpen: true });
   let deny = seam(denyMessages());
@@ -103,6 +116,17 @@ function claudeSubject(): AgentContractSubject {
     id: "claude",
     inputs: () => base.starts,
     engine: base,
+    driver: CLAUDE_DRIVER,
+    broken: {
+      beforeTool: {
+        runtime: () => {
+          asked = fakeClaudeQuery(denyMessages());
+          return runtimeOf(recording(claudeSdkEngine({ query: asked, hooks: claudeHookCallbacks })));
+        },
+        reached: () => asked.hookReplies.filter(wentOn).length,
+      },
+      stop: { runtime: () => runtimeOf(seam(stopMessages())) },
+    },
     cancel: {
       runtime: () => {
         cancel = seam(baseMessages(), { holdOpen: true });
@@ -158,6 +182,7 @@ function parrotSubject(): AgentContractSubject {
     options: OPTIONS,
     id: "parrot",
     engine: fakeHarness().driver.run.agent as AgentEngineImpl<string>,
+    driver: fakeHarness().driver,
     cancel: parrot({ holdOpen: true }),
     resumeMiss: parrot(),
     echo: {
@@ -196,6 +221,11 @@ describe("the exported contract suite against the real facet", () => {
       id: "claude",
       inputs: () => latest.starts,
       engine: fakeAgentEngine("claude", []),
+      driver: CLAUDE_DRIVER,
+      broken: {
+        beforeTool: { runtime: through(() => [{ events: brokenCallEvents() }]), reached: () => 0 },
+        stop: { runtime: through(() => [{ events: [], result: fail({ kind: "hook-broken" as const, message: "broken", point: "stop" as const }) }]) },
+      },
       cancel: {
         runtime: () => {
           cancelEngine = fakeAgentEngine("claude", [{ events: normalEvents(), delayMs: 40, settleDelayMs: 60 }]);

@@ -8,6 +8,9 @@ export type AgentTree = (typeof AgentTree)[keyof typeof AgentTree];
 export const HookPoint = { PreTool: "pre-tool", PostTool: "post-tool", Stop: "stop", SessionStart: "session-start", PromptSubmit: "prompt-submit" } as const;
 export type HookPoint = (typeof HookPoint)[keyof typeof HookPoint];
 
+/** The reason of every refusal made because the hooks broke. It never carries the text of the error. */
+export const HOOK_BROKEN = "hook-broken";
+
 export const AgentWhy = {
   CliEngine: "agent-runs-use-the-sdk-engine",
   NeedsClosedEnv: "agent-env-must-be-closed",

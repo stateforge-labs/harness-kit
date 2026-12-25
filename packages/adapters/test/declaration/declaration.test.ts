@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE_DRIVER } from "../../src/claude/driver.ts";
+import { CLAUDE_FACTS } from "../../src/claude/facts.ts";
+import { HookPoint } from "../../src/agent/constants.ts";
+import { unmeasuredSupport } from "../../src/core/capability.ts";
+import type { BrokenHooks } from "../../src/core/declared.ts";
+import { declarationFrom } from "../../src/declaration/build.ts";
 import { PlanTerm } from "../../src/core/declared.ts";
 import { declarationDigest, declarationOf, harnessDeclarations } from "../../src/declaration/index.ts";
 import { canonicalDigest } from "../../src/declaration/digest.ts";
@@ -78,6 +83,26 @@ describe("the declaration", () => {
     for (const driver of [builtinDrivers().codex, builtinDrivers().opencode]) {
       expect(driver.agentFacts).toBeUndefined();
     }
+  });
+});
+
+function hooksDeclared(brokenHooks: BrokenHooks | undefined, over: Partial<typeof CLAUDE_FACTS> = {}) {
+  return declarationFrom({ ...CLAUDE_FACTS, ...over, agentFacts: { ...CLAUDE_FACTS.agentFacts!, brokenHooks } })?.abilities.hooks;
+}
+
+describe("what a broken hook does is declared only when the driver states it", () => {
+  test("a driver that states nothing declares nothing, whatever its hooks are", () => {
+    expect(hooksDeclared(undefined)).toEqual({});
+  });
+
+  test("each point is copied as stated", () => {
+    expect(hooksDeclared({ before_tool: "refuses" })).toEqual({ before_tool: "refuses" });
+    expect(hooksDeclared({ stop: "run-fails" })).toEqual({ stop: "run-fails" });
+  });
+
+  test("a statement for a point whose hooks are not usable is not copied", () => {
+    const hooks = { ...CLAUDE_FACTS.hooks!, [HookPoint.PreTool]: unmeasuredSupport("does it run?") };
+    expect(hooksDeclared({ before_tool: "refuses", stop: "run-fails" }, { hooks })).toEqual({ stop: "run-fails" });
   });
 });
 

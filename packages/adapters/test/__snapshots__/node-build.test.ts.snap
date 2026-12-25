@@ -14,14 +14,10 @@ export declare function declarationOf(word: string): HarnessDeclaration | null;
 export declare function declarationDigest(): string;
 
 // declaration/build.d.ts
-import type { Account } from "../core/declared.ts";
+import { type Account, type BrokenHooks } from "../core/declared.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { DriverFacts } from "../driver/port.ts";
 export declare const DECLARATION_VERSION = 1;
-export declare const HookAbility: {
-    readonly Refuses: "refuses";
-    readonly RunFails: "run-fails";
-};
 /** What one harness with an agent engine can do, as plain data for a wire. */
 export interface HarnessDeclaration {
     readonly version: typeof DECLARATION_VERSION;
@@ -40,10 +36,7 @@ export interface HarnessDeclaration {
     readonly accounts: readonly Account[];
     readonly protocols: readonly string[];
     readonly abilities: {
-        readonly hooks: {
-            readonly before_tool?: "refuses";
-            readonly stop?: "run-fails";
-        };
+        readonly hooks: BrokenHooks;
         readonly resume: boolean;
         readonly usage: boolean;
         readonly structured_output: boolean;
@@ -53,14 +46,10 @@ export interface HarnessDeclaration {
 export declare function declarationFrom(facts: DriverFacts<string>): HarnessDeclaration | null;
 
 // declaration/build.d.ts
-import type { Account } from "../core/declared.ts";
+import { type Account, type BrokenHooks } from "../core/declared.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { DriverFacts } from "../driver/port.ts";
 export declare const DECLARATION_VERSION = 1;
-export declare const HookAbility: {
-    readonly Refuses: "refuses";
-    readonly RunFails: "run-fails";
-};
 /** What one harness with an agent engine can do, as plain data for a wire. */
 export interface HarnessDeclaration {
     readonly version: typeof DECLARATION_VERSION;
@@ -79,10 +68,7 @@ export interface HarnessDeclaration {
     readonly accounts: readonly Account[];
     readonly protocols: readonly string[];
     readonly abilities: {
-        readonly hooks: {
-            readonly before_tool?: "refuses";
-            readonly stop?: "run-fails";
-        };
+        readonly hooks: BrokenHooks;
         readonly resume: boolean;
         readonly usage: boolean;
         readonly structured_output: boolean;
@@ -92,6 +78,8 @@ export interface HarnessDeclaration {
 export declare function declarationFrom(facts: DriverFacts<string>): HarnessDeclaration | null;
 
 // core/declared.d.ts
+import { HookPoint } from "../agent/constants.ts";
+import { type Support } from "./capability.ts";
 export declare const AccountKind: {
     readonly Key: "key";
     readonly Plan: "plan";
@@ -108,13 +96,26 @@ export declare const PlanTerm: {
     readonly UnmodifiedProgramOnly: "unmodified-makers-program-only";
 };
 export type PlanTerm = (typeof PlanTerm)[keyof typeof PlanTerm];
+/** What a harness does at a hook point when the consumer's hook breaks. */
+export declare const BrokenHook: {
+    readonly Refuses: "refuses";
+    readonly RunFails: "run-fails";
+};
+/** What a driver states about broken hooks. A point it does not name makes no claim. */
+export interface BrokenHooks {
+    readonly before_tool?: typeof BrokenHook.Refuses;
+    readonly stop?: typeof BrokenHook.RunFails;
+}
 /** The facts of a harness with an agent engine that no capability cell holds. */
 export interface AgentFacts {
     readonly program: string | null;
     readonly accounts: readonly Account[];
     readonly planTerms?: readonly PlanTerm[];
     readonly protocols: readonly string[];
+    readonly brokenHooks?: BrokenHooks;
 }
+/** What the driver states about broken hooks, for the points whose hook support is usable. */
+export declare function statedBrokenHooks(hooks: Readonly<Record<HookPoint, Support>> | undefined, stated?: BrokenHooks): BrokenHooks;
 
 // claude/harness-options.d.ts
 import { z } from "zod";
@@ -1448,7 +1449,7 @@ export { fakeHarness, type FakeHarness, type FakeHarnessBehaviour } from "./fake
 export { claudeMessages, fakeClaudeQuery, type FakeClaudeMessages, type FakeClaudeQuery, type FakeClaudeQueryBehaviour, type FakeClaudeQueryCall, type FakeClaudeQueryFn, type FakeClaudeQueryOptions, type FakeClaudeQueryStream, } from "./fake-claude-query.ts";
 export { fakeTranscriptStore, type FakeTranscriptStore } from "./fake-transcript-store.ts";
 export { messagesTextStream, messagesToolUseStream, scriptedMessagesApi, type ScriptedMessagesApi, type ScriptedRequest, type ScriptedUsage } from "./scripted-messages-api.ts";
-export { agentContract, type AgentContractDeny, type AgentContractEcho, type AgentContractScenario, type AgentContractSubject, type AgentRuntime } from "./agent-contract.ts";
+export { agentContract, type AgentContractBroken, type AgentContractBrokenCall, type AgentContractDeny, type AgentContractEcho, type AgentContractScenario, type AgentContractSubject, type AgentRuntime } from "./agent-contract.ts";
 export { AgentContractCheck } from "./agent-constants.ts";
 
 // testing/fake-runtime.d.ts
@@ -1691,6 +1692,7 @@ import type { Agent, AgentOptions } from "../agent/types.ts";
 import type { RunFailure } from "../core/failure.ts";
 import type { Result } from "../core/result.ts";
 import type { ContractCheck } from "../driver/contract.ts";
+import type { DriverFacts } from "../driver/port.ts";
 import type { EnvSource } from "../env.ts";
 /** The one runtime method the suite needs; any Runtime has it. */
 export interface AgentRuntime {
@@ -1704,6 +1706,15 @@ export interface AgentContractScenario {
 /** A scenario in which a hook denies the tool \`tool\`, given as its bare name. */
 export interface AgentContractDeny extends AgentContractScenario {
     readonly tool: string;
+}
+/** A run in which the engine asks about one tool call. \`reached\` says how often that call went on in the last run of \`runtime\`. */
+export interface AgentContractBrokenCall extends AgentContractScenario {
+    readonly reached: () => number;
+}
+/** Runs in which the suite breaks the consumer's pipeline: one that asks about a tool call, and one that checks a stop. */
+export interface AgentContractBroken {
+    readonly beforeTool?: AgentContractBrokenCall;
+    readonly stop?: AgentContractScenario;
 }
 /** A scenario whose engine echoes every value \`runtime\` is given, once in a \`text\` event and once as the target of a \`tool\` event. */
 export interface AgentContractEcho {
@@ -1719,6 +1730,8 @@ export interface AgentContractSubject {
     readonly engine?: AgentEngineImpl<string>;
     readonly cancel?: AgentContractScenario;
     readonly deny?: AgentContractDeny;
+    readonly driver?: DriverFacts<string>;
+    readonly broken?: AgentContractBroken;
     readonly resumeMiss?: AgentContractScenario;
     readonly echo?: AgentContractEcho;
     readonly deadlineMs?: number;
@@ -1844,6 +1857,7 @@ export declare const AgentContractCheck: {
     readonly ClosedEnv: "closed-env-no-inherited-name";
     readonly DescribeNamesOnly: "describe-names-only";
     readonly DenyRefused: "deny-refused-bare-tool-name";
+    readonly BrokenHook: "broken-hook";
     readonly UsagePerMessage: "usage-per-message";
     readonly UsageNoPrice: "usage-carries-no-price";
     readonly SessionEvent: "session-event-id-and-checkpoint";
@@ -1887,6 +1901,9 @@ export declare const AgentContractText: {
     readonly DescribeValue: "the description carries an env value for ";
     readonly DescribeEngine: "the description names engine ";
     readonly NoRefusedEvent: "no refused event for the denied tool";
+    readonly BrokenNotRefused: "a layer threw before the tool call and no refused event with source hook and reason hook-broken came";
+    readonly BrokenWentOn: "the tool call went on although a layer threw before it";
+    readonly BrokenStopPassed: "a layer threw at the stop check and the run did not end as hook-broken, got ";
     readonly RefusedSource: "refused source is not hook";
     readonly RefusedTool: "refused tool is not the bare name ";
     readonly RefusedBlank: "refused event has an empty id or reason";
@@ -1933,6 +1950,12 @@ export declare const MaxTurnsField = "maxTurns";
 export declare const TerminalKind = "finished";
 export declare const StartedKind = "started";
 export declare const RefusedHookSource = "hook";
+export declare const BrokenHookText = "the contract suite breaks this layer";
+export declare const BrokenScenario: {
+    readonly Facts: "driver";
+    readonly BeforeTool: "broken.beforeTool";
+    readonly Stop: "broken.stop";
+};
 export declare const PREFIXED_NAME_PATTERN: RegExp;
 export declare const MASKED_HEADERS: readonly string[];
 "

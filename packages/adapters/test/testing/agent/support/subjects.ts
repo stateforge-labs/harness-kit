@@ -6,7 +6,7 @@ import { secret } from "../../../../src/core/secret.ts";
 import { asSessionId, type SessionId } from "../../../../src/core/session.ts";
 import { nodeClock } from "../../../../src/driver/node-defaults.ts";
 import type { EnvSource } from "../../../../src/env.ts";
-import { agentContract, fakeAgentEngine, type AgentContractSubject, type FakeAgentEngine, type FakeAgentScript } from "../../../../src/testing/index.ts";
+import { agentContract, fakeAgentEngine, fakeHarness, type AgentContractSubject, type FakeAgentEngine, type FakeAgentScript } from "../../../../src/testing/index.ts";
 import { type Defect, referenceRuntime } from "./reference-runtime.ts";
 
 export const OPTIONS: AgentOptions = {
@@ -35,6 +35,15 @@ export function denyEvents(tool: string = DENIED_TOOL, source: "hook" | "unknown
   return [
     { kind: "started", engine: "sdk" },
     { kind: "refused", id: "tool-1", tool, source, reason: "not allowed", text: null },
+    ...normalEvents().slice(1),
+  ];
+}
+
+/** A run whose one tool call was refused because the hooks broke. */
+export function brokenCallEvents(): AgentEvent[] {
+  return [
+    { kind: "started", engine: "sdk" },
+    { kind: "refused", id: "tool-1", tool: DENIED_TOOL, source: "hook", reason: "hook-broken", text: null },
     ...normalEvents().slice(1),
   ];
 }
@@ -108,6 +117,7 @@ export function subjectOf(parts: SubjectParts = {}): AgentContractSubject {
     runtime: base.runtime,
     options: OPTIONS,
     id: "claude",
+    driver: fakeHarness().driver,
     inputs: base.inputs,
     engine: parts.engine ?? fakeAgentEngine("claude", []),
     cancel: { runtime: cancel.runtime, inputs: cancel.inputs },

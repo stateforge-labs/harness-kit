@@ -1,10 +1,9 @@
 import { ClaudeHook, Kind, type Deny, type NeutralKind } from "@stateforge-labs/harness-hooks";
-import { HookPoint } from "../../agent/constants.ts";
+import { HOOK_BROKEN, HookPoint } from "../../agent/constants.ts";
 
 export const SESSION_START_SOURCE = "startup";
 
-/** The reason of every refusal made because the hooks broke. It never carries the text of the error. */
-export const HOOK_BROKEN = "hook-broken";
+export { HOOK_BROKEN };
 
 /** The deny a gate event gets when the pipeline has no sound answer. */
 export const BROKEN_DENY: Deny = Object.freeze({ reason: HOOK_BROKEN });

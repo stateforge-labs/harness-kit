@@ -122,6 +122,7 @@ export const AgentContractCheck = {
   ClosedEnv: "closed-env-no-inherited-name",
   DescribeNamesOnly: "describe-names-only",
   DenyRefused: "deny-refused-bare-tool-name",
+  BrokenHook: "broken-hook",
   UsagePerMessage: "usage-per-message",
   UsageNoPrice: "usage-carries-no-price",
   SessionEvent: "session-event-id-and-checkpoint",
@@ -166,6 +167,9 @@ export const AgentContractText = {
   DescribeValue: "the description carries an env value for ",
   DescribeEngine: "the description names engine ",
   NoRefusedEvent: "no refused event for the denied tool",
+  BrokenNotRefused: "a layer threw before the tool call and no refused event with source hook and reason hook-broken came",
+  BrokenWentOn: "the tool call went on although a layer threw before it",
+  BrokenStopPassed: "a layer threw at the stop check and the run did not end as hook-broken, got ",
   RefusedSource: "refused source is not hook",
   RefusedTool: "refused tool is not the bare name ",
   RefusedBlank: "refused event has an empty id or reason",
@@ -216,6 +220,8 @@ export const MaxTurnsField = "maxTurns";
 export const TerminalKind = "finished";
 export const StartedKind = "started";
 export const RefusedHookSource = "hook";
+export const BrokenHookText = "the contract suite breaks this layer";
+export const BrokenScenario = { Facts: "driver", BeforeTool: "broken.beforeTool", Stop: "broken.stop" } as const;
 export const PREFIXED_NAME_PATTERN = /__|\(|\s/;
 
 export const MASKED_HEADERS: readonly string[] = ["x-api-key", "authorization"];

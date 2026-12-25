@@ -198,12 +198,17 @@ before they leave the run.
 - `agentContract(subject)` runs the checks every agent engine must pass against a runtime of the consumer's wiring: one terminal event and it
   is last; `settled` never rejects and equals the terminal result; a cancel resolves only after the terminal event and ends as `cancelled`;
   `maxTurns` is required; a CLI agent run is refused before anything starts; no secret reaches an event, even when the engine echoes it; the child environment is closed;
-  a deny becomes a `refused` event; usage is raw per message and carries no price; session events carry id and checkpoint; a resume miss
+  a deny becomes a `refused` event; a broken hook does what the driver states; usage is raw per message and carries no price; session events carry id and checkpoint; a resume miss
   recovers only with a recovery prompt.
 
   The cancel check runs `cancel()` and looks for the terminal event the moment it resolves, with no wait. The `cancel` scenario of the
   subject must therefore wire an engine whose end takes time after the abort (with `fakeAgentEngine`, a script with `settleDelayMs`), so that a
   `cancel()` that resolves before the terminal event is caught.
+
+  The broken-hook check reads the subject's `driver` (its facts). For every point the driver states in `agentFacts.brokenHooks` the subject
+  wires a run in `broken`: `beforeTool` asks about one tool call and says with `reached()` how often it went on, `stop` runs a stop check. The
+  suite gives each run a pipeline whose layer throws. The first must report a `refused` event with `reason: "hook-broken"` and `reached()`
+  must be 0; the second must end as `hook-broken`. A driver that states nothing needs no scenario.
 
   The secret check is not passive. The subject's `echo` scenario wires an engine that repeats every value the suite hands it, once in a
   `text` event and once as the target of a `tool` event, and the check fails unless the library's `[redacted]` marker replaced the values in
@@ -248,8 +253,8 @@ no maker's package, starts no process and loads no engine, so a build step or a 
 A declaration has `version` (of this shape, now `1`), `harness` (`word`, `also`, and `program`, the pinned version of the maker's package),
 `options` (the accepted `effort` values, and whether `max_turns`, `output_schema` and `resume` are taken), `harness_options` (the JSON Schema of
 the special options), `accounts` (`provider` and `kind`, `"key"` or `"plan"`), `protocols`, and `abilities`. A hook point stands in
-`abilities.hooks` only when the harness can do its part: `before_tool: "refuses"` stops a tool call, `stop: "run-fails"` ends a run whose stop
-check broke as failed. Member names are `snake_case`, because the object goes over a wire.
+`abilities.hooks` only when the driver states it in `agentFacts.brokenHooks` and its hook support for that point is usable:
+`before_tool: "refuses"` means a broken hook stops the tool call, `stop: "run-fails"` means a run whose stop check broke ends as failed. Member names are `snake_case`, because the object goes over a wire.
 
 A `plan` account may be used only by the person who owns it, and only with the unmodified program of its maker. The driver states both as
 constants (`agentFacts.planTerms`). The agent facet itself takes only `mode: "api-key"`.
@@ -269,7 +274,8 @@ needs:
    not fill is refused.
 2. `credentials`: which credential modes it takes, and how one becomes the environment of the child.
 3. `run.agent`: the engine. It turns one run into events and one result. Without it `runtime.agent` answers `unsupported`.
-4. `hooks`, only when the engine really runs them. Leave it out and every run with hooks is refused before it starts.
+4. `hooks`, only when the engine really runs them. Leave it out and every run with hooks is refused before it starts. State in
+   `agentFacts.brokenHooks` what a broken hook does, only for what the engine does: `agentContract` breaks a layer and checks it.
 5. `harnessOptions`, a strict zod object, only when it has options of its own.
 
 Then run `driverContract(driver, fixtures)` and `agentContract(subject)` from the `testing` subpath. Both must pass.

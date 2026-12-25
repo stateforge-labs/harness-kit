@@ -1,8 +1,9 @@
-import { Pipeline } from "@stateforge-labs/harness-hooks";
+import { Kind, Pipeline, type Middleware, type NeutralKind } from "@stateforge-labs/harness-hooks";
 import type { AgentEngineImpl, AgentRunInput } from "../agent/engine.ts";
-import { AgentWhy } from "../agent/constants.ts";
+import { AgentWhy, HOOK_BROKEN, HookPoint } from "../agent/constants.ts";
 import type { Agent, AgentEvent, AgentOptions, AgentOutput, AgentRun, AgentStart } from "../agent/types.ts";
 import { ENGINE_CAPABILITY, SupportState } from "../core/capability.ts";
+import { statedBrokenHooks, type BrokenHooks } from "../core/declared.ts";
 import type { RunFailure } from "../core/failure.ts";
 import { REDACTED } from "../core/redact.ts";
 import type { Result } from "../core/result.ts";
@@ -10,11 +11,14 @@ import { secret } from "../core/secret.ts";
 import { asSessionId, type SessionId } from "../core/session.ts";
 import type { ContractCheck } from "../driver/contract.ts";
 import { captureThrow } from "../driver/execute.ts";
+import type { DriverFacts } from "../driver/port.ts";
 import type { EnvSource } from "../env.ts";
 import {
   AgentContractCheck,
   AgentContractText,
   BAD_MAX_TURNS,
+  BrokenHookText,
+  BrokenScenario,
   CliEngineValue,
   ContractSubject,
   MaxTurnsField,
@@ -41,6 +45,17 @@ export interface AgentContractDeny extends AgentContractScenario {
   readonly tool: string;
 }
 
+/** A run in which the engine asks about one tool call. `reached` says how often that call went on in the last run of `runtime`. */
+export interface AgentContractBrokenCall extends AgentContractScenario {
+  readonly reached: () => number;
+}
+
+/** Runs in which the suite breaks the consumer's pipeline: one that asks about a tool call, and one that checks a stop. */
+export interface AgentContractBroken {
+  readonly beforeTool?: AgentContractBrokenCall;
+  readonly stop?: AgentContractScenario;
+}
+
 /** A scenario whose engine echoes every value `runtime` is given, once in a `text` event and once as the target of a `tool` event. */
 export interface AgentContractEcho {
   readonly runtime: (values: readonly string[]) => AgentRuntime;
@@ -56,6 +71,8 @@ export interface AgentContractSubject {
   readonly engine?: AgentEngineImpl<string>;
   readonly cancel?: AgentContractScenario;
   readonly deny?: AgentContractDeny;
+  readonly driver?: DriverFacts<string>;
+  readonly broken?: AgentContractBroken;
   readonly resumeMiss?: AgentContractScenario;
   readonly echo?: AgentContractEcho;
   readonly deadlineMs?: number;
@@ -309,6 +326,8 @@ interface Wiring {
   readonly poisoned: Lookup;
   readonly cancel: Lookup | null;
   readonly deny: Lookup | null;
+  readonly brokenCall: Lookup | null;
+  readonly brokenStop: Lookup | null;
   readonly recovered: Lookup | null;
   readonly refused: Lookup | null;
   readonly echo: Lookup | null;
@@ -334,6 +353,8 @@ function wire(subject: AgentContractSubject): Wiring {
     poisoned: make("poisoned", () => subject.runtime({ [ContractSubject.PoisonName]: ContractSubject.PoisonValue }), subject.inputs, secrets, baseStart()),
     cancel: scenario("cancel", subject.cancel, baseStart(), true),
     deny: scenario("deny", subject.deny, baseStart()),
+    brokenCall: scenario("broken-before-tool", subject.broken?.beforeTool, baseStart({ hooks: { pipeline: throwingAt(Kind.PreTool) } })),
+    brokenStop: scenario("broken-stop", subject.broken?.stop, baseStart({ hooks: { pipeline: throwingAt(Kind.Stop) } })),
     recovered: scenario("resume-recovered", subject.resumeMiss, resume(ContractSubject.RecoveryPrompt)),
     refused: scenario("resume-refused", subject.resumeMiss, resume(undefined)),
     echo: subject.echo === undefined ? null : make("echo", () => (subject.echo as AgentContractEcho).runtime(ECHO_VALUES), subject.echo.inputs, secrets, baseStart()),
@@ -341,7 +362,7 @@ function wire(subject: AgentContractSubject): Wiring {
 }
 
 async function everyRun(wiring: Wiring): Promise<readonly Observed[]> {
-  const lookups = [wiring.base, ...wiring.badTurns, wiring.cli, wiring.cancel, wiring.deny, wiring.recovered, wiring.refused, wiring.echo].filter((found): found is Lookup => found !== null);
+  const lookups = [wiring.base, ...wiring.badTurns, wiring.cli, wiring.cancel, wiring.deny, wiring.brokenCall, wiring.brokenStop, wiring.recovered, wiring.refused, wiring.echo].filter((found): found is Lookup => found !== null);
   const out: Observed[] = [];
   for (const lookup of lookups) {
     out.push(await lookup());
@@ -508,6 +529,51 @@ function planProblems(subject: AgentContractSubject, observed: Observed): readon
     if (value.length >= ContractSubject.MinDescribeValueLength && text.includes(value)) {
       out.push(`${AgentContractText.DescribeValue}${name}`);
     }
+  }
+  return out;
+}
+
+function throwingAt(kind: NeutralKind): Pipeline {
+  const layer: Middleware = (ctx, next) => {
+    if (ctx.event.kind === kind) {
+      throw new Error(BrokenHookText);
+    }
+    return next();
+  };
+  return new Pipeline().use(layer);
+}
+
+async function brokenCallProblems(found: Lookup, reached: () => number): Promise<readonly string[]> {
+  const observed = await found();
+  const refused = observed.events.some((event) => event.kind === "refused" && event.source === RefusedHookSource && event.reason === HOOK_BROKEN);
+  const out: string[] = refused ? [] : [AgentContractText.BrokenNotRefused];
+  const went = captureThrow(reached);
+  if (!went.ok || went.value !== 0) {
+    out.push(AgentContractText.BrokenWentOn);
+  }
+  return out;
+}
+
+async function brokenStopProblems(found: Lookup): Promise<readonly string[]> {
+  const failure = failureOf(await found());
+  const broken = failure !== null && failure.kind === HOOK_BROKEN && failure.point === HookPoint.Stop;
+  return broken ? [] : [`${AgentContractText.BrokenStopPassed}${describeFailure(failure)}`];
+}
+
+async function brokenProblems(wiring: Wiring): Promise<readonly string[]> {
+  const { driver, broken } = wiring.subject;
+  if (driver === undefined) {
+    return missing(BrokenScenario.Facts);
+  }
+  const stated: BrokenHooks = statedBrokenHooks(driver.hooks, driver.agentFacts?.brokenHooks);
+  const out: string[] = [];
+  if (stated.before_tool !== undefined) {
+    const found = wiring.brokenCall;
+    const asked = broken?.beforeTool;
+    out.push(...(found === null || asked === undefined ? missing(BrokenScenario.BeforeTool) : await brokenCallProblems(found, asked.reached)));
+  }
+  if (stated.stop !== undefined) {
+    out.push(...(wiring.brokenStop === null ? missing(BrokenScenario.Stop) : await brokenStopProblems(wiring.brokenStop)));
   }
   return out;
 }
@@ -734,6 +800,7 @@ export async function agentContract(subject: AgentContractSubject): Promise<read
   checks.push(await judged(AgentContractCheck.ClosedEnv, async () => envProblems(await wiring.poisoned(), subject.options)));
   checks.push(await judged(AgentContractCheck.DescribeNamesOnly, async () => planProblems(subject, await wiring.base())));
   checks.push(await judged(AgentContractCheck.DenyRefused, () => hookProblems(wiring)));
+  checks.push(await judged(AgentContractCheck.BrokenHook, () => brokenProblems(wiring)));
   checks.push(await judged(AgentContractCheck.UsagePerMessage, async () => usageProblems(await wiring.base())));
   checks.push(await judged(AgentContractCheck.UsageNoPrice, async () => priceProblems(await wiring.base())));
   checks.push(await judged(AgentContractCheck.SessionEvent, async () => sessionProblems(await wiring.base())));
