@@ -64,7 +64,7 @@ A run yields `AgentEvent` values:
 | `unrecognised` | `payload` | the SDK sent a message the decoder does not know; the payload is redacted |
 | `finished` | `result`, `tree` | the run ended; last and unique. `result` is the `Result<AgentOutput, RunFailure>`; `tree` is `"gone"` or `"unconfirmed"`. See Cancel |
 
-The `AgentEvent` type also admits `compacted`; no shipped agent engine emits it. Exactly one `finished` event is emitted and it is the last
+A `compacted` event, with no fields, says that the harness compacted the session. Exactly one `finished` event is emitted and it is the last
 event. `run.settled` is a promise that never rejects; it resolves to the same `Result<AgentOutput, RunFailure>` the `finished` event carries,
 after that event is emitted. It carries no `tree`; read that from the `finished` event.
 

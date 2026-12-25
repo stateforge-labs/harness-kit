@@ -79,6 +79,13 @@ describe("sdk events on the captured shapes", () => {
     expect(events.some((event) => event.kind === "refused")).toBe(false);
   });
 
+  test("a compaction boundary becomes a compacted event", async () => {
+    const boundary = { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 150_000 }, uuid: "uuid-c", session_id: "session-c" };
+    const { run } = start([INIT, boundary, ASSISTANT, RESULT]);
+    const { events } = await collect(run);
+    expect(events.filter((event) => event.kind === "compacted" || event.kind === "unrecognised")).toEqual([{ kind: "compacted" }]);
+  });
+
   test("a structured result becomes an output event and the output", async () => {
     const { run } = start([INIT, ASSISTANT, { ...RESULT, structured_output: { ok: true } }], { start: { outputSchema: { type: "object" } } });
     const { events, end } = await collect(run);

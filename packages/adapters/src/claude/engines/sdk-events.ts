@@ -263,6 +263,9 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
       model = str(row[SdkField.Model]) ?? model;
       return sessionEvent();
     }
+    if (subtype === SdkSubtype.CompactBoundary) {
+      return [{ kind: "compacted" }];
+    }
     if (subtype === SdkSubtype.MirrorError) {
       mirror = input.redact(str(row[SdkField.Error]) ?? SdkMessage.StoreFailed);
     }

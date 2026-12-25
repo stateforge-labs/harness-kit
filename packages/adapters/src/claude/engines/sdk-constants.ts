@@ -72,6 +72,7 @@ export const SdkType = {
 export const SdkSubtype = {
   Init: "init",
   MirrorError: "mirror_error",
+  CompactBoundary: "compact_boundary",
   Success: "success",
   MaxTurns: "error_max_turns",
   Execution: "error_during_execution",
