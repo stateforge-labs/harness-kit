@@ -1,4 +1,4 @@
-export const CLAUDE_SDK_VERSION = "0.3.316";
+export const CLAUDE_SDK_VERSION = "0.3.345";
 
 export const SdkRuntime = { Node: "node", Bun: "bun" } as const;
 export type SdkRuntime = (typeof SdkRuntime)[keyof typeof SdkRuntime];
@@ -38,6 +38,7 @@ export const SdkPermissionMode = { DontAsk: "dontAsk" } as const;
 
 export const SdkMcp = {
   ServerType: "http",
+  Delivery: "initialize",
   AuthorizationHeader: "authorization",
   BearerPrefix: "Bearer ",
   ToolPrefix: "mcp__",

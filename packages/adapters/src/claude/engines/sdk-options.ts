@@ -32,6 +32,7 @@ export interface ClaudeQueryOptions {
   readonly tools?: readonly string[];
   readonly strictMcpConfig: boolean;
   readonly mcpServers: Readonly<Record<string, ClaudeMcpServer>>;
+  readonly mcpServersDelivery: "initialize";
   readonly settingSources: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly cwd: string;
@@ -140,6 +141,7 @@ export function buildQueryOptions(input: AgentRunInput, ctx: BuildContext): Resu
     ...(builtinsOff ? { tools: [] } : {}),
     strictMcpConfig: true,
     mcpServers: mcpServers(endpoints.value),
+    mcpServersDelivery: SdkMcp.Delivery,
     settingSources: [],
     env: env.value,
     cwd: options.dirs.cwd,

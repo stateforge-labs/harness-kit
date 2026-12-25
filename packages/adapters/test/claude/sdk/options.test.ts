@@ -20,6 +20,7 @@ describe("sdk query options", () => {
     const options = built({ options: { binary: { path: "/opt/claude", runtime: "bun" } } });
     expect(options.tools).toEqual([]);
     expect(options.strictMcpConfig).toBe(true);
+    expect(options.mcpServersDelivery).toBe("initialize");
     expect(options.settingSources).toEqual([]);
     expect(options.executable).toBe("bun");
     expect(options.pathToClaudeCodeExecutable).toBe("/opt/claude");

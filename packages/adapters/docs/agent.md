@@ -4,9 +4,9 @@
 events and one settled result. An agent run goes through the vendor SDK engine of the harness. The CLI engine is never used for an agent run:
 an options object that asks for it (`engine: "cli"`, which the type does not allow) returns `unsupported` with `why: "agent-runs-use-the-sdk-engine"` before anything starts.
 
-This release has one SDK engine: Claude, through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.316. The SDK is an optional peer
+This release has one SDK engine: Claude, through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.345. The SDK is an optional peer
 dependency: the package does not install it, so a consumer that starts agent runs adds it with
-`bun add --exact @anthropic-ai/claude-agent-sdk@0.3.316` or `npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.316`. The package
+`bun add --exact @anthropic-ai/claude-agent-sdk@0.3.345` or `npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.345`. The package
 loads it with a dynamic import inside the first `start`, so importing the package, or using the one-shot `headless` facet, never loads it.
 When it cannot be loaded, the run ends `unavailable` with reason `spawn-failed` and a message that names the package and the version to
 add. For any other
@@ -30,6 +30,8 @@ Runnable examples: [`examples/agent/`](../examples/agent) holds `quickstart.ts` 
 
 The Claude child runs with no settings sources (user, project and local settings and `CLAUDE.md` are not loaded), `tools: []` when the
 policy turns built-in tools off, and strict MCP config, so only the endpoints in `tools.mcp` exist. `limits.mcpOutputTokens` caps MCP tool output for Claude.
+The endpoints reach the child over stdin (`mcpServersDelivery: "initialize"`), so they are not on its command line. A Claude Code
+older than 2.1.326 cannot read them and the run fails at startup; this matters only with `binary.path`.
 
 ## Starting a run
 
