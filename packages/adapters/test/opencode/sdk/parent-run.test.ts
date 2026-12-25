@@ -237,6 +237,19 @@ describe("the end of a run that does not come by itself", () => {
     expect(run.tree?.()).toBe(AgentTree.Gone);
   });
 
+  test("whatever throws while the run is talked through, the child is killed and reaped and the tree is told", async () => {
+    const child = saying();
+    child.tree = AgentTree.Unconfirmed;
+    const tools = countingTools();
+    const redact = (): string => {
+      throw new Error("the redactor failed");
+    };
+    const run = openCodeSdkEngine({ launch: child.launch, tools: tools.open }).start({ ...runInput(), redact });
+    await collected(run.events);
+    expect(await run.done).toMatchObject({ ok: false, failure: { kind: "unavailable", reason: "internal-error" } });
+    expect([child.kills > 0, run.tree?.(), tools.closed]).toEqual([true, AgentTree.Unconfirmed, 1]);
+  });
+
   test("a child deaf to the interrupt is killed when the grace is over", async () => {
     const clock = fakeClock();
     const child = fakeChild((message, fake) => message.type === "init" && fake.say(READY));

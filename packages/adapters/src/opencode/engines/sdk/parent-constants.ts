@@ -43,6 +43,8 @@ export const RunMessage = {
   Interrupted: "the agent run was interrupted",
   StreamBroken: "OpenCode stopped telling what happens in the run",
   BadSchema: "the output schema is no JSON Schema that can be checked",
+  UnheldSchema: "the output schema uses a keyword that the check of this harness does not carry out",
+  TooManyTries: "the OpenCode child tried one model message more often than a run allows",
   StopHookBroken: "a stop check of the run gave no sound answer",
   NodeRefused: "the OpenCode child needs Node 24.15 or later, up to 26: the program reports",
   NoNodeVersion: "no version",
@@ -124,3 +126,14 @@ export const Finishing = {
 } as const;
 
 export const ModelError = { Auth: "provider.auth", Quota: "provider.quota", RateLimit: "provider.rate-limit", OverloadedStatus: 529 } as const;
+
+/** What the parent says to a child that asks before a model request. */
+export const Asked = { Send: "send", Hold: "hold", Overtried: "overtried" } as const;
+export type Asked = (typeof Asked)[keyof typeof Asked];
+
+/** How an output schema is read: the check knows draft 07, ignores newer keywords and, with `$async`, lets every input pass. */
+export const SchemaWords = {
+  Unheld: new Set(["prefixItems", "unevaluatedProperties", "unevaluatedItems", "dependentSchemas", "dependentRequired", "minContains", "maxContains", "$dynamicRef", "$recursiveRef", "$async"]),
+  Named: new Set(["properties", "patternProperties", "$defs", "definitions", "dependencies"]),
+  Data: new Set(["const", "enum", "default", "examples"]),
+} as const;

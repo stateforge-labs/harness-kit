@@ -1,6 +1,9 @@
-/** The model messages of a run. Another try of a message is no new one. */
+import { Retry } from "./constants.ts";
+import { Asked } from "./parent-constants.ts";
+
+/** The model messages of a run. Another try of a message is no new one, and each message has a bounded number of tries. */
 export interface TurnCounter {
-  allow(retry: boolean): boolean;
+  ask(retry: boolean): Asked;
   count(): number;
   spent(): boolean;
   over(): boolean;
@@ -8,18 +11,21 @@ export interface TurnCounter {
 
 export function turnCounter(maxTurns: number): TurnCounter {
   let turns = 0;
+  let tries = 0;
   let over = false;
   return {
-    allow(retry) {
-      if (retry) {
-        return true;
+    ask(retry) {
+      if (retry && turns > 0) {
+        tries += 1;
+        return tries > Retry.Max + 1 ? Asked.Overtried : Asked.Send;
       }
       if (turns >= maxTurns) {
         over = true;
-        return false;
+        return Asked.Hold;
       }
       turns += 1;
-      return true;
+      tries = 1;
+      return Asked.Send;
     },
     count: () => turns,
     spent: () => turns >= maxTurns,

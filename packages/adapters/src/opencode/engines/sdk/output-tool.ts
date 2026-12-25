@@ -1,9 +1,10 @@
 import type { RunFailure } from "../../../core/failure.ts";
 import type { JsonObject, JsonValue } from "../../../core/json.ts";
 import { fail, ok, type Result } from "../../../core/result.ts";
+import { obj } from "../../../core/rows.ts";
 import { OPENCODE_TOOL_NAMING } from "../../tool-naming.ts";
 import { unavailable } from "./failures.ts";
-import { Finishing, McpMessage, RunField, RunMessage } from "./parent-constants.ts";
+import { Finishing, McpMessage, RunField, RunMessage, SchemaWords } from "./parent-constants.ts";
 import type { ChildTool } from "./protocol.ts";
 
 type Checked = { readonly valid: boolean; readonly errorMessage?: string };
@@ -44,8 +45,39 @@ function finishingOf(schema: JsonObject, check: Check): FinishingTool {
   };
 }
 
+function unheldKeyword(schema: unknown): string | null {
+  if (Array.isArray(schema)) {
+    return firstUnheld(schema);
+  }
+  const entries = Object.entries(obj(schema));
+  const found = entries.find(([key]) => SchemaWords.Unheld.has(key));
+  return found === undefined ? firstUnheld(entries.flatMap(subschemas)) : found[0];
+}
+
+function subschemas([key, value]: readonly [string, unknown]): readonly unknown[] {
+  if (SchemaWords.Data.has(key)) {
+    return [];
+  }
+  return SchemaWords.Named.has(key) ? Object.values(obj(value)) : [value];
+}
+
+function firstUnheld(schemas: readonly unknown[]): string | null {
+  for (const schema of schemas) {
+    const found = unheldKeyword(schema);
+    if (found !== null) {
+      return found;
+    }
+  }
+  return null;
+}
+
 export function finishingTool(schema: JsonObject): Promise<Result<FinishingTool, RunFailure>> {
-  const invalid = (): Result<FinishingTool, RunFailure> => fail({ kind: "invalid-config", message: RunMessage.BadSchema, field: RunField.OutputSchema });
+  const refused = (message: string): Result<FinishingTool, RunFailure> => fail({ kind: "invalid-config", message, field: RunField.OutputSchema });
+  const invalid = (): Result<FinishingTool, RunFailure> => refused(RunMessage.BadSchema);
+  const unheld = unheldKeyword(schema);
+  if (unheld !== null) {
+    return Promise.resolve(refused(`${RunMessage.UnheldSchema}: ${unheld}`));
+  }
   return import("@modelcontextprotocol/sdk/validation/ajv").then(
     (loaded) =>
       Promise.resolve()

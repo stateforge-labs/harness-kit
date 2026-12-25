@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { z } from "zod";
 import { Kind, Pipeline, type Middleware } from "@stateforge-labs/harness-hooks";
 import { openCodeSdkEngine } from "../../../src/opencode/engines/sdk/engine.ts";
 import type { ChildMessage, ParentMessage } from "../../../src/opencode/engines/sdk/protocol.ts";
@@ -176,6 +177,58 @@ describe("an output schema", () => {
   });
 });
 
+describe("a schema that the check would not carry out as written", () => {
+  const unheld: Readonly<Record<string, Record<string, unknown>>> = {
+    prefixItems: { type: "array", prefixItems: [{ type: "string" }], items: false },
+    unevaluatedProperties: { type: "object", unevaluatedProperties: false },
+    unevaluatedItems: { type: "array", unevaluatedItems: false },
+    dependentSchemas: { type: "object", dependentSchemas: { a: { required: ["b"] } } },
+    dependentRequired: { type: "object", dependentRequired: { a: ["b"] } },
+    minContains: { type: "array", contains: { const: 1 }, minContains: 2 },
+    maxContains: { type: "array", contains: { const: 1 }, maxContains: 1 },
+    $dynamicRef: { $defs: { s: { $dynamicAnchor: "n", type: "string" } }, $dynamicRef: "#n" },
+    $recursiveRef: { type: "object", properties: { c: { $recursiveRef: "#" } } },
+    $async: { $async: true, type: "object", required: ["a"] },
+  };
+  const nested = (inner: Record<string, unknown>) => [inner, { type: "object", properties: { a: inner } }, { anyOf: [inner] }, { $defs: { a: inner } }, { "x-parts": { a: inner } }];
+
+  test("is refused before a child is started, with the keyword named, wherever it stands", async () => {
+    for (const [keyword, inner] of Object.entries(unheld)) {
+      for (const outputSchema of nested(inner)) {
+        const child = modelChild([]);
+        const { result } = await finished(child, { outputSchema: outputSchema as never });
+        expect(failureOf(result)).toMatchObject({ kind: "invalid-config", field: "outputSchema" });
+        expect(failureOf(result)?.message).toEndWith(keyword);
+        expect(child.requests).toEqual([]);
+      }
+    }
+  });
+
+  test("a property or a definition may have the name of such a keyword, and a value may hold it", async () => {
+    const outputSchema = { type: "object", properties: { prefixItems: { type: "integer" }, $async: { const: { minContains: 1 } } }, $defs: { dependentRequired: { enum: [{ $dynamicRef: "#" }] } }, default: { unevaluatedItems: true }, examples: [{ maxContains: 1 }] };
+    const child = modelChild([[{ name: FINISH, input: { prefixItems: 1 } }]]);
+    const { result } = await finished(child, { outputSchema });
+    expect(outputOf(result)).toMatchObject({ output: { prefixItems: 1 } });
+  });
+
+  test("an anchor that a reference names is carried out, so it stays", async () => {
+    for (const anchor of ["$anchor", "$dynamicAnchor"]) {
+      const outputSchema = { type: "object", $defs: { s: { [anchor]: "n", type: "string" } }, properties: { a: { $ref: "#n" } }, required: ["a"] };
+      const child = modelChild([[{ name: FINISH, input: { a: 1 } }], [{ name: FINISH, input: { a: "x" } }]]);
+      await finished(child, { maxTurns: 3, outputSchema });
+      expect(answers(child).map((answer) => answer.ok)).toEqual([false, true]);
+    }
+  });
+
+  test("a plain zod object of draft 2020-12 passes, and a wrong input is told from a right one", async () => {
+    const outputSchema = z.toJSONSchema(z.object({ total: z.number().int(), names: z.array(z.string()) })) as never;
+    const child = modelChild([[{ name: FINISH, input: { total: 1, names: [2] } }], [{ name: FINISH, input: { total: 1, names: ["a"] } }]]);
+    const { result } = await finished(child, { maxTurns: 3, outputSchema });
+    expect(answers(child).map((answer) => answer.ok)).toEqual([false, true]);
+    expect(outputOf(result)).toMatchObject({ output: { total: 1, names: ["a"] } });
+  });
+});
+
 describe("the names of the ends", () => {
   const ending = async (error: Record<string, unknown>) => {
     const child = fakeChild((message, fake) => {
@@ -194,8 +247,53 @@ describe("the names of the ends", () => {
     expect(await ending({ type: "provider.internal", status: 500, message: "server broke" })).toMatchObject({ kind: "exit", stderrTail: "server broke" });
   });
 
+  test("a refused key and an empty account keep their names when the answer asks for a long wait", async () => {
+    expect(await ending({ type: "provider.auth", status: 401, retryAfterMs: 3_600_000 })).toMatchObject({ kind: "auth-rejected" });
+    expect(await ending({ type: "provider.quota", status: 402, retryAfterMs: 3_600_000 })).toMatchObject({ kind: "no-credit" });
+  });
+
+  test("a wait that no date can hold is a limit with no time", async () => {
+    expect(await ending({ type: "provider.rate-limit", retryAfterMs: 1e18 })).toMatchObject({ kind: "limit-reached", opensAt: null });
+  });
+
   test("a wait longer than 30 seconds that the answer asks for is a limit, with the time it opens", async () => {
     expect(await ending({ type: "provider.internal", status: 529, retryAfterMs: 3_600_000 })).toEqual({ kind: "limit-reached", message: expect.any(String) as never, opensAt: new Date(4_600_000).toISOString() });
     expect(await ending({ type: "provider.rate-limit", retryAfterMs: 2_000 })).toMatchObject({ kind: "limit-reached", opensAt: new Date(1_002_000).toISOString() });
+  });
+});
+
+describe("tries of one model message", () => {
+  const asking = (retries: readonly boolean[]) => {
+    let asked = 0;
+    return fakeChild((message, fake) => {
+      const next = () => {
+        const retry = retries[asked];
+        asked += 1;
+        if (retry === undefined) fake.say({ type: "ended" });
+        else fake.say({ type: "request", ask: asked, retry });
+      };
+      if (message.type === "init") fake.say({ type: "ready", tools: [TOOL], session: "s" });
+      if (message.type === "prompt" || message.type === "go") next();
+      if (message.type === "close") fake.exit(0);
+    });
+  };
+  const told = async (retries: readonly boolean[]) => {
+    const child = asking(retries);
+    const { result } = await finished(child, { maxTurns: 2 });
+    return { sent: sends(child).length, result: failureOf(result), child };
+  };
+  const again = (count: number): boolean[] => Array.from({ length: count }, () => true);
+
+  test("are six at most, counted anew for the next message", async () => {
+    expect((await told([false, ...again(5), false, ...again(5)])).sent).toBe(12);
+  });
+
+  test("one more ends the run and kills the child, whatever the child says of turns", async () => {
+    for (const retries of [[false, ...again(6)], again(20)]) {
+      const run = await told(retries);
+      expect(run.result).toMatchObject({ kind: "unparsable" });
+      expect(run.sent).toBeLessThanOrEqual(7);
+      expect(run.child.kills).toBeGreaterThan(0);
+    }
   });
 });

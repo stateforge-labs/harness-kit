@@ -10,9 +10,9 @@ import { LINE_LIMIT, Message, Part } from "./constants.ts";
 import { decoder } from "./decode.ts";
 import { cancelled, exited, failureOf, unavailable, unparsable } from "./failures.ts";
 import type { FinishingTool } from "./output-tool.ts";
-import { RunMessage, RunTiming } from "./parent-constants.ts";
+import { Asked, RunMessage, RunTiming } from "./parent-constants.ts";
 import { encodeLine } from "./parent-protocol.ts";
-import type { AnswerPart, ChildMessage, ToolCallMessage } from "./protocol.ts";
+import type { RequestMessage, AnswerPart, ChildMessage, ToolCallMessage } from "./protocol.ts";
 import { labelled, type Gate, type RunHooks, type StopVerdict } from "./run-hooks.ts";
 import type { ChildSession } from "./session.ts";
 import type { RunToolHost, ToolAnswer } from "./tool-host.ts";
@@ -191,6 +191,16 @@ export function conversation(parts: ConversationParts): Conversation {
     return null;
   };
 
+  const requested = (message: RequestMessage): Ending | null => {
+    const held = aborted || finishing?.done() === true;
+    const asked = held ? Asked.Hold : turns.ask(message.retry);
+    if (asked === Asked.Overtried) {
+      return broken(unparsable(RunMessage.TooManyTries));
+    }
+    session.send(encodeLine({ type: Message.Go, ask: message.ask, send: asked === Asked.Send }));
+    return null;
+  };
+
   const said = (message: ChildMessage): Ending | null => {
     if (message.type === Message.Failed) {
       return settled(fail(aborted ? cancelled() : failureOf(message, input.redact, input.clock.now())));
@@ -218,9 +228,7 @@ export function conversation(parts: ConversationParts): Conversation {
       return broken(unparsable(RunMessage.OutOfPlace));
     }
     if (message.type === Message.Request) {
-      const send = !aborted && finishing?.done() !== true && turns.allow(message.retry);
-      session.send(encodeLine({ type: Message.Go, ask: message.ask, send }));
-      return null;
+      return requested(message);
     }
     if (!own.has(message.name)) {
       return broken(unparsable(RunMessage.ForeignCall));
@@ -231,7 +239,7 @@ export function conversation(parts: ConversationParts): Conversation {
     if (finishing !== null && message.name === finishing.tool.name) {
       finish(message, finishing);
     } else {
-      answer(message).then(undefined, () => undefined);
+      answer(message).then(undefined, () => parts.push({ kind: "faulted" }));
     }
     return null;
   };

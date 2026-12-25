@@ -4,7 +4,7 @@ import type { HookObserver } from "../../../agent/hook-observer.ts";
 import { channel } from "../../../agent/fold.ts";
 import type { AgentEvent } from "../../../agent/types.ts";
 import type { Clock } from "../../../core/io.ts";
-import type { RunFailure } from "../../../core/failure.ts";
+import { UnavailableReason, type RunFailure } from "../../../core/failure.ts";
 import { FAILURE_TAIL_BYTES } from "../../../core/engine-constants.ts";
 import { tailBytes } from "../../../core/limits.ts";
 import { fail, ok, type Result } from "../../../core/result.ts";
@@ -82,6 +82,22 @@ function hooksOf(parts: RunParts): (sessionId: string) => RunHooks | null {
     target === undefined ? null : runHooks({ pipeline: target.pipeline, sessionId, model: parts.input.start.model ?? "", tools: parts.tools.runTools, observer });
 }
 
+async function heard(happenings: AsyncIterable<Happening>, state: ReturnType<typeof conversation>): Promise<Ending> {
+  for await (const happening of happenings) {
+    const reached = state.hear(happening);
+    if (reached !== null) {
+      return reached;
+    }
+  }
+  return { result: fail(cancelled()), trusted: false };
+}
+
+function lastWords(parts: RunParts, session: ChildSession): Promise<string> {
+  return Promise.resolve()
+    .then(() => parts.input.redact(tailBytes(session.stderrTail(), FAILURE_TAIL_BYTES)))
+    .then(undefined, () => "");
+}
+
 async function talk(parts: RunParts, session: ChildSession, calls: AbortSignal): Promise<{ readonly ending: Ending; readonly gone: Promise<void> }> {
   const happenings = channel<Happening>();
   const gone = listen(session, happenings.push);
@@ -90,15 +106,11 @@ async function talk(parts: RunParts, session: ChildSession, calls: AbortSignal):
   parts.signal.addEventListener("abort", abort, { once: true });
   const hooks = hooksOf(parts);
   const state = conversation({ input: parts.input, session, tools: parts.tools, finishing: parts.finishing, hooks, calls, emit: parts.emit, push: happenings.push, readied: stopReady });
-  session.send(encodeLine(initOf(parts)));
-  let ending: Ending = { result: fail(cancelled()), trusted: false };
-  for await (const happening of happenings.iterable) {
-    const reached = state.hear(happening);
-    if (reached !== null) {
-      ending = reached;
-      break;
-    }
-  }
+  const faulted = (): Ending => ({ result: fail(unavailable(RunMessage.RunFailed, UnavailableReason.InternalError)), trusted: false });
+  const ending = await Promise.resolve()
+    .then(() => session.send(encodeLine(initOf(parts))))
+    .then(() => heard(happenings.iterable, state))
+    .then(undefined, faulted);
   stopReady();
   state.stop();
   parts.signal.removeEventListener("abort", abort);
@@ -124,7 +136,7 @@ export async function runSession(parts: RunParts): Promise<Ran> {
   }
   await session.kill();
   const tree = await session.reap();
-  const stderrTail = parts.input.redact(tailBytes(session.stderrTail(), FAILURE_TAIL_BYTES));
+  const stderrTail = await lastWords(parts, session);
   const result = ending.result;
   return { result: result.ok ? ok({ output: result.value, stderrTail }) : fail(result.failure), tree };
 }

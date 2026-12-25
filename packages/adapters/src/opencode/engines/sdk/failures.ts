@@ -15,12 +15,14 @@ export function exited(message: string, code: number | null, signal: string | nu
   return { kind: "exit", message, code, signal, stderrTail };
 }
 
+function opensAtOf(now: number, waitMs: number | null): string | null {
+  const at = new Date(waitMs === null ? Number.NaN : now + waitMs);
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+
 function refusedEnd(error: Row, detail: string, now: number): RunFailure | null {
   const waitMs = num(error["retryAfterMs"]);
-  const opensAt = waitMs === null ? null : new Date(now + waitMs).toISOString();
-  if (waitMs !== null && waitMs > Retry.MaxDelayMs) {
-    return limitReached(opensAt);
-  }
+  const opensAt = opensAtOf(now, waitMs);
   const type = str(error["type"]);
   if (type === ModelError.Auth) {
     return authRejected(detail);
@@ -28,7 +30,7 @@ function refusedEnd(error: Row, detail: string, now: number): RunFailure | null 
   if (type === ModelError.Quota) {
     return noCredit();
   }
-  if (type === ModelError.RateLimit) {
+  if (type === ModelError.RateLimit || (waitMs !== null && waitMs > Retry.MaxDelayMs)) {
     return limitReached(opensAt);
   }
   return num(error["status"]) === ModelError.OverloadedStatus ? overloaded() : null;
