@@ -112,17 +112,22 @@ Hooks are the consumer's: it passes a [`harness-hooks`](https://github.com/state
   `source: "hook"` and the bare tool name.
 - The SDK never fires `SessionStart`. Context a pipeline would give at session start is delivered with the first `UserPromptSubmit`.
 - A broken hook refuses. The engine calls `handle` with `strict` (see `harness-hooks`), so a `PreToolUse` or `PermissionRequest` with no
-  sound answer is denied: the pipeline threw, the call names no tool, or a layer given no `onFault` of its own failed. A layer set to
-  `onFault: "skip"` is still skipped. When there is no answer to give at all (the event was not decoded, or nothing could be encoded)
-  the callback throws, and the matchers of `PreToolUse`, `PermissionRequest` and `UserPromptSubmit` carry `onFailure: "block"`, so the
-  SDK blocks the action. Either way a `refused` event with `source: "hook"` and `reason: "hook-broken"` is emitted for a tool call, without the
-  text of the error.
+  sound answer is denied: the pipeline threw, the call names no tool, or a layer given no `onFault` of its own failed or answered with no
+  reply object. A layer set to `onFault: "skip"` is still skipped. When there is no answer to give at all for one of these two events (the
+  event was not decoded, or nothing could be encoded) the callback throws. The matchers of `PreToolUse`, `PermissionRequest` and
+  `UserPromptSubmit` carry `onFailure: "block"`, so the SDK blocks the action of a callback that throws. A refused tool call emits a
+  `refused` event with `source: "hook"` and `reason: "hook-broken"`, without the text of the error.
 - The SDK cannot block on `Stop`: a broken check lets the agent end. A run whose last `Stop` check broke, or was still open when the run
   ended, therefore ends with the failure `hook-broken` (`point: "stop"`) and never `ok`. A later `Stop` check that is answered makes the run
   fine again. A cancel, a timeout and a store failure keep their own kind, and a result that already was a failure keeps its kind.
-  `SubagentStop` is not covered.
 - The pipeline must come from a `harness-hooks` version that can report layer faults (the one this package pins). An older one is refused
   before anything starts: `invalid-config` on `hooks`.
+
+Not covered:
+
+- `SubagentStop`: a broken check there changes nothing.
+- A layer that runs its own inner `Pipeline`: the faults inside it are skipped, and the run does not see them.
+- A broken `UserPromptSubmit` layer that was given no `onFault`: it is skipped and the prompt goes on.
 
 `agent.hooks` is a table, per hook point (`pre-tool`, `post-tool`, `stop`, `session-start`, `prompt-submit`), of the support state for the
 harness under its SDK: `supported`, `emulated` (with how) or `unmeasured`. For Claude, `session-start` is `emulated`. For every harness
