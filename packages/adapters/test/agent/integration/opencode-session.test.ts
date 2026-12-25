@@ -18,6 +18,7 @@ const KEY = `test-key-${randomUUID()}`;
 const BEARER = `test-bearer-${randomUUID()}`;
 const INSTRUCTIONS = `instructions-${randomUUID()}`;
 const TOOL = "mcp__counter__count";
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 
 const roots: string[] = [];
 const servers: McpServerUnderTest[] = [];
@@ -52,11 +53,12 @@ interface Setup {
   readonly start?: Partial<AgentStart>;
   readonly result?: (cwd: string) => string;
   readonly hold?: Promise<void>;
+  readonly blocks?: readonly unknown[];
 }
 
 async function begun(setup: Setup) {
   const dirs = await folders();
-  const answered = () => ({ content: [{ type: "text", text: setup.result?.(dirs.cwd) ?? "counted" }] });
+  const answered = () => ({ content: setup.blocks ?? [{ type: "text", text: setup.result?.(dirs.cwd) ?? "counted" }] });
   const server = await mcpServer({ result: () => setup.hold?.then(answered) ?? answered() });
   servers.push(server);
   const api = await recordingMessagesApi(setup.scripts ?? [messagesTextStream("done")]);
@@ -157,5 +159,27 @@ describe.skipIf(!HAS_OPENCODE)("the session store with the real OpenCode library
       const history = JSON.stringify(messages);
       expect(found(history, ["tool_use", "tool_result", '"text":""'])).toEqual([true, true, false]);
     }
+  });
+
+  test("an image a tool gave is stored and comes back", async () => {
+    const store = fakeTranscriptStore();
+    const first = await ran({ store, scripts: CALL, blocks: [{ type: "image", data: PIXEL, mimeType: "image/png" }] });
+    expect(first.result.ok).toBe(true);
+    const next = await ran({ store, start: { prompt: "PROMPT-two", resume: { sessionId: first.sessionId as never } } });
+    expect(next.result.ok).toBe(true);
+    const history = sent(next.requests[0]?.body);
+    expect(found(history, [PIXEL, '"media_type":"image/png"', "PROMPT-two"])).toEqual([true, true, true]);
+  });
+
+  test("a compacted session is stored and goes on", async () => {
+    const store = fakeTranscriptStore();
+    const full = { input: 199_000, output: 5 };
+    const scripts = [messagesToolUseStream(TOOL, {}, full), messagesTextStream("## Objective\nSUMMARY-TEXT"), messagesTextStream("done")];
+    const first = await ran({ store, scripts });
+    expect(first.result.ok).toBe(true);
+    expect(first.events.map((event) => event.kind)).toContain("compacted");
+    const next = await ran({ store, start: { prompt: "PROMPT-two", resume: { sessionId: first.sessionId as never } } });
+    expect(next.result.ok).toBe(true);
+    expect(found(sent(next.requests[0]?.body), ["SUMMARY-TEXT", "PROMPT-two"])).toEqual([true, true]);
   });
 });
