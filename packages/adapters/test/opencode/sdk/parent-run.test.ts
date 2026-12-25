@@ -177,17 +177,20 @@ describe("the servers of a run", () => {
     expect(child.requests).toEqual([]);
   });
 
-  test("an answer too long for a line of the protocol is an error for the model", async () => {
-    const child = fakeChild((message, fake) => {
-      if (message.type === "init") fake.say(READY);
-      if (message.type === "prompt") fake.say({ type: "tool_call", ask: 1, name: TOOL, callId: "c1", input: {} });
-      if (message.type === "answer") ANSWERED.forEach((one) => fake.say(one));
-      if (message.type === "close") fake.exit(0);
-    });
-    await finished(child, {}, countingTools({ ok: true, content: [{ type: "text", text: "x".repeat(17 * 1024 * 1024) }] }));
-    const answer = child.heard.find((message) => message.type === "answer");
-    expect(answer).toMatchObject({ ok: false, content: [{ type: "text" }] });
-    expect(JSON.stringify(answer).length).toBeLessThan(1000);
+  test("an answer too long for a line of the protocol is told to the model, and the call stays as good as it was", async () => {
+    for (const ok of [true, false]) {
+      const child = fakeChild((message, fake) => {
+        if (message.type === "init") fake.say(READY);
+        if (message.type === "prompt") fake.say({ type: "tool_call", ask: 1, name: TOOL, callId: "c1", input: {} });
+        if (message.type === "answer") ANSWERED.forEach((one) => fake.say(one));
+        if (message.type === "close") fake.exit(0);
+      });
+      await finished(child, {}, countingTools({ ok, content: [{ type: "text", text: "x".repeat(17 * 1024 * 1024) }] }));
+      const answer = child.heard.find((message) => message.type === "answer");
+      expect(answer).toMatchObject({ ok, content: [{ type: "text" }] });
+      expect(JSON.stringify(answer)).toContain("too large");
+      expect(JSON.stringify(answer).length).toBeLessThan(1000);
+    }
   });
 });
 
@@ -275,6 +278,21 @@ describe("the end of a run that does not come by itself", () => {
     expect(await run.done).toMatchObject({ ok: false, failure: { kind: "cancelled" } });
     expect(child.requests).toEqual([]);
     expect(tools.closed).toBe(1);
+  });
+
+  test("a cancel while Node is asked its version reaches the question, and no child starts", async () => {
+    const stop = new AbortController();
+    const heard: boolean[] = [];
+    const child = fakeChild();
+    const nodeVersion = async (_program: string, _env: unknown, signal: AbortSignal) => {
+      stop.abort();
+      heard.push(signal.aborted);
+      return "";
+    };
+    const run = openCodeSdkEngine({ launch: child.launch, nodeVersion }).start(runInput({ signal: stop.signal }));
+    expect(await run.done).toMatchObject({ ok: false, failure: { kind: "cancelled" } });
+    expect(heard).toEqual([true]);
+    expect(child.requests).toEqual([]);
   });
 
   test("a child that never says ready is given up on", async () => {

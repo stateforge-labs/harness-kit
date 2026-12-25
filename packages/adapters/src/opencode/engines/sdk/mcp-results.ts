@@ -27,6 +27,11 @@ function embedded(resource: Row): Read {
   return fileOf(mime, data);
 }
 
+function linked(block: Row): Read {
+  const said = [McpMessage.Link, str(block["name"]), str(block["uri"]), str(block["description"])];
+  return carried(textPart(said.filter((line) => line !== null).join("\n")));
+}
+
 function blockOf(block: Row): Read {
   const type = str(block["type"]) ?? McpMessage.UnknownBlock;
   if (type === McpBlock.Text) {
@@ -39,7 +44,7 @@ function blockOf(block: Row): Read {
     return embedded(obj(block["resource"]));
   }
   if (type === McpBlock.Link) {
-    return refused(McpMessage.Link);
+    return linked(block);
   }
   return refused(str(block["mimeType"]) ?? type);
 }
@@ -64,15 +69,15 @@ function cut(parts: readonly AnswerPart[], limit: number | undefined): readonly 
 
 const isFilled = (part: AnswerPart): boolean => part.type !== Part.Text || part.text !== "";
 
-/** The answer of a result: never empty, and an error carries text only. */
+/** The answer of a result: never empty, as good as the server said, and an error carries text only. */
 export function answerOf(ok: boolean, parts: readonly AnswerPart[], notCarried: readonly string[], limit: number | undefined): ToolAnswer {
-  const good = ok && notCarried.length === 0;
   const files = parts.flatMap((part) => (part.type === Part.File ? [part.mime] : []));
-  const lost = good ? [] : [...notCarried, ...files];
-  const shown = cut(parts.filter(isFilled), limit).filter((part) => good || part.type === Part.Text);
-  const note = lost.length === 0 ? [] : [textPart(`${McpMessage.CannotCarry}: ${lost.join(", ")}`)];
+  const lost = ok ? notCarried : [...notCarried, ...files];
+  const shown = cut(parts.filter(isFilled), limit).filter((part) => ok || part.type === Part.Text);
+  const said = ok ? `${McpMessage.CallWentWell} ${McpMessage.CannotCarry}` : McpMessage.CannotCarry;
+  const note = lost.length === 0 ? [] : [textPart(`${said}: ${lost.join(", ")}`)];
   const content = [...shown, ...note];
-  return { ok: good, content: content.length === 0 ? [textPart(McpMessage.NoContent)] : content };
+  return { ok, content: content.length === 0 ? [textPart(McpMessage.NoContent)] : content };
 }
 
 /** What `tools/call` gave, made safe for the library before the child sees it. */

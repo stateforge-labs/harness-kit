@@ -70,8 +70,8 @@ async function allPages(connection: McpConnection, signal: AbortSignal): Promise
 }
 
 function allowedOf(server: Server, listed: ListedPage["tools"]): ListedPage["tools"] {
-  const allow = new Set(server.endpoint.allow.map(word));
-  return allow.size === 0 ? listed : listed.filter((tool) => allow.has(word(tool.name)));
+  const allow = new Set(server.endpoint.allow);
+  return allow.size === 0 ? listed : listed.filter((tool) => allow.has(tool.name));
 }
 
 async function toolsOfServer(connect: McpConnect, server: Server, signal: AbortSignal, opened: McpConnection[]): Promise<readonly ServerTool[]> {

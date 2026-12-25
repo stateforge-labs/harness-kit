@@ -65,7 +65,7 @@ async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: Abort
   if (refused !== null) {
     return fail(refused);
   }
-  const request = spawnRequest(input, new AbortController().signal);
+  const request = spawnRequest(input, abort);
   if (!request.ok) {
     return fail(request.failure);
   }
@@ -75,7 +75,7 @@ async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: Abort
   }
   const unfit = await refusedEnvironment(seam, request.value);
   if (unfit !== null) {
-    return fail(unfit);
+    return fail(abort.aborted ? cancelled() : unfit);
   }
   const tools = await (seam.tools ?? openMcpTools)(input, abort);
   if (!tools.ok) {

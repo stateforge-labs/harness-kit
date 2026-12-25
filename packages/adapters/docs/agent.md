@@ -4,7 +4,7 @@
 events and one settled result. An agent run goes through the vendor SDK engine of the harness. The CLI engine is never used for an agent run:
 an options object that asks for it (`engine: "cli"`, which the type does not allow) returns `unsupported` with `why: "agent-runs-use-the-sdk-engine"` before anything starts.
 
-This release has one SDK engine: Claude, through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.345. The SDK is an optional peer
+The built-in SDK engine is Claude's; the one for [OpenCode](#opencode) is injected. Claude runs through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.345. The SDK is an optional peer
 dependency: the package does not install it, so a consumer that starts agent runs adds it with
 `bun add --exact @anthropic-ai/claude-agent-sdk@0.3.345` or `npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.345`. The package
 loads it with a dynamic import inside the first `start`, so importing the package, or using the one-shot `headless` facet, never loads it.
@@ -287,6 +287,26 @@ constants (`agentFacts.planTerms`). The agent facet itself takes only `mode: "ap
 
 `runtime.agent(word, options)` takes the word or any alias: `claude-agent-sdk` and `claude` are the same harness. Two drivers that answer to one
 word make the whole runtime refuse every call with `invalid-config` on `drivers`.
+
+## OpenCode
+
+The engine for OpenCode 2.5.1 comes from `@stateforge-labs/harness-adapters/opencode/agent` and is passed in:
+`createRuntime({ agentEngines: { opencode: openCodeSdkEngine({ installDir }) } })`. OpenCode is not a dependency of this package. It runs in
+a Node child (24.15 or later, up to 26) while the MCP client, the bearers and the hooks stay in your process. The start takes about 8
+seconds, nearly all of it the import of OpenCode. A run with MCP servers needs the optional peer `@modelcontextprotocol/sdk` (`^1.29.0`),
+and reaches servers over HTTP only. A run is refused while `/etc/opencode/opencode.json` or `.jsonc` exists, because OpenCode reads it
+whatever a run says.
+
+Every model is given the same fixed limits, whatever the model really holds:
+
+| Limit | Value | What it does |
+| --- | --- | --- |
+| context | 200000 tokens | OpenCode compacts the conversation by it: when the history comes near this number, one extra model call writes a summary |
+| output | 32000 tokens | the most one model answer may have |
+
+A tool result may carry text, PNG, JPEG, GIF, WebP, PDF and plain-text files. A link becomes text (name, address, description) and is never
+fetched. Anything else is left out and named at the end of the result; the call stays as good as the server said, so that the model does not
+call the tool again. `limits.mcpOutputTokens` cuts the text in your process (four characters for a token), with a note.
 
 ## Adding a harness
 

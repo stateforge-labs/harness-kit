@@ -1,7 +1,10 @@
+import { z } from "zod";
 import { fail, ok, type Result } from "../../../core/result.ts";
 import type { RunFailure } from "../../../core/failure.ts";
 import { unavailable } from "./failures.ts";
 import { McpClient, McpMessage } from "./parent-constants.ts";
+
+const CALL_RESULT = z.looseObject({});
 
 interface RequestOptions {
   readonly signal: AbortSignal;
@@ -25,7 +28,7 @@ export type McpConnect = (url: string, headers: Readonly<Record<string, string>>
 interface ClientLike {
   connect(transport: unknown, options: RequestOptions): Promise<void>;
   listTools(params: { readonly cursor: string } | undefined, options: RequestOptions): Promise<ListedPage>;
-  callTool(params: { readonly name: string; readonly arguments: Readonly<Record<string, unknown>> }, schema: undefined, options: RequestOptions): Promise<unknown>;
+  request(request: { readonly method: string; readonly params: Readonly<Record<string, unknown>> }, schema: typeof CALL_RESULT, options: RequestOptions): Promise<unknown>;
   close(): Promise<void>;
 }
 
@@ -43,7 +46,7 @@ function connector(Client: ClientClass, Transport: TransportClass): McpConnect {
     await client.connect(transport, { signal });
     return {
       list: (cursor, stop) => client.listTools(cursor === undefined ? undefined : { cursor }, { signal: stop }),
-      call: (name, args, stop) => client.callTool({ name, arguments: args }, undefined, { signal: stop, timeout: McpClient.CallTimeoutMs }),
+      call: (name, args, stop) => client.request({ method: McpClient.CallMethod, params: { name, arguments: args } }, CALL_RESULT, { signal: stop, timeout: McpClient.CallTimeoutMs }),
       close: () => client.close(),
     };
   };

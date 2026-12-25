@@ -60,7 +60,11 @@ export function conversation(parts: ConversationParts): Conversation {
 
   const lineOf = (ask: number, answered: ToolAnswer): string => {
     const line = encodeLine({ type: Message.Answer, ask, ok: answered.ok, content: answered.content });
-    return line.length <= LINE_LIMIT ? line : encodeLine({ type: Message.Answer, ask, ok: false, content: [{ type: Part.Text, text: RunMessage.AnswerTooLarge }] });
+    if (line.length <= LINE_LIMIT) {
+      return line;
+    }
+    const text = answered.ok ? RunMessage.AnswerTooLarge : RunMessage.FailureTooLarge;
+    return encodeLine({ type: Message.Answer, ask, ok: answered.ok, content: [{ type: Part.Text, text }] });
   };
 
   const answer = async (call: ToolCallMessage): Promise<void> => {

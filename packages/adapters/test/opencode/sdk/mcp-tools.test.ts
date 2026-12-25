@@ -66,6 +66,20 @@ describe("the tools of the MCP servers of a run", () => {
     expect(host.tools.map((tool) => tool.name)).toEqual(["mcp__counter__two"]);
   });
 
+  test("the allow list compares the server's own names, not the words the model sees", async () => {
+    const names = ["a.b", "a b", "a_b"];
+    for (const allowed of names) {
+      const { server: made, host } = await opened({ pages: [names.map((name) => ({ name }))] }, [allowed]);
+      expect(host.tools.map((tool) => tool.name)).toEqual(["mcp__counter__a_b"]);
+      await run(host, "mcp__counter__a_b");
+      expect(made.calls.map((call) => call.name)).toEqual([allowed]);
+    }
+    for (const [listed, allowed] of [["a b", "a.b"], ["a.b", "a_b"], ["a_b", "a b"]] as const) {
+      const { host } = await opened({ pages: [[{ name: listed }]] }, [allowed]);
+      expect(host.tools).toEqual([]);
+    }
+  });
+
   test("a call reaches the server under the server's own name, and its text comes back", async () => {
     const { server: made, host } = await opened({ pages: [[{ name: "three.x" }]] });
     expect(await run(host, "mcp__counter__three_x")).toEqual({ ok: true, content: [text("counted")] as never });
@@ -149,26 +163,51 @@ describe("what a tool gives back", () => {
     });
   });
 
-  test("every other kind is an error that names it, beside the text", async () => {
+  test("what cannot be carried is named at the end, and the call stays as good as the server said", async () => {
     const others = [
       [{ type: "audio", mimeType: "audio/wav", data: "AAAA" }, "audio/wav"],
       [{ type: "image", mimeType: "image/tiff", data: "AAAA" }, "image/tiff"],
       [{ type: "resource", resource: { uri: "z://1", mimeType: "application/zip", blob: "AAAA" } }, "application/zip"],
-      [{ type: "resource_link", uri: "file:///etc/x", name: "x" }, "link"],
-      [{ type: "resource_link", uri: "http://images.example/a.png", name: "a", mimeType: "image/png" }, "link"],
+      [{ type: "hologram" }, "hologram"],
     ] as const;
     for (const [block, kind] of others) {
-      const answered = await returning({ content: [text("kept"), block] });
-      expect(answered.ok).toBe(false);
-      expect(answered.content[0]).toEqual(text("kept") as never);
-      expect(JSON.stringify(answered.content.at(-1))).toContain("cannot carry");
-      expect(JSON.stringify(answered.content.at(-1))).toContain(kind);
-      expect(JSON.stringify(answered)).not.toContain("images.example");
+      for (const [isError, ok] of [[false, true], [true, false]] as const) {
+        const answered = await returning({ isError, content: [text("kept"), block] });
+        expect(answered.ok).toBe(ok);
+        expect(answered.content.map((part) => part.type)).toEqual(["text", "text"]);
+        expect(answered.content[0]).toEqual(text("kept") as never);
+        const note = JSON.stringify(answered.content.at(-1));
+        expect(note).toContain("cannot carry");
+        expect(note).toContain(kind);
+        expect(note.includes("went well")).toBe(ok);
+      }
     }
+  });
+
+  test("a good call of which nothing can be carried is still a good call that says so", async () => {
+    const answered = await returning({ content: [{ type: "audio", mimeType: "audio/wav", data: "AAAA" }] });
+    expect(answered.ok).toBe(true);
+    expect(JSON.stringify(answered.content)).toContain("went well");
+    expect(JSON.stringify(answered.content)).toContain("audio/wav");
+  });
+
+  test("a link becomes plain text: its name, address and description, never a file", async () => {
+    const answered = await returning({
+      content: [
+        { type: "resource_link", uri: "http://images.example/a.png", name: "a picture", mimeType: "image/png", description: "one red dot" },
+        { type: "resource_link", uri: "file:///etc/x", name: "x" },
+      ],
+    });
+    expect(answered.ok).toBe(true);
+    expect(answered.content.map((part) => part.type)).toEqual(["text", "text"]);
+    const [first, second] = answered.content as unknown as readonly { readonly text: string }[];
+    for (const wanted of ["a picture", "http://images.example/a.png", "one red dot"]) expect(first?.text).toContain(wanted);
+    for (const wanted of ["x", "file:///etc/x"]) expect(second?.text).toContain(wanted);
   });
 
   test("an error carries text only, and says which files it leaves out", async () => {
     const answered = await returning({ isError: true, content: [text("bad"), { type: "image", mimeType: "image/png", data: "AAAA" }] });
+    expect(answered.ok).toBe(false);
     expect(answered.content.every((part) => part.type === "text")).toBe(true);
     expect(JSON.stringify(answered.content)).toContain("image/png");
   });

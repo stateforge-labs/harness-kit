@@ -45,7 +45,8 @@ export const RunMessage = {
   NodeRefused: "the OpenCode child needs Node 24.15 or later, up to 26: the program reports",
   NoNodeVersion: "no version",
   ManagedConfig: "a system-wide OpenCode configuration would be read whatever the run says; remove it to run:",
-  AnswerTooLarge: "the result of the tool is too large for this harness to carry",
+  AnswerTooLarge: "The call itself went well. Its result is too large for this harness to carry, so it is not shown.",
+  FailureTooLarge: "The call failed, and what it said is too large for this harness to carry.",
   NeedsModel: "an OpenCode run needs a model: it has no default",
   NeedsKey: "the environment of an OpenCode run carries no api key",
   NoBuiltins: "an OpenCode agent run has no built-in tools: ask for builtins off",
@@ -83,6 +84,7 @@ export const McpClient = {
   Bearer: "Bearer ",
   NameLimit: 128,
   CallTimeoutMs: 2_147_483_647,
+  CallMethod: "tools/call",
 } as const;
 
 export const McpBlock = { Text: "text", Image: "image", Resource: "resource", Link: "resource_link", PlainText: "text/plain" } as const;
@@ -98,9 +100,10 @@ export const McpMessage = {
   NameTooLong: "the name of a tool is longer than",
   BadCall: "this call names no tool of the run, or its input is not an object",
   CallFailed: "the tool call failed",
-  CannotCarry: "this harness cannot carry these parts of the result, so they are not shown",
+  CallWentWell: "The call itself went well.",
+  CannotCarry: "This harness cannot carry these parts of the result, so they are not shown",
   NoContent: "(the tool returned no content)",
-  Link: "a link",
+  Link: "A link:",
   UnknownFile: "a file of no named kind",
   UnknownBlock: "a part of no named kind",
 } as const;
