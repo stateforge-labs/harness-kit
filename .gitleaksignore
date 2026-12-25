@@ -1,3 +1,6 @@
 # Test-only relay key constants ("0123456789abcdef" repeated) in two commits of the G13 branch; the tests now build the key with randomBytes.
 82a3acb51a5ed4a34f743f742352b8817380eeba:packages/hooks-server/test/e2e/agent-activation.test.ts:generic-api-key:19
 098dcaa8d44f22dc02e070868424d4a63699db0f:packages/hooks-server/test/e2e/agent-relay.test.ts:generic-api-key:14
+# Made-up values in two tests of the agent hooks and the fake harness; the tests now build them with randomUUID.
+3dd1fa7701ad05e5c9064f6b1c8bd179600438e4:packages/adapters/test/testing/fake-harness.test.ts:generic-api-key:48
+d5c4f1155c911b422eecfb7db52ab9a0b09f104e:packages/adapters/test/agent/integration/hook-refusal.test.ts:generic-api-key:17

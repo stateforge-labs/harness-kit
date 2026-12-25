@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { Pipeline } from "@stateforge-labs/harness-hooks";
 import type { AgentOptions, AgentStart, StoreEntry, StoreKey, TranscriptStore } from "../../src/agent/types.ts";
 import { TOOLS_OFF } from "../../src/core/policy.ts";
@@ -45,7 +46,7 @@ function store(): TranscriptStore & { readonly kept: Map<string, StoreEntry[]> }
 
 describe("the parrot, a fourth harness", () => {
   test("is a whole driver that passes the driver contract", () => {
-    const key = "sk-parrot-sentinel-4c1d";
+    const key = `sk-parrot-${randomUUID()}`;
     const fixtures = { credentials: [{ mode: "api-key", key: secret(key) }], request: { instructions: "repeat", input: "hello" }, sentinels: [key] } as const;
     expect(driverContract<"parrot">(fakeHarness().driver, fixtures).filter((check) => !check.ok)).toEqual([]);
   });

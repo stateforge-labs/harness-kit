@@ -1,6 +1,7 @@
 // The real SDK with a real Claude Code program. The model is a local stand-in and the tool server is local: no key, no login and no
 // model call. The program is AGENT_TEST_CLAUDE_BINARY, or the one the SDK brings as an optional package; with neither, the tests skip.
 import { describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import { recordingMessagesApi } from "./recording-messages-api.ts";
 import { COUNT_TOOL, countingMcpServer } from "./counting-mcp-server.ts";
 import { PROGRAM } from "./program.ts";
 
-const TOKEN = "test-bearer-7c1e9a40";
+const TOKEN = `test-bearer-${randomUUID()}`;
 const SERVER_NAME = "counter";
 const TOOL = `mcp__${SERVER_NAME}__${COUNT_TOOL}`;
 const DENY_REASON = "counting is not allowed here";
