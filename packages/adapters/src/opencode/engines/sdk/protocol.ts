@@ -1,0 +1,76 @@
+import type { JsonObject, JsonValue } from "../../../core/json.ts";
+import type { FailedReason, Message } from "./constants.ts";
+
+/** One tool the child registers: the whole name the model sees, what it does and the schema of its input. */
+export interface ChildTool {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: JsonObject;
+}
+
+/** The first line: everything the child needs. The key travels here and in no environment. */
+export interface InitMessage {
+  readonly type: typeof Message.Init;
+  readonly entry: string;
+  readonly key: string;
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly instructions: string;
+  readonly tools: readonly ChildTool[];
+  readonly cwd: string;
+  readonly configDir: string;
+}
+
+export interface PromptMessage {
+  readonly type: typeof Message.Prompt;
+  readonly text: string;
+}
+
+export interface AnswerMessage {
+  readonly type: typeof Message.Answer;
+  readonly ask: number;
+  readonly ok: boolean;
+  readonly text: string;
+}
+
+export interface InterruptMessage {
+  readonly type: typeof Message.Interrupt;
+}
+
+export interface CloseMessage {
+  readonly type: typeof Message.Close;
+}
+
+export type ParentMessage = InitMessage | PromptMessage | AnswerMessage | InterruptMessage | CloseMessage;
+
+export interface ReadyMessage {
+  readonly type: typeof Message.Ready;
+  readonly tools: readonly string[];
+}
+
+export interface ToolCallMessage {
+  readonly type: typeof Message.ToolCall;
+  readonly ask: number;
+  readonly name: string;
+  readonly callId: string;
+  readonly input: JsonValue;
+}
+
+export interface EventMessage {
+  readonly type: typeof Message.Event;
+  readonly event: string;
+  readonly data: JsonObject;
+}
+
+export interface EndedMessage {
+  readonly type: typeof Message.Ended;
+}
+
+export interface FailedMessage {
+  readonly type: typeof Message.Failed;
+  readonly reason: FailedReason;
+  readonly message: string;
+  readonly error: JsonObject | null;
+}
+
+export type ChildMessage = ReadyMessage | ToolCallMessage | EventMessage | EndedMessage | FailedMessage;

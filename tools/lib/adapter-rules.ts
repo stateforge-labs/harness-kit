@@ -22,6 +22,7 @@ const CATCH_USE = /\bcatch\b|\.catch\(/;
 const CONSUMER_NAME = /\b(tab-recap|herdr|hc)\b/i;
 const CONSOLE_USE = /\bconsole\./;
 const STDIO_WRITE = /\bprocess\.(stdout|stderr)\b/;
+const STDIO_ALLOWED = new Set(["src/opencode/engines/sdk/child/main.ts", "src/opencode/engines/sdk/child/output.ts"]);
 const SDK_NAME = /@anthropic-ai\/|@openai\/codex|@opencode-ai\//;
 const SDK_ENTRY_FILE = "src/claude/engines/sdk.ts";
 const SDK_ENTRY_SPECIFIER = "@anthropic-ai/claude-agent-sdk";
@@ -42,7 +43,7 @@ export function sourceViolations(rel: string, pkgRel: string, src: string, bareS
   const entry = pkgRel === SDK_ENTRY_FILE;
   for (const spec of bareSpecs) if (!isAllowedBareImport(spec) && !(entry && spec === SDK_ENTRY_SPECIFIER)) out.push(`${rel}: third-party import not allowed in adapters: ${spec}`);
   if (CONSOLE_USE.test(src)) out.push(`${rel}: console use in library src`);
-  if (STDIO_WRITE.test(src)) out.push(`${rel}: direct stdout or stderr write in library src`);
+  if (STDIO_WRITE.test(src) && !STDIO_ALLOWED.has(pkgRel)) out.push(`${rel}: direct stdout or stderr write in library src`);
   if (CONSUMER_NAME.test(src)) out.push(`${rel}: consumer name in library src`);
   if (SDK_NAME.test(entry ? src.split(SDK_ENTRY_CALL).join("").replace(SDK_ENTRY_NAME, "") : src)) out.push(`${rel}: SDK package name in library src`);
   if (CATCH_USE.test(src) && !CATCH_ALLOWED.has(pkgRel)) out.push(`${rel}: try/catch outside the allowlist`);
