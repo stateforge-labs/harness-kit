@@ -42,6 +42,7 @@ export const RunMessage = {
   RunFailed: "the agent run ended with an error",
   Interrupted: "the agent run was interrupted",
   StreamBroken: "OpenCode stopped telling what happens in the run",
+  StopHookBroken: "a stop check of the run gave no sound answer",
   NodeRefused: "the OpenCode child needs Node 24.15 or later, up to 26: the program reports",
   NoNodeVersion: "no version",
   ManagedConfig: "a system-wide OpenCode configuration would be read whatever the run says; remove it to run:",
@@ -65,7 +66,6 @@ export const RunField = {
 export const PlanFacts = {
   Entry: "OpenCode.create",
   Note: "OpenCode runs in a child process and is loaded there on the first start",
-  Hooks: "hooks",
 } as const;
 
 export const StepEvent = {

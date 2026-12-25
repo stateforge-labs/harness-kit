@@ -1,6 +1,7 @@
 import { denyText, type Deny, type Handled } from "@stateforge-labs/harness-hooks";
-import type { HookPoint } from "../../agent/constants.ts";
-import { BROKEN_DENY, CONTEXT_POINTS, HOOK_BROKEN } from "./constants.ts";
+import { HOOK_BROKEN } from "./constants.ts";
+import { BROKEN_DENY, CONTEXT_POINTS } from "./hook-verdict.ts";
+import type { HookPoint } from "./constants.ts";
 
 /** What the consumer hears about the pipeline's answers; the observer decides nothing. */
 export interface HookObserver {

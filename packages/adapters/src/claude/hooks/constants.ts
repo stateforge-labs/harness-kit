@@ -1,12 +1,10 @@
-import { ClaudeHook, Kind, type Deny, type NeutralKind } from "@stateforge-labs/harness-hooks";
-import { HOOK_BROKEN, HookPoint } from "../../agent/constants.ts";
+import { ClaudeHook } from "@stateforge-labs/harness-hooks";
+import { HOOK_BROKEN } from "../../agent/constants.ts";
 
 export const SESSION_START_SOURCE = "startup";
 
 export { HOOK_BROKEN };
-
-/** The deny a gate event gets when the pipeline has no sound answer. */
-export const BROKEN_DENY: Deny = Object.freeze({ reason: HOOK_BROKEN });
+export { BROKEN_DENY } from "../../agent/hook-verdict.ts";
 
 export const HookBrokenName = "HookBrokenError";
 
@@ -29,11 +27,3 @@ export const HookField = {
   ToolUseId: "tool_use_id",
   ToolCalls: "tool_calls",
 } as const;
-
-export const CONTEXT_POINTS: Readonly<Partial<Record<NeutralKind, HookPoint>>> = {
-  [Kind.SessionStart]: HookPoint.SessionStart,
-  [Kind.PromptSubmit]: HookPoint.PromptSubmit,
-  [Kind.PreTool]: HookPoint.PreTool,
-  [Kind.PostTool]: HookPoint.PostTool,
-  [Kind.Stop]: HookPoint.Stop,
-};

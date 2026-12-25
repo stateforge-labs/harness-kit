@@ -5,21 +5,20 @@ import { EngineMessage } from "../../../core/engine-constants.ts";
 import type { RunFailure } from "../../../core/failure.ts";
 import { ToolSetting } from "../../../core/policy.ts";
 import { EnvVar } from "../../../env.ts";
-import { PlanFacts, RunField, RunMessage } from "./parent-constants.ts";
+import { RunField, RunMessage } from "./parent-constants.ts";
 
 const invalid = (message: string, field: string): RunFailure => ({ kind: "invalid-config", message, field });
 
 const notYet = (capability: string): RunFailure => ({ kind: "unsupported", message: EngineMessage.Unsupported, capability, engine: Engine.Sdk, why: UnsupportedReason.NotImplemented });
 
 function missingCapability(input: AgentRunInput): string | null {
-  const { effort, outputSchema, resume, store, limits, hooks } = input.start;
+  const { effort, outputSchema, resume, store, limits } = input.start;
   const asked: readonly (readonly [unknown, string])[] = [
     [effort, CapabilityName.Effort],
     [outputSchema, CapabilityName.StructuredOutput],
     [resume, CapabilityName.Resume],
     [store, CapabilityName.SessionStore],
     [limits?.maxBudgetUsd, CapabilityName.MaxBudget],
-    [hooks, PlanFacts.Hooks],
   ];
   return asked.find(([value]) => value !== undefined)?.[1] ?? null;
 }

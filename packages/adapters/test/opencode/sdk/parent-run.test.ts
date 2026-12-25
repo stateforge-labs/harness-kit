@@ -11,7 +11,7 @@ import { fakeChild, type FakeChild } from "./fake-child.ts";
 import { collected, countingTools, KEY, runInput, TOOL, type InputParts } from "./run-input.ts";
 
 const MESSAGE = "msg_1";
-const READY: ChildMessage = { type: "ready", tools: [TOOL] };
+const READY: ChildMessage = { type: "ready", tools: [TOOL], session: "ses_1" };
 const event = (name: string, data: Record<string, string | number | object>): ChildMessage => ({ type: "event", event: name, data: { assistantMessageID: MESSAGE, ...data } as never });
 
 const ANSWERED: readonly ChildMessage[] = [
@@ -84,7 +84,7 @@ describe("a run of the parent with a child in memory", () => {
 
   test("a child that offers other tools than ours gets no prompt and is killed", async () => {
     for (const tools of [[TOOL, "shell"], ["shell"], []]) {
-      const child = fakeChild((message, fake) => message.type === "init" && fake.say({ type: "ready", tools }));
+      const child = fakeChild((message, fake) => message.type === "init" && fake.say({ type: "ready", tools, session: "ses_1" }));
       const { result } = await finished(child);
       expect(result).toMatchObject({ ok: false, failure: { kind: "unavailable" } });
       expect(child.heard.map((message) => message.type)).toEqual(["init"]);
@@ -348,7 +348,6 @@ describe("what a run refuses before a child is started", () => {
       { start: { resume: { sessionId: "s" as never } }, capability: "resume" },
       { start: { store: { append: async () => {}, load: async () => null, listSubkeys: async () => [] } }, capability: "session-store" },
       { start: { limits: { maxBudgetUsd: 1 } }, capability: "max-budget" },
-      { start: { hooks: { pipeline: {} as never } }, capability: "hooks" },
     ];
     for (const { start, capability } of asked) expect(await refused({ start })).toMatchObject({ kind: "unsupported", capability });
     expect(await refused({ start: { harnessOptions: { a: 1 } } })).toMatchObject({ kind: "invalid-config", field: "harnessOptions" });

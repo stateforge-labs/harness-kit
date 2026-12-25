@@ -1,5 +1,5 @@
-import type { HarnessAdapter } from "@stateforge-labs/harness-hooks";
-import { isFinishingTool, toolNameOf, type RunTools } from "../../agent/tool-names.ts";
+import { isFinishingTool, type RunTools } from "../../agent/tool-names.ts";
+export { neutralAdapter } from "../../agent/neutral-adapter.ts";
 import { HookField } from "./constants.ts";
 
 type Payload = Record<string, unknown>;
@@ -7,24 +7,6 @@ type Payload = Record<string, unknown>;
 const isPayload = (value: unknown): value is Payload => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const toolOfCall = (call: unknown): unknown => (isPayload(call) ? call[HookField.ToolName] : undefined);
-
-/** The adapter whose decoded tool carries its own name and its server. */
-export function neutralAdapter(adapter: HarnessAdapter, tools: RunTools): HarnessAdapter {
-  return {
-    ...adapter,
-    decode(raw) {
-      const decoded = adapter.decode(raw);
-      const tool = decoded.event?.tool;
-      if (!decoded.event || !tool) return decoded;
-      return { ...decoded, event: { ...decoded.event, tool: { ...tool, ...toolNameOf(tool.name, tools) } } };
-    },
-    common(raw) {
-      const common = adapter.common(raw);
-      const name = common.tool_name;
-      return typeof name === "string" ? { ...common, tool_name: toolNameOf(name, tools).name } : common;
-    },
-  };
-}
 
 /** The payload without the finishing tool, or null when nothing but the finishing tool is in it. */
 export function withoutFinishingTool(input: Payload, tools: RunTools): Payload | null {

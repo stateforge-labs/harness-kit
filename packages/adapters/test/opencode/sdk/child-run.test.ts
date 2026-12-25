@@ -79,7 +79,7 @@ describe("the loop of the child", () => {
     const run = child();
     run.say(INIT);
     expect(run.written).toEqual([]);
-    expect(await run.wrote("ready")).toEqual({ type: "ready", tools: [TOOL] });
+    expect(await run.wrote("ready")).toEqual({ type: "ready", tools: [TOOL], session: expect.any(String) });
     expect(fake.prompts).toEqual([]);
   });
 
@@ -181,6 +181,21 @@ describe("the loop of the child", () => {
     await fake.looked;
     fake.breakStream("ends");
     expect(await run.wrote("failed")).toMatchObject({ reason: "stream" });
+  });
+
+  test("takes the next prompt once the one before has ended, and no prompt while one runs", async () => {
+    const run = await ready();
+    for (const text of ["one", "two"]) {
+      const ends = run.written.filter((message) => message.type === "ended").length;
+      run.say({ type: "prompt", text });
+      await settle();
+      fake.emit({ type: "session.execution.succeeded", data: { sessionID: SESSION } });
+      while (run.written.filter((message) => message.type === "ended").length === ends) await settle();
+    }
+    expect(fake.prompts).toEqual(["one", "two"]);
+    run.say({ type: "prompt", text: "three" });
+    run.say({ type: "prompt", text: "while it runs" });
+    expect(await run.wrote("failed")).toMatchObject({ reason: "protocol" });
   });
 
   test("a broken line, a second init and a prompt before ready end the child as failed", async () => {

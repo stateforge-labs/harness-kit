@@ -4,7 +4,7 @@ import type { HookTarget } from "../../agent/types.ts";
 import { HookBrokenError } from "./broken.ts";
 import { BLOCKING_EVENTS, BROKEN_DENY, GATE_EVENTS, HookFailureMode } from "./constants.ts";
 import { neutralAdapter, withoutFinishingTool } from "./neutral-tools.ts";
-import { observe, observeBroken, observeStopCheck, type HookObserver } from "./observer.ts";
+import { observe, observeBroken, observeStopCheck, type HookObserver } from "../../agent/hook-observer.ts";
 import { sessionStartGate, syntheticSessionStart, type SessionStartGate } from "./session-start.ts";
 
 /** An SDK hook callback: the input of one hook event in, the hook output out. */

@@ -308,6 +308,18 @@ A tool result may carry text, PNG, JPEG, GIF, WebP, PDF and plain-text files. A 
 fetched. Anything else is left out and named at the end of the result; the call stays as good as the server said, so that the model does not
 call the tool again. `limits.mcpOutputTokens` cuts the text in your process (four characters for a token), with a note.
 
+Hooks run in your process, in strict mode as with Claude, so nothing of them depends on OpenCode: `pre-tool`, `post-tool`,
+`prompt-submit`, `session-start` (before the first prompt) and `stop`. A pre-tool layer that throws or answers nothing sound refuses the
+call with `hook-broken` and no server sees it; a broken stop check ends the run as `hook-broken`; an `ask` is a refusal, because nobody can
+answer it. As with Claude, a `deny` of the prompt or after a tool is not enforced. What differs from Claude:
+
+| Where | Claude | OpenCode |
+| --- | --- | --- |
+| context of session start and prompt | a block beside the prompt | the text of the prompt message, before the prompt, after the label `Hook additional context:` |
+| context before and after a tool | blocks beside the tool result | further text parts inside the tool result, with the same label |
+| a call that failed | the pipeline hears `post-tool-failure` | the pipeline does not hear it |
+| a stop check that says `continue` | its reason comes back as hook feedback | its reason is the next user message |
+
 ## Adding a harness
 
 A harness is a driver: one object that satisfies `HarnessDriver`. `fakeHarness()` in the `testing` subpath is a complete small one to copy

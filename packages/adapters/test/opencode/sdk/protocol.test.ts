@@ -16,7 +16,7 @@ const INIT = {
 } as const;
 
 const FROM_CHILD = [
-  { type: "ready", tools: ["a"] },
+  { type: "ready", tools: ["a"], session: "s" },
   { type: "tool_call", ask: 1, name: "a", callId: "c1", input: { n: 1 } },
   { type: "event", event: "session.step.ended", data: {} },
   { type: "cancel_call", ask: 1 },
@@ -35,7 +35,7 @@ describe("the parent reads what the child says", () => {
   });
 
   test("nothing else: a broken line, an unknown type, a missing, extra or wrong field", () => {
-    const wrong = [...BROKEN, '{"type":"ready"}', '{"type":"ready","tools":[1]}', '{"type":"ended","more":1}', '{"type":"tool_call","ask":"1","name":"a","callId":"c","input":{}}', '{"type":"tool_call","ask":1,"name":"a","callId":"c"}', '{"type":"failed","reason":"odd","message":"m","error":null}'];
+    const wrong = [...BROKEN, '{"type":"ready"}', '{"type":"ready","tools":[1],"session":"s"}', '{"type":"ready","tools":["a"]}', '{"type":"ended","more":1}', '{"type":"tool_call","ask":"1","name":"a","callId":"c","input":{}}', '{"type":"tool_call","ask":1,"name":"a","callId":"c"}', '{"type":"failed","reason":"odd","message":"m","error":null}'];
     for (const line of [...wrong, ...FROM_PARENT.map((message) => JSON.stringify(message))]) expect({ line, read: readChildLine(line) }).toEqual({ line, read: null });
   });
 

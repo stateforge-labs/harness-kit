@@ -1,5 +1,6 @@
 import { AgentTree } from "../../../agent/constants.ts";
 import type { AgentEnd, AgentRunInput } from "../../../agent/engine.ts";
+import type { HookObserver } from "../../../agent/hook-observer.ts";
 import { channel } from "../../../agent/fold.ts";
 import type { AgentEvent } from "../../../agent/types.ts";
 import type { Clock } from "../../../core/io.ts";
@@ -15,6 +16,7 @@ import { childBaseUrl } from "./launch.ts";
 import { lineReader } from "./lines.ts";
 import { RunMessage, RunTiming } from "./parent-constants.ts";
 import { encodeLine, readChildLine } from "./parent-protocol.ts";
+import { runHooks, type RunHooks } from "./run-hooks.ts";
 import type { InitMessage } from "./protocol.ts";
 import type { ChildSession } from "./session.ts";
 import type { RunToolHost } from "./tool-host.ts";
@@ -71,13 +73,21 @@ function listen(session: ChildSession, push: (happening: Happening) => void): Pr
   });
 }
 
+function hooksOf(parts: RunParts): (sessionId: string) => RunHooks | null {
+  const target = parts.input.start.hooks;
+  const observer: HookObserver = { refused: (r) => parts.emit({ kind: "refused", source: "hook", ...r }), context: () => undefined, stopCheck: () => undefined };
+  return (sessionId) =>
+    target === undefined ? null : runHooks({ pipeline: target.pipeline, sessionId, model: parts.input.start.model ?? "", tools: parts.tools.runTools, observer });
+}
+
 async function talk(parts: RunParts, session: ChildSession, calls: AbortSignal): Promise<{ readonly ending: Ending; readonly gone: Promise<void> }> {
   const happenings = channel<Happening>();
   const gone = listen(session, happenings.push);
   const stopReady = parts.input.clock.after(RunTiming.ReadyLimitMs, () => happenings.push({ kind: "unready" }));
   const abort = (): void => happenings.push({ kind: "aborted" });
   parts.signal.addEventListener("abort", abort, { once: true });
-  const state = conversation({ input: parts.input, session, tools: parts.tools, calls, emit: parts.emit, push: happenings.push, readied: stopReady });
+  const hooks = hooksOf(parts);
+  const state = conversation({ input: parts.input, session, tools: parts.tools, hooks, calls, emit: parts.emit, push: happenings.push, readied: stopReady });
   session.send(encodeLine(initOf(parts)));
   let ending: Ending = { result: fail(cancelled()), trusted: false };
   for await (const happening of happenings.iterable) {

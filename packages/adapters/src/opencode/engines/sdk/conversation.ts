@@ -1,6 +1,7 @@
+import { HookPoint } from "../../../agent/constants.ts";
 import type { AgentRunInput } from "../../../agent/engine.ts";
 import type { AgentEvent, AgentOutput } from "../../../agent/types.ts";
-import type { RunFailure } from "../../../core/failure.ts";
+import { UnavailableReason, type RunFailure } from "../../../core/failure.ts";
 import { FAILURE_TAIL_BYTES } from "../../../core/engine-constants.ts";
 import { tailBytes } from "../../../core/limits.ts";
 import { fail, ok, type Result } from "../../../core/result.ts";
@@ -9,7 +10,8 @@ import { decoder } from "./decode.ts";
 import { cancelled, exited, failureOf, unavailable, unparsable } from "./failures.ts";
 import { RunMessage, RunTiming } from "./parent-constants.ts";
 import { encodeLine } from "./parent-protocol.ts";
-import type { ChildMessage, ToolCallMessage } from "./protocol.ts";
+import type { AnswerPart, ChildMessage, ToolCallMessage } from "./protocol.ts";
+import { labelled, type Gate, type RunHooks, type StopVerdict } from "./run-hooks.ts";
 import type { ChildSession } from "./session.ts";
 import type { RunToolHost, ToolAnswer } from "./tool-host.ts";
 
@@ -20,7 +22,10 @@ export type Happening =
   | { readonly kind: "exited"; readonly code: number | null; readonly signal: string | null }
   | { readonly kind: "aborted" }
   | { readonly kind: "unready" }
-  | { readonly kind: "deaf" };
+  | { readonly kind: "deaf" }
+  | { readonly kind: "opened"; readonly text: string }
+  | { readonly kind: "stopped"; readonly verdict: StopVerdict }
+  | { readonly kind: "faulted" };
 
 /** How the talk with the child ended. `trusted` says whether the child may still be asked to leave by itself. */
 export interface Ending {
@@ -37,6 +42,7 @@ export interface ConversationParts {
   readonly input: AgentRunInput;
   readonly session: ChildSession;
   readonly tools: RunToolHost;
+  readonly hooks: (sessionId: string) => RunHooks | null;
   readonly calls: AbortSignal;
   emit(event: AgentEvent): void;
   push(happening: Happening): void;
@@ -45,6 +51,8 @@ export interface ConversationParts {
 
 const broken = (failure: RunFailure): Ending => ({ result: fail(failure), trusted: false });
 const settled = (result: Result<AgentOutput, RunFailure>): Ending => ({ result, trusted: true });
+const refusedAnswer = (text: string): ToolAnswer => ({ ok: false, content: [{ type: Part.Text, text }] });
+const NO_GATE: Gate = { refused: null, context: null };
 
 /** The state of one talk: waiting for ready, then running, then over. */
 export function conversation(parts: ConversationParts): Conversation {
@@ -53,6 +61,8 @@ export function conversation(parts: ConversationParts): Conversation {
   const read = decoder({ redact: input.redact, runTools: tools.runTools, own });
   let ready = false;
   let aborted = false;
+  let busy = false;
+  let hooks: RunHooks | null = null;
   let stopGrace: () => void = () => undefined;
 
   const running = new Map<number, AbortController>();
@@ -67,19 +77,50 @@ export function conversation(parts: ConversationParts): Conversation {
     return encodeLine({ type: Message.Answer, ask, ok: answered.ok, content: [{ type: Part.Text, text }] });
   };
 
+  const carriedOut = async (call: ToolCallMessage, signal: AbortSignal): Promise<ToolAnswer> => {
+    const gate = hooks === null ? NO_GATE : await hooks.beforeTool(call);
+    if (signal.aborted) {
+      return refusedAnswer(RunMessage.RunFailed);
+    }
+    if (gate.refused !== null) {
+      return refusedAnswer(gate.refused);
+    }
+    const answered = await tools.call(call.name, call.input, signal);
+    const after = hooks === null || !answered.ok || signal.aborted ? null : await hooks.afterTool(call, answered.content);
+    const added = [gate.context, after].flatMap((context): readonly AnswerPart[] => (context === null ? [] : [{ type: Part.Text, text: labelled(context) }]));
+    return { ok: answered.ok, content: [...answered.content, ...added] };
+  };
+
   const answer = async (call: ToolCallMessage): Promise<void> => {
     const stop = new AbortController();
     running.set(call.ask, stop);
     const answered = await Promise.resolve()
-      .then(() => tools.call(call.name, call.input, stop.signal))
-      .then(undefined, (): ToolAnswer => ({ ok: false, content: [{ type: Part.Text, text: RunMessage.RunFailed }] }));
+      .then(() => carriedOut(call, stop.signal))
+      .then(undefined, () => refusedAnswer(RunMessage.RunFailed));
     running.delete(call.ask);
     if (!stop.signal.aborted) {
       session.send(lineOf(call.ask, answered));
     }
   };
 
-  const offered = (names: readonly string[]): Ending | null => {
+  const later = (work: Promise<Happening>): void => {
+    work.then(parts.push, () => parts.push({ kind: "faulted" }));
+  };
+
+  const prompt = (text: string): void => {
+    busy = true;
+    session.send(encodeLine({ type: Message.Prompt, text }));
+  };
+
+  const open = (): void => {
+    if (hooks === null) {
+      prompt(input.start.prompt);
+    } else {
+      later(hooks.opening(input.start.prompt).then((text) => ({ kind: "opened", text })));
+    }
+  };
+
+  const offered = (names: readonly string[], sessionId: string): Ending | null => {
     if (ready) {
       return broken(unparsable(RunMessage.OutOfPlace));
     }
@@ -89,7 +130,34 @@ export function conversation(parts: ConversationParts): Conversation {
     }
     ready = true;
     parts.readied();
-    session.send(encodeLine({ type: Message.Prompt, text: input.start.prompt }));
+    hooks = parts.hooks(sessionId);
+    open();
+    return null;
+  };
+
+  const turnEnded = (): Ending | null => {
+    if (!busy) {
+      return broken(unparsable(RunMessage.OutOfPlace));
+    }
+    busy = false;
+    if (aborted) {
+      return settled(fail(cancelled()));
+    }
+    if (hooks === null) {
+      return settled(ok(read.output()));
+    }
+    later(hooks.stop().then((verdict) => ({ kind: "stopped", verdict })));
+    return null;
+  };
+
+  const stopped = (verdict: StopVerdict): Ending | null => {
+    if (verdict.broken) {
+      return settled(fail({ kind: "hook-broken", message: RunMessage.StopHookBroken, point: HookPoint.Stop }));
+    }
+    if (verdict.next === null) {
+      return settled(ok(read.output()));
+    }
+    prompt(verdict.next);
     return null;
   };
 
@@ -98,13 +166,13 @@ export function conversation(parts: ConversationParts): Conversation {
       return settled(fail(aborted ? cancelled() : failureOf(message, input.redact)));
     }
     if (message.type === Message.Ready) {
-      return offered(message.tools);
+      return offered(message.tools, message.session);
     }
     if (!ready) {
       return broken(unparsable(RunMessage.OutOfPlace));
     }
     if (message.type === Message.Ended) {
-      return settled(aborted ? fail(cancelled()) : ok(read.output()));
+      return turnEnded();
     }
     if (message.type === Message.Event) {
       if (!aborted) {
@@ -119,6 +187,9 @@ export function conversation(parts: ConversationParts): Conversation {
     if (!own.has(message.name)) {
       return broken(unparsable(RunMessage.ForeignCall));
     }
+    if (!busy) {
+      return broken(unparsable(RunMessage.OutOfPlace));
+    }
     if (!aborted) {
       answer(message).then(undefined, () => undefined);
     }
@@ -128,6 +199,9 @@ export function conversation(parts: ConversationParts): Conversation {
   const abort = (): Ending | null => {
     if (!ready) {
       return broken(cancelled());
+    }
+    if (!busy) {
+      return settled(fail(cancelled()));
     }
     aborted = true;
     session.send(encodeLine({ type: Message.Interrupt }));
@@ -143,6 +217,16 @@ export function conversation(parts: ConversationParts): Conversation {
       }
       if (happening.kind === "aborted") {
         return abort();
+      }
+      if (happening.kind === "opened") {
+        prompt(happening.text);
+        return null;
+      }
+      if (happening.kind === "stopped") {
+        return stopped(happening.verdict);
+      }
+      if (happening.kind === "faulted") {
+        return broken(unavailable(RunMessage.RunFailed, UnavailableReason.InternalError));
       }
       if (happening.kind === "garbled") {
         return broken(unparsable(RunMessage.Garbled));

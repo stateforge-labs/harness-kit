@@ -26,7 +26,7 @@ function messageOf(error: unknown): string {
 export function runChild(io: ChildIo, guards: Guards): void {
   const pending = asks();
   let initialised = false;
-  let prompted = false;
+  let busy = false;
   let over = false;
   let leaving = false;
   let host: Host | null = null;
@@ -74,8 +74,8 @@ export function runChild(io: ChildIo, guards: Guards): void {
       }
     },
     ended: () => {
-      if (!over) {
-        over = true;
+      if (!over && busy) {
+        busy = false;
         send({ type: Message.Ended });
       }
     },
@@ -87,7 +87,7 @@ export function runChild(io: ChildIo, guards: Guards): void {
       (started) => {
         host = started;
         if (!over) {
-          send({ type: Message.Ready, tools: started.tools });
+          send({ type: Message.Ready, tools: started.tools, session: started.session });
         }
       },
       (error: unknown) => failed(FailedReason.Start, `${Text.Failed}: ${messageOf(error)}`, null),
@@ -98,8 +98,8 @@ export function runChild(io: ChildIo, guards: Guards): void {
     if (message.type === Message.Init && !initialised) {
       initialised = true;
       start(message);
-    } else if (message.type === Message.Prompt && host !== null && !prompted && !over) {
-      prompted = true;
+    } else if (message.type === Message.Prompt && host !== null && !busy && !over) {
+      busy = true;
       host.prompt(message.text).then(undefined, (error: unknown) => failed(FailedReason.Execution, messageOf(error), null));
     } else if (message.type === Message.Answer) {
       pending.answer(message);

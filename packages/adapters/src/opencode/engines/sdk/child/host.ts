@@ -16,6 +16,7 @@ export interface HostLink {
 /** A started library with one session, ready for its prompt. */
 export interface Host {
   readonly tools: readonly string[];
+  readonly session: string;
   prompt(text: string): Promise<unknown>;
   interrupt(): Promise<unknown>;
   close(): Promise<void>;
@@ -158,6 +159,7 @@ export async function startHost(init: InitMessage, guards: Guards, link: HostLin
   feed.follow(session.id);
   return {
     tools: view.tools,
+    session: session.id,
     prompt: (text) => library.sessions.prompt({ sessionID: session.id, text }),
     interrupt: () => library.sessions.interrupt({ sessionID: session.id }),
     close,

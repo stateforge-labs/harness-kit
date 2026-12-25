@@ -6,7 +6,7 @@ import type { ChildMessage, ParentMessage } from "./protocol.ts";
 const record = z.record(z.string(), z.json());
 
 const CHILD_MESSAGE = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal(Message.Ready), tools: z.array(z.string()) }),
+  z.strictObject({ type: z.literal(Message.Ready), tools: z.array(z.string()), session: z.string() }),
   z.strictObject({ type: z.literal(Message.ToolCall), ask: z.number().int(), name: z.string(), callId: z.string(), input: z.json() }),
   z.strictObject({ type: z.literal(Message.Event), event: z.string(), data: record }),
   z.strictObject({ type: z.literal(Message.CancelCall), ask: z.number().int() }),

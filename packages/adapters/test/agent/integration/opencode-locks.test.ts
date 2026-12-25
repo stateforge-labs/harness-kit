@@ -81,7 +81,7 @@ const lastResult = (run: Run) => ((run.api.requests[1]?.body["messages"] as { co
 
 /** Prompts a child that is ready and answers its calls until the execution ends. */
 async function turn(run: Run, answer: { readonly ok: boolean; readonly content: readonly AnswerPart[] } = { ok: true, content: [{ type: "text", text: "counted" }] }) {
-  expect(await run.until("ready", "failed")).toEqual({ type: "ready", tools: expect.any(Array) });
+  expect(await run.until("ready", "failed")).toEqual({ type: "ready", tools: expect.any(Array), session: expect.any(String) });
   run.say({ type: "prompt", text: "count" });
   const calls = () => run.said.flatMap((message) => (message.type === "tool_call" ? [message] : []));
   for (let answered = 0; ; answered += 1) {
@@ -97,7 +97,7 @@ afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: tr
 describe.skipIf(!HAS_OPENCODE)("the locks of the child in the real OpenCode library, which AGENT_TEST_OPENCODE_DIR names", () => {
   test("ready names exactly our tools; a call goes to the parent and its answer to the model; the key is in no environment", async () => {
     const run = await started();
-    expect(await run.until("ready", "failed")).toEqual({ type: "ready", tools: [TOOL] });
+    expect(await run.until("ready", "failed")).toEqual({ type: "ready", tools: [TOOL], session: expect.any(String) });
     expect(run.api.requests).toEqual([]);
     expect(readFileSync(`/proc/${run.child.pid}/environ`, "utf8")).not.toContain(run.key);
     expect(await turn(run)).toEqual({ type: "ended" });

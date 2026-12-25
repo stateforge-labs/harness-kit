@@ -49,6 +49,7 @@ export type ParentMessage = InitMessage | PromptMessage | AnswerMessage | Interr
 export interface ReadyMessage {
   readonly type: typeof Message.Ready;
   readonly tools: readonly string[];
+  readonly session: string;
 }
 
 export interface ToolCallMessage {
