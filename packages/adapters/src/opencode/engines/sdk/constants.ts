@@ -15,6 +15,9 @@ export const Message = {
   CancelCall: "cancel_call",
   Request: "request",
   Go: "go",
+  Restore: "restore",
+  Record: "record",
+  Saved: "saved",
 } as const;
 
 export const FailedReason = {
@@ -25,11 +28,15 @@ export const FailedReason = {
   Protocol: "protocol",
   Execution: "execution",
   Interrupted: "interrupted",
+  Export: "export",
 } as const;
 export type FailedReason = (typeof FailedReason)[keyof typeof FailedReason];
 
 /** No line of the protocol is longer than this many characters. */
 export const LINE_LIMIT = 16 * 1024 * 1024;
+
+/** A message of the session travels in pieces of this many characters, so that its line stays under the limit when it is escaped. */
+export const PIECE_CHARS = 2 * 1024 * 1024;
 
 /** What one model message may cost in tries. The library counts the first try as attempt one. */
 export const Retry = { Max: 5, MaxDelayMs: 30_000 } as const;
@@ -106,6 +113,8 @@ export const ChildMessage = {
   BadLine: "the parent sent a line that is not a message of this protocol",
   OutOfOrder: "the parent sent a message that does not fit the state of the run",
   Unanswered: "the call was stopped",
+  Export: "the session could not be read out of OpenCode",
+  BadRestore: "the session to restore is not whole",
 } as const;
 
 export const CLOSE_LIMIT_MS = 2000;

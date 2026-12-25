@@ -10,6 +10,8 @@ const INIT: InitMessage = {
   key: "k",
   baseUrl: "http://127.0.0.1:1/v1",
   model: "m1",
+  keep: false,
+  restore: null,
   instructions: "be brief",
   tools: [{ name: OURS, description: "Counts.", inputSchema: { type: "object" } }],
   cwd: "/w",

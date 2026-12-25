@@ -6,13 +6,15 @@ import { UnavailableReason, type RunFailure } from "../../../core/failure.ts";
 import { FAILURE_TAIL_BYTES } from "../../../core/engine-constants.ts";
 import { tailBytes } from "../../../core/limits.ts";
 import { fail, ok, type Result } from "../../../core/result.ts";
-import { LINE_LIMIT, Message, Part } from "./constants.ts";
+import { FailedReason, LINE_LIMIT, Message, Part } from "./constants.ts";
 import { decoder } from "./decode.ts";
 import { cancelled, exited, failureOf, unavailable, unparsable } from "./failures.ts";
+import type { Keeper } from "./keeper.ts";
 import type { FinishingTool } from "./output-tool.ts";
 import { Asked, RunMessage, RunTiming } from "./parent-constants.ts";
 import { encodeLine } from "./parent-protocol.ts";
-import type { RequestMessage, AnswerPart, ChildMessage, ToolCallMessage } from "./protocol.ts";
+import type { RequestMessage, AnswerPart, ChildMessage, KeptMessage, ToolCallMessage } from "./protocol.ts";
+import { StoreMessage } from "./stored-constants.ts";
 import { labelled, type Gate, type RunHooks, type StopVerdict } from "./run-hooks.ts";
 import type { ChildSession } from "./session.ts";
 import type { RunToolHost, ToolAnswer } from "./tool-host.ts";
@@ -28,7 +30,9 @@ export type Happening =
   | { readonly kind: "deaf" }
   | { readonly kind: "opened"; readonly text: string }
   | { readonly kind: "stopped"; readonly verdict: StopVerdict }
-  | { readonly kind: "faulted" };
+  | { readonly kind: "faulted" }
+  | { readonly kind: "cleared"; readonly message: ChildMessage }
+  | { readonly kind: "unkept"; readonly reason: string };
 
 /** How the talk with the child ended. `trusted` says whether the child may still be asked to leave by itself. */
 export interface Ending {
@@ -48,6 +52,8 @@ export interface ConversationParts {
   readonly hooks: (sessionId: string) => RunHooks | null;
   readonly finishing: FinishingTool | null;
   readonly calls: AbortSignal;
+  readonly resumedId: string | null;
+  opened(sessionId: string): Keeper | null;
   emit(event: AgentEvent): void;
   push(happening: Happening): void;
   readied(): void;
@@ -57,6 +63,9 @@ const broken = (failure: RunFailure): Ending => ({ result: fail(failure), truste
 const settled = (result: Result<AgentOutput, RunFailure>): Ending => ({ result, trusted: true });
 const refusedAnswer = (text: string): ToolAnswer => ({ ok: false, content: [{ type: Part.Text, text }] });
 const NO_GATE: Gate = { refused: null, context: null };
+const unstored = (reason: string): Ending => broken({ kind: "store-failed", message: StoreMessage.Failed, reason });
+
+const AFTER_STORING: readonly string[] = [Message.Request, Message.Ended, Message.Failed];
 
 /** The state of one talk: waiting for ready, then running, then over. */
 export function conversation(parts: ConversationParts): Conversation {
@@ -69,6 +78,7 @@ export function conversation(parts: ConversationParts): Conversation {
   let busy = false;
   let hooks: RunHooks | null = null;
   let stopGrace: () => void = () => undefined;
+  let keeper: Keeper | null = null;
 
   const running = new Map<number, AbortController>();
   parts.calls.addEventListener("abort", () => running.forEach((call) => call.abort()), { once: true });
@@ -144,7 +154,7 @@ export function conversation(parts: ConversationParts): Conversation {
   };
 
   const offered = (names: readonly string[], sessionId: string): Ending | null => {
-    if (ready) {
+    if (ready || (parts.resumedId !== null && sessionId !== parts.resumedId)) {
       return broken(unparsable(RunMessage.OutOfPlace));
     }
     const same = names.length === own.size && new Set(names).size === own.size && names.every((name) => own.has(name));
@@ -153,6 +163,7 @@ export function conversation(parts: ConversationParts): Conversation {
     }
     ready = true;
     parts.readied();
+    keeper = parts.opened(sessionId);
     hooks = parts.hooks(sessionId);
     open();
     return null;
@@ -201,7 +212,27 @@ export function conversation(parts: ConversationParts): Conversation {
     return null;
   };
 
+  const kept = (message: KeptMessage): Ending | null => {
+    if (keeper === null) {
+      return broken(unparsable(RunMessage.OutOfPlace));
+    }
+    if (message.type === Message.Saved) {
+      keeper.saved(message.order);
+      return null;
+    }
+    const refused = keeper.record(message);
+    return refused === null ? null : unstored(input.redact(refused));
+  };
+
+  const afterStoring = (message: ChildMessage, settling: Promise<string | null>): null => {
+    later(settling.then((reason) => (reason === null ? { kind: "cleared", message } : { kind: "unkept", reason })));
+    return null;
+  };
+
   const said = (message: ChildMessage): Ending | null => {
+    if (message.type === Message.Failed && message.reason === FailedReason.Export) {
+      return unstored(input.redact(message.message));
+    }
     if (message.type === Message.Failed) {
       return settled(fail(aborted ? cancelled() : failureOf(message, input.redact, input.clock.now())));
     }
@@ -210,6 +241,9 @@ export function conversation(parts: ConversationParts): Conversation {
     }
     if (!ready) {
       return broken(unparsable(RunMessage.OutOfPlace));
+    }
+    if (message.type === Message.Record || message.type === Message.Saved) {
+      return kept(message);
     }
     if (message.type === Message.Ended) {
       return turnEnded();
@@ -261,7 +295,16 @@ export function conversation(parts: ConversationParts): Conversation {
     stop: () => stopGrace(),
     hear(happening) {
       if (happening.kind === "said") {
+        if (keeper !== null && AFTER_STORING.includes(happening.message.type)) {
+          return afterStoring(happening.message, keeper.settled());
+        }
         return said(happening.message);
+      }
+      if (happening.kind === "cleared") {
+        return said(happening.message);
+      }
+      if (happening.kind === "unkept") {
+        return unstored(happening.reason);
       }
       if (happening.kind === "aborted") {
         return abort();

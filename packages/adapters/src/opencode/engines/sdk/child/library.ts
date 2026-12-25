@@ -85,7 +85,18 @@ interface Location {
   readonly directory: string;
 }
 
+export interface SessionData {
+  readonly info: Readonly<Record<string, unknown>>;
+  readonly messages: readonly Readonly<Record<string, unknown>>[];
+}
+
 export interface Library {
+  readonly experimental: {
+    readonly session: {
+      export(input: { readonly sessionID: string }): Promise<SessionData>;
+      import(data: SessionData): Promise<unknown>;
+    };
+  };
   readonly events: { subscribe(): AsyncIterable<LibraryEvent> };
   readonly plugin: { list(input: { readonly location: Location }): Promise<{ readonly data: readonly { readonly id: string; readonly state: { readonly status: string } }[] }> };
   readonly agent: { list(input: { readonly location: Location }): Promise<{ readonly data: readonly { readonly id: string; readonly permissions: readonly PermissionRule[] }[] }> };

@@ -1,11 +1,14 @@
 import type { JsonObject, JsonValue } from "../../../../core/json.ts";
+import { parseJson } from "../../../../core/rows.ts";
 import { ChildMessage as Text, CLOSE_LIMIT_MS, FailedReason, LINE_LIMIT, Message } from "../constants.ts";
 import { lineReader } from "../lines.ts";
+import { joiner, type Piece } from "../pieces.ts";
 import type { ChildMessage, InitMessage, ParentMessage } from "../protocol.ts";
 import { asks } from "./asks.ts";
 import { readParentLine } from "./check.ts";
 import type { Guards, RunTool } from "./guards.ts";
 import { startHost, type Host, type HostLink } from "./host.ts";
+import type { SessionMessage } from "./keeping.ts";
 import { turnGate } from "./turn-gate.ts";
 
 /** The three ends of the child process, so that nothing here touches the process itself. */
@@ -18,6 +21,11 @@ export interface ChildIo {
 
 const EXIT_CLEAN = 0;
 const EXIT_BROKEN = 1;
+
+function sessionMessage(text: string): SessionMessage | null {
+  const value = parseJson(text);
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as SessionMessage) : null;
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -61,6 +69,22 @@ export function runChild(io: ChildIo, guards: Guards): void {
     leave(EXIT_BROKEN);
   };
 
+  const restored: SessionMessage[] = [];
+  const whole = joiner();
+
+  const restore = (part: Piece): void => {
+    const text = whole(part);
+    if (text === null) {
+      return;
+    }
+    const message = sessionMessage(text);
+    if (message === null) {
+      broken(Text.BadRestore);
+    } else {
+      restored.push(message);
+    }
+  };
+
   const gate = turnGate((ask, retry) => send({ type: Message.Request, ask, retry }));
 
   const runTool: RunTool = (tool, input, context) => {
@@ -79,6 +103,11 @@ export function runChild(io: ChildIo, guards: Guards): void {
         send({ type: Message.Event, event, data: data as JsonObject });
       }
     },
+    kept: (message) => {
+      if (!over) {
+        send(message);
+      }
+    },
     ended: () => {
       if (!over && busy) {
         busy = false;
@@ -89,7 +118,7 @@ export function runChild(io: ChildIo, guards: Guards): void {
   };
 
   const start = (init: InitMessage): void => {
-    startHost(init, guards, link).then(
+    startHost(init, restored, guards, link).then(
       (started) => {
         host = started;
         if (!over) {
@@ -101,7 +130,9 @@ export function runChild(io: ChildIo, guards: Guards): void {
   };
 
   const handle = (message: ParentMessage): void => {
-    if (message.type === Message.Init && !initialised) {
+    if (message.type === Message.Restore && !initialised) {
+      restore(message);
+    } else if (message.type === Message.Init && !initialised) {
       initialised = true;
       start(message);
     } else if (message.type === Message.Prompt && host !== null && !busy && !over) {

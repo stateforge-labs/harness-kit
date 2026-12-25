@@ -19,6 +19,15 @@ export interface InitMessage {
   readonly tools: readonly ChildTool[];
   readonly cwd: string;
   readonly configDir: string;
+  readonly keep: boolean;
+  readonly restore: JsonObject | null;
+}
+
+/** A piece of one message of the session to restore. */
+export interface RestoreMessage {
+  readonly type: typeof Message.Restore;
+  readonly piece: string;
+  readonly more: boolean;
 }
 
 export interface PromptMessage {
@@ -44,7 +53,7 @@ export interface CloseMessage {
   readonly type: typeof Message.Close;
 }
 
-export type ParentMessage = InitMessage | PromptMessage | AnswerMessage | GoMessage | InterruptMessage | CloseMessage;
+export type ParentMessage = RestoreMessage | InitMessage | PromptMessage | AnswerMessage | GoMessage | InterruptMessage | CloseMessage;
 
 export interface ReadyMessage {
   readonly type: typeof Message.Ready;
@@ -95,4 +104,19 @@ export interface FailedMessage {
   readonly error: JsonObject | null;
 }
 
-export type ChildMessage = ReadyMessage | ToolCallMessage | CancelCallMessage | RequestMessage | EventMessage | EndedMessage | FailedMessage;
+/** A piece of one message of the session that is new or has changed. */
+export interface RecordMessage {
+  readonly type: typeof Message.Record;
+  readonly piece: string;
+  readonly more: boolean;
+}
+
+/** Every record of this save was sent; `order` names all messages the session holds now. */
+export interface SavedMessage {
+  readonly type: typeof Message.Saved;
+  readonly order: readonly string[];
+}
+
+export type KeptMessage = RecordMessage | SavedMessage;
+
+export type ChildMessage = ReadyMessage | ToolCallMessage | CancelCallMessage | RequestMessage | EventMessage | EndedMessage | FailedMessage | KeptMessage;

@@ -55,7 +55,7 @@ describe("OpenCode through the runtime, with a child in memory", () => {
     const child = saying();
     const { result, events } = await ran(child);
     expect(result).toMatchObject({ ok: true, value: { text: "done", turns: 1 } });
-    expect(events).toEqual(["started", "turn", "text", "usage", "finished"]);
+    expect(events).toEqual(["started", "session", "turn", "text", "usage", "finished"]);
     expect(child.heard[0]).toMatchObject({ type: "init", key: KEY, baseUrl: "http://127.0.0.1:9/v1" });
     expect(JSON.stringify(child.requests[0]?.env)).not.toContain(KEY);
   });

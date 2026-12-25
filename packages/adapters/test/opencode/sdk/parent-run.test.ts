@@ -46,7 +46,7 @@ describe("a run of the parent with a child in memory", () => {
     const { result, events, tools, run } = await finished(child);
     const usage = { turn: 1, model: "stand-in-model", input: 100, cacheWrite: 20, cacheRead: 30, output: 10 };
     expect(result).toEqual({ ok: true, value: { output: { text: "done with [redacted]", output: null, sessionId: null, checkpoint: null, turns: 1, usage: [usage], model: "stand-in-model" }, stderrTail: "" } });
-    expect(events).toEqual([{ kind: "started", engine: "sdk" }, { kind: "turn", n: 1 }, { kind: "text", text: "done with [redacted]" }, { kind: "usage", ...usage }]);
+    expect(events).toEqual([{ kind: "started", engine: "sdk" }, { kind: "session", id: "ses_1" as never, checkpoint: null }, { kind: "turn", n: 1 }, { kind: "text", text: "done with [redacted]" }, { kind: "usage", ...usage }]);
     expect(child.heard.map((message) => message.type)).toEqual(["init", "prompt", "close"]);
     expect([child.kills > 0, run.tree?.(), tools.closed]).toEqual([true, AgentTree.Gone, 1]);
   });
@@ -357,8 +357,6 @@ describe("what a run refuses before a child is started", () => {
   test("everything that this engine does not do yet, each by its own name, and never silently", async () => {
     const asked: readonly { readonly start: InputParts["start"]; readonly capability: string }[] = [
       { start: { effort: "high" }, capability: "effort" },
-      { start: { resume: { sessionId: "s" as never } }, capability: "resume" },
-      { start: { store: { append: async () => {}, load: async () => null, listSubkeys: async () => [] } }, capability: "session-store" },
       { start: { limits: { maxBudgetUsd: 1 } }, capability: "max-budget" },
     ];
     for (const { start, capability } of asked) expect(await refused({ start })).toMatchObject({ kind: "unsupported", capability });

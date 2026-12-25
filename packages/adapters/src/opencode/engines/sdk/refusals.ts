@@ -12,11 +12,9 @@ const invalid = (message: string, field: string): RunFailure => ({ kind: "invali
 const notYet = (capability: string): RunFailure => ({ kind: "unsupported", message: EngineMessage.Unsupported, capability, engine: Engine.Sdk, why: UnsupportedReason.NotImplemented });
 
 function missingCapability(input: AgentRunInput): string | null {
-  const { effort, resume, store, limits } = input.start;
+  const { effort, limits } = input.start;
   const asked: readonly (readonly [unknown, string])[] = [
     [effort, CapabilityName.Effort],
-    [resume, CapabilityName.Resume],
-    [store, CapabilityName.SessionStore],
     [limits?.maxBudgetUsd, CapabilityName.MaxBudget],
   ];
   return asked.find(([value]) => value !== undefined)?.[1] ?? null;

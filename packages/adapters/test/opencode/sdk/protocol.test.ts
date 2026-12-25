@@ -13,6 +13,8 @@ const INIT = {
   tools: [{ name: "mcp__s__count", description: "Counts.", inputSchema: { type: "object" } }],
   cwd: "/w",
   configDir: "/c",
+  keep: true,
+  restore: { id: "ses_1" },
 } as const;
 
 const FROM_CHILD = [
@@ -22,11 +24,13 @@ const FROM_CHILD = [
   { type: "cancel_call", ask: 1 },
   { type: "request", ask: 1, retry: false },
   { type: "ended" },
+  { type: "record", piece: "{", more: true },
+  { type: "saved", order: ["msg_1"] },
   { type: "failed", reason: "execution", message: "no", error: { status: 401 } },
   { type: "failed", reason: "start", message: "no", error: null },
 ];
 
-const FROM_PARENT = [INIT, { type: "prompt", text: "go" }, { type: "answer", ask: 1, ok: true, content: [{ type: "text", text: "r" }, { type: "file", mime: "image/png", data: "AA==" }] }, { type: "interrupt" }, { type: "go", ask: 1, send: true }, { type: "close" }];
+const FROM_PARENT = [INIT, { ...INIT, restore: null }, { type: "restore", piece: "{}", more: false }, { type: "prompt", text: "go" }, { type: "answer", ask: 1, ok: true, content: [{ type: "text", text: "r" }, { type: "file", mime: "image/png", data: "AA==" }] }, { type: "interrupt" }, { type: "go", ask: 1, send: true }, { type: "close" }];
 
 const BROKEN = ["", "not json", "3", "null", "[]", '{"type":"other"}', '{"tools":[]}'];
 

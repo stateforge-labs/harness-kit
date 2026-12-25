@@ -28,6 +28,7 @@ export const RunTiming = {
   ReadyLimitMs: 120_000,
   InterruptGraceMs: 2500,
   ExitGraceMs: 2500,
+  StoreGraceMs: 10_000,
 } as const;
 
 export const RunMessage = {
@@ -64,6 +65,7 @@ export const RunField = {
   OutputSchema: "outputSchema",
   Key: "credential.key",
   Mcp: "tools.mcp",
+  Checkpoint: "resume.checkpoint",
   HarnessOptions: "harnessOptions",
 } as const;
 

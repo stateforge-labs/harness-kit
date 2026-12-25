@@ -17,6 +17,7 @@ import { childEnvOf, childProgramFile, nodeProgram } from "./launch.ts";
 import { PlanFacts, RunMessage } from "./parent-constants.ts";
 import { machineFiles, refusedMachine, refusedNode, type FileSeam } from "./preconditions.ts";
 import { refusedRun } from "./refusals.ts";
+import { restoreSession } from "./restore.ts";
 import { runSession } from "./run.ts";
 import { launchChild, type ChildLauncher } from "./session.ts";
 import type { OpenTools, RunToolHost } from "./tool-host.ts";
@@ -90,13 +91,18 @@ async function execute(seam: OpenCodeSdkSeam, input: AgentRunInput, abort: Abort
   if (!finishing.ok) {
     return fail(finishing.failure);
   }
+  const { resume } = input.start;
+  const restored = resume === undefined ? ok(null) : await restoreSession(input, resume);
+  if (!restored.ok) {
+    return fail(restored.failure);
+  }
   const tools = await (seam.tools ?? openMcpTools)(input, abort);
   if (!tools.ok) {
     return fail(tools.failure);
   }
   const launcher = seam.launch ?? launchChild;
   const launch = () => launcher(request.value, input.clock);
-  const parts = { input, entry: install.value.entry, tools: offeredTools(tools.value, finishing.value), finishing: finishing.value, launch, signal: abort, emit };
+  const parts = { input, entry: install.value.entry, tools: offeredTools(tools.value, finishing.value), finishing: finishing.value, restored: restored.value, launch, signal: abort, emit };
   const ran = abort.aborted ? { result: fail(cancelled()), tree: AgentTree.Gone } : await runSession(parts);
   progress.tree = ran.tree;
   await tools.value.close().then(undefined, () => undefined);

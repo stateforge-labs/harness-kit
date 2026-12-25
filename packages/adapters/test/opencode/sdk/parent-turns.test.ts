@@ -35,7 +35,7 @@ describe("turns", () => {
     expect(failureOf(result)).toEqual({ kind: "max-turns", message: expect.any(String) as never, turns: 1 });
     expect(sends(child)).toEqual([true, false]);
     expect(tools.calls).toHaveLength(1);
-    expect(events.map((one) => one.kind)).toEqual(["started", "turn", "tool", "usage"]);
+    expect(events.map((one) => one.kind)).toEqual(["started", "session", "turn", "tool", "usage"]);
     expect(stops).toBe(0);
   });
 
@@ -83,7 +83,7 @@ describe("turns", () => {
     });
     const { result, events } = await finished(child, { maxTurns: 1 });
     expect(outputOf(result)).toMatchObject({ turns: 1, usage: [{ turn: 1, input: 10, output: 3 }, { turn: 1, input: 50, output: 5, model: "stand-in-model" }] });
-    expect(events.map((one) => one.kind)).toEqual(["started", "turn", "text", "usage", "compacted", "usage"]);
+    expect(events.map((one) => one.kind)).toEqual(["started", "session", "turn", "text", "usage", "compacted", "usage"]);
   });
 });
 

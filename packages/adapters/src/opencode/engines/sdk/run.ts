@@ -2,6 +2,7 @@ import { AgentTree } from "../../../agent/constants.ts";
 import type { AgentEnd, AgentRunInput } from "../../../agent/engine.ts";
 import type { HookObserver } from "../../../agent/hook-observer.ts";
 import { channel } from "../../../agent/fold.ts";
+import { asSessionId } from "../../../core/session.ts";
 import type { AgentEvent } from "../../../agent/types.ts";
 import type { Clock } from "../../../core/io.ts";
 import { UnavailableReason, type RunFailure } from "../../../core/failure.ts";
@@ -11,6 +12,10 @@ import { fail, ok, type Result } from "../../../core/result.ts";
 import { EnvVar } from "../../../env.ts";
 import { LINE_LIMIT, Message } from "./constants.ts";
 import { conversation, type Ending, type Happening } from "./conversation.ts";
+import { keeper, NOTHING_HELD, type Keeper } from "./keeper.ts";
+import { piecesOf } from "./pieces.ts";
+import { placesOf } from "./places.ts";
+import type { Restored } from "./restore.ts";
 import { cancelled, unavailable } from "./failures.ts";
 import { childBaseUrl } from "./launch.ts";
 import { lineReader } from "./lines.ts";
@@ -27,6 +32,7 @@ export interface RunParts {
   readonly entry: string;
   readonly tools: RunToolHost;
   readonly finishing: FinishingTool | null;
+  readonly restored: Restored | null;
   launch(): ChildSession;
   readonly signal: AbortSignal;
   emit(event: AgentEvent): void;
@@ -50,6 +56,35 @@ function initOf(parts: RunParts): InitMessage {
     tools: tools.tools,
     cwd: dirs.cwd,
     configDir: dirs.configDir,
+    keep: input.start.store !== undefined,
+    restore: (parts.restored?.info ?? null) as InitMessage["restore"],
+  };
+}
+
+function opening(parts: RunParts): readonly string[] {
+  const restoring = (parts.restored?.messages ?? []).flatMap((message) => piecesOf(message).map((piece) => encodeLine({ type: Message.Restore, ...piece })));
+  return [...restoring, encodeLine(initOf(parts))];
+}
+
+function sessionTeller(parts: RunParts): (sessionId: string) => Keeper | null {
+  const { input, restored, emit } = parts;
+  const { store } = input.start;
+  return (sessionId) => {
+    let shown = restored?.checkpoint ?? null;
+    const id = asSessionId(sessionId);
+    const tell = (): void => (id === null ? undefined : emit({ kind: "session", id, checkpoint: shown }));
+    const moved = (checkpoint: string | null): void => {
+      if (checkpoint !== shown) {
+        shown = checkpoint;
+        tell();
+      }
+    };
+    tell();
+    if (store === undefined) {
+      return null;
+    }
+    const held = restored?.held ?? NOTHING_HELD;
+    return keeper({ store, sessionId, held, places: placesOf(input.options.dirs), redact: input.redact, onStored: moved });
   };
 }
 
@@ -98,24 +133,35 @@ function lastWords(parts: RunParts, session: ChildSession): Promise<string> {
     .then(undefined, () => "");
 }
 
-async function talk(parts: RunParts, session: ChildSession, calls: AbortSignal): Promise<{ readonly ending: Ending; readonly gone: Promise<void> }> {
+interface Talked {
+  readonly ending: Ending;
+  readonly gone: Promise<void>;
+  stored(): Promise<void>;
+}
+
+async function talk(parts: RunParts, session: ChildSession, calls: AbortSignal): Promise<Talked> {
   const happenings = channel<Happening>();
   const gone = listen(session, happenings.push);
   const stopReady = parts.input.clock.after(RunTiming.ReadyLimitMs, () => happenings.push({ kind: "unready" }));
   const abort = (): void => happenings.push({ kind: "aborted" });
   parts.signal.addEventListener("abort", abort, { once: true });
   const hooks = hooksOf(parts);
-  const state = conversation({ input: parts.input, session, tools: parts.tools, finishing: parts.finishing, hooks, calls, emit: parts.emit, push: happenings.push, readied: stopReady });
+  let kept: Keeper | null = null;
+  const tell = sessionTeller(parts);
+  const opened = (sessionId: string): Keeper | null => (kept = tell(sessionId));
+  const resumedId = parts.restored?.sessionId ?? null;
+  const state = conversation({ input: parts.input, session, tools: parts.tools, finishing: parts.finishing, hooks, calls, resumedId, opened, emit: parts.emit, push: happenings.push, readied: stopReady });
   const faulted = (): Ending => ({ result: fail(unavailable(RunMessage.RunFailed, UnavailableReason.InternalError)), trusted: false });
   const ending = await Promise.resolve()
-    .then(() => session.send(encodeLine(initOf(parts))))
+    .then(() => opening(parts).forEach((line) => session.send(line)))
     .then(() => heard(happenings.iterable, state))
     .then(undefined, faulted);
   stopReady();
   state.stop();
   parts.signal.removeEventListener("abort", abort);
   happenings.close();
-  return { ending, gone };
+  const stored = (): Promise<void> => Promise.resolve(kept?.settled()).then(() => undefined);
+  return { ending, gone, stored };
 }
 
 /** Starts the child, talks with it until the run has a result, and leaves no process behind that it can reach. */
@@ -128,7 +174,7 @@ export async function runSession(parts: RunParts): Promise<Ran> {
   }
   const session = started.value;
   const calls = new AbortController();
-  const { ending, gone } = await talk(parts, session, calls.signal);
+  const { ending, gone, stored } = await talk(parts, session, calls.signal);
   calls.abort();
   if (ending.trusted) {
     session.send(encodeLine({ type: Message.Close }));
@@ -136,6 +182,7 @@ export async function runSession(parts: RunParts): Promise<Ran> {
   }
   await session.kill();
   const tree = await session.reap();
+  await within(stored(), parts.input.clock, RunTiming.StoreGraceMs);
   const stderrTail = await lastWords(parts, session);
   const result = ending.result;
   return { result: result.ok ? ok({ output: result.value, stderrTail }) : fail(result.failure), tree };

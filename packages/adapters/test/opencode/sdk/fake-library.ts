@@ -12,6 +12,10 @@ export const fake = {
   look: (): void => {},
   registerOnly: false,
   prompts: [] as string[],
+  messages: [] as Readonly<Record<string, unknown>>[],
+  imported: [] as unknown[],
+  exportFails: false,
+  created: 0,
   interrupts: 0,
   closed: 0,
   tools: new Map<string, LibraryTool>(),
@@ -22,6 +26,10 @@ export const fake = {
     this.pluginsNeverLoad = false;
     this.looked = new Promise((resolve) => (this.look = resolve));
     this.prompts = [];
+    this.messages = [];
+    this.imported = [];
+    this.exportFails = false;
+    this.created = 0;
     this.interrupts = 0;
     this.closed = 0;
     this.tools = new Map();
@@ -115,8 +123,24 @@ async function create(options: Readonly<Record<string, unknown>>) {
       },
     },
     agent: { list: async () => ({ data: [{ id: "build", permissions: config.permissions }] }) },
+    experimental: {
+      session: {
+        export: async () => {
+          if (fake.exportFails) throw new Error("no export");
+          return { info: { id: SESSION }, messages: fake.messages };
+        },
+        import: async (data: { readonly info: { readonly id: string }; readonly messages: readonly Readonly<Record<string, unknown>>[] }) => {
+          fake.imported.push(data);
+          fake.messages = [...data.messages];
+          return data.info;
+        },
+      },
+    },
     sessions: {
-      create: async () => ({ id: SESSION }),
+      create: async () => {
+        fake.created += 1;
+        return { id: SESSION };
+      },
       prompt: async ({ text }: { text: string }) => {
         fake.prompts.push(text);
         scripted(text);

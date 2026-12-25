@@ -1,6 +1,7 @@
 import { Agent, ChildMessage, Database, FailedReason, FORWARDED_EVENTS, LibraryEvent, LogLevel, NEEDED_PLUGINS, PLUGIN_ID, PluginState } from "../constants.ts";
-import type { InitMessage } from "../protocol.ts";
+import type { InitMessage, KeptMessage } from "../protocol.ts";
 import { openCodeConfig } from "./config.ts";
+import { keeping, type SessionMessage } from "./keeping.ts";
 import type { Guards, RunTool } from "./guards.ts";
 import { latch } from "./latch.ts";
 import type { Library, LibraryEvent as Event, LibraryModule, Plugin, PluginContext } from "./library.ts";
@@ -11,6 +12,7 @@ export interface HostLink {
   mayGo(): Promise<boolean>;
   retrying(): void;
   event(event: string, data: Readonly<Record<string, unknown>>): void;
+  kept(message: KeptMessage): void;
   ended(): void;
   failed(reason: FailedReason, message: string, error: unknown): void;
 }
@@ -26,6 +28,19 @@ export interface Host {
 
 interface Started {
   context: PluginContext | null;
+  save: () => Promise<void>;
+}
+
+const nothingToKeep = (): Promise<void> => Promise.resolve();
+
+async function keptNow(started: Started, link: HostLink): Promise<boolean> {
+  return started.save().then(
+    () => true,
+    (error: unknown) => {
+      link.failed(FailedReason.Export, `${ChildMessage.Export}: ${String(error)}`, null);
+      return false;
+    },
+  );
 }
 
 function bridge(init: InitMessage, guards: Guards, link: HostLink, started: Started): Plugin {
@@ -39,7 +54,8 @@ function bridge(init: InitMessage, guards: Guards, link: HostLink, started: Star
       await context.session.hook("context", guards.cleanContext(own, init.instructions));
       await context.session.hook("compaction", guards.cleanCompaction(init.instructions));
       await context.session.hook("retry", guards.limitRetries(() => link.retrying()));
-      await context.session.hook("http.request", guards.guardRequest(own, init.instructions, refuse, () => link.mayGo()));
+      const mayGo = async (): Promise<boolean> => (await keptNow(started, link)) && link.mayGo();
+      await context.session.hook("http.request", guards.guardRequest(own, init.instructions, refuse, mayGo));
       started.context = context;
     },
   };
@@ -49,7 +65,22 @@ function textOf(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function forward(event: Event, sessionId: string, link: HostLink): void {
+function ending(event: Event, link: HostLink): (() => void) | null {
+  const data = event.data ?? {};
+  if (event.type === LibraryEvent.Succeeded) {
+    return () => link.ended();
+  }
+  if (event.type === LibraryEvent.Failed) {
+    const error = data["error"] as Readonly<Record<string, unknown>> | undefined;
+    return () => link.failed(FailedReason.Execution, textOf(error?.["message"]), error ?? null);
+  }
+  if (event.type === LibraryEvent.Interrupted) {
+    return () => link.failed(FailedReason.Interrupted, textOf(data["reason"]), null);
+  }
+  return null;
+}
+
+async function forward(event: Event, sessionId: string, started: Started, link: HostLink): Promise<void> {
   const data = event.data ?? {};
   if (data["sessionID"] !== sessionId) {
     return;
@@ -58,17 +89,9 @@ function forward(event: Event, sessionId: string, link: HostLink): void {
     link.event(event.type, data);
     return;
   }
-  if (event.type === LibraryEvent.Succeeded) {
-    link.ended();
-    return;
-  }
-  if (event.type === LibraryEvent.Failed) {
-    const error = data["error"] as Readonly<Record<string, unknown>> | undefined;
-    link.failed(FailedReason.Execution, textOf(error?.["message"]), error ?? null);
-    return;
-  }
-  if (event.type === LibraryEvent.Interrupted) {
-    link.failed(FailedReason.Interrupted, textOf(data["reason"]), null);
+  const end = ending(event, link);
+  if (end !== null && (await keptNow(started, link))) {
+    end();
   }
 }
 
@@ -78,7 +101,7 @@ interface Feed {
   follow(sessionId: string): void;
 }
 
-function feedOf(library: Library, link: HostLink, closing: () => boolean): Feed {
+function feedOf(library: Library, started: Started, link: HostLink, closing: () => boolean): Feed {
   const changes = latch();
   const connected = latch();
   let session = "";
@@ -89,7 +112,7 @@ function feedOf(library: Library, link: HostLink, closing: () => boolean): Feed 
       } else if (event.type === LibraryEvent.PluginsUpdated) {
         changes.fire();
       } else if (session !== "") {
-        forward(event, session, link);
+        await forward(event, session, started, link);
       }
     }
   };
@@ -133,10 +156,29 @@ async function viewOf(library: Library, directory: string, feed: Feed, started: 
   return { plugins, tools: tools.map((tool) => tool.id), permissions: build?.permissions ?? [] };
 }
 
+interface Session {
+  readonly id: string;
+  readonly restored: readonly SessionMessage[];
+}
+
+async function openSession(library: Library, init: InitMessage, messages: readonly SessionMessage[]): Promise<Session> {
+  if (init.restore === null) {
+    const created = await library.sessions.create({ location: { directory: init.cwd }, agent: Agent.Build });
+    return { id: created.id, restored: [] };
+  }
+  await library.experimental.session.import({ info: init.restore, messages });
+  return { id: String(init.restore["id"]), restored: messages };
+}
+
+function sessionKeeping(library: Library, session: Session, link: HostLink): () => Promise<void> {
+  const read = async () => (await library.experimental.session.export({ sessionID: session.id })).messages;
+  return keeping({ read, restored: session.restored, tell: (message) => link.kept(message) });
+}
+
 /** Starts the library for one run. It rejects, with no model call made, when the session is not exactly what was asked. */
-export async function startHost(init: InitMessage, guards: Guards, link: HostLink): Promise<Host> {
+export async function startHost(init: InitMessage, messages: readonly SessionMessage[], guards: Guards, link: HostLink): Promise<Host> {
   const module = (await import(init.entry)) as LibraryModule;
-  const started: Started = { context: null };
+  const started: Started = { context: null, save: nothingToKeep };
   const library = await module.OpenCode.create({
     database: { path: Database.Memory },
     models: { fetch: false },
@@ -150,7 +192,7 @@ export async function startHost(init: InitMessage, guards: Guards, link: HostLin
     closing = true;
     return library.close();
   };
-  const feed = feedOf(library, link, () => closing);
+  const feed = feedOf(library, started, link, () => closing);
   await feed.connected;
   const view = await viewOf(library, init.cwd, feed, started);
   const refused = guards.verifyReady(view, init);
@@ -158,7 +200,8 @@ export async function startHost(init: InitMessage, guards: Guards, link: HostLin
     await close();
     throw new Error(refused);
   }
-  const session = await library.sessions.create({ location: { directory: init.cwd }, agent: Agent.Build });
+  const session = await openSession(library, init, messages);
+  started.save = init.keep ? sessionKeeping(library, session, link) : nothingToKeep;
   feed.follow(session.id);
   return {
     tools: view.tools,

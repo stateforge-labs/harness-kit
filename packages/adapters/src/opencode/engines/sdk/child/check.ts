@@ -31,7 +31,8 @@ const part: Check = (value) => textPart(value) || filePart(value);
 const content: Check = (value) => Array.isArray(value) && value.length > 0 && value.every(part);
 
 const FIELDS: Readonly<Record<string, Readonly<Record<string, Check>>>> = {
-  [Message.Init]: { type: text, entry: text, key: text, baseUrl: text, model: text, instructions: text, tools, cwd: text, configDir: text },
+  [Message.Restore]: { type: text, piece: text, more: flag },
+  [Message.Init]: { type: text, entry: text, key: text, baseUrl: text, model: text, instructions: text, tools, cwd: text, configDir: text, keep: flag, restore: (value) => value === null || record(value) },
   [Message.Prompt]: { type: text, text },
   [Message.Go]: { type: text, ask: whole, send: flag },
   [Message.Answer]: { type: text, ask: whole, ok: flag, content },

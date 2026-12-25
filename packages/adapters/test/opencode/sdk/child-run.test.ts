@@ -15,6 +15,8 @@ const INIT: InitMessage = {
   tools: [{ name: TOOL, description: "Counts.", inputSchema: { type: "object" } }],
   cwd: "/w",
   configDir: "/c",
+  keep: false,
+  restore: null,
 };
 
 /** The child loop with its three ends in memory. */
@@ -73,6 +75,110 @@ async function ready() {
 }
 
 beforeEach(() => fake.reset());
+
+const records = (run: ReturnType<typeof child>): unknown[] => {
+  let held = "";
+  return run.written.flatMap((message) => {
+    if (message.type !== "record") return [];
+    held += message.piece;
+    if (message.more) return [];
+    const whole = JSON.parse(held) as unknown;
+    held = "";
+    return [whole];
+  });
+};
+const saves = (run: ReturnType<typeof child>): readonly ChildMessage[] => run.written.filter((message) => message.type === "saved");
+const types = (run: ReturnType<typeof child>): readonly string[] => run.written.map((message) => message.type);
+const succeeded = (): void => fake.emit({ type: "session.execution.succeeded", data: { sessionID: SESSION } });
+
+describe("what the child keeps of the session", () => {
+  test("without a store to keep it in, nothing is exported", async () => {
+    fake.messages = [{ id: "msg_1" }];
+    const run = await ready();
+    run.say({ type: "prompt", text: "go" });
+    succeeded();
+    await run.wrote("ended");
+    expect(types(run)).toEqual(["ready", "ended"]);
+  });
+
+  test("at the end of a turn only what is new goes to the parent, one message at a time, before the end", async () => {
+    fake.messages = [{ id: "msg_1", text: "a" }];
+    const run = child();
+    run.say({ ...INIT, keep: true });
+    await run.wrote("ready");
+    run.say({ type: "prompt", text: "go" });
+    succeeded();
+    await run.wrote("ended");
+    expect(types(run)).toEqual(["ready", "record", "saved", "ended"]);
+    fake.messages = [{ id: "msg_1", text: "a" }, { id: "msg_2", text: "b" }];
+    run.say({ type: "prompt", text: "more" });
+    succeeded();
+    await settle();
+    await settle();
+    expect(records(run)).toEqual([{ id: "msg_1", text: "a" }, { id: "msg_2", text: "b" }]);
+    expect(saves(run).at(-1)).toEqual({ type: "saved", order: ["msg_1", "msg_2"] });
+  });
+
+  test("a failed turn is kept before it is told", async () => {
+    fake.messages = [{ id: "msg_1" }];
+    const run = child();
+    run.say({ ...INIT, keep: true });
+    await run.wrote("ready");
+    run.say({ type: "prompt", text: "go" });
+    fake.emit({ type: "session.execution.failed", data: { sessionID: SESSION, error: { message: "boom" } } });
+    await run.wrote("failed");
+    expect(types(run)).toEqual(["ready", "record", "saved", "failed"]);
+  });
+
+  test("a session that cannot be exported ends the run", async () => {
+    fake.exportFails = true;
+    const run = child();
+    run.say({ ...INIT, keep: true });
+    await run.wrote("ready");
+    run.say({ type: "prompt", text: "go" });
+    succeeded();
+    expect(await run.wrote("failed")).toMatchObject({ reason: "export" });
+  });
+
+  test("a message longer than one line goes in pieces", async () => {
+    const long = "x".repeat(9_000_000);
+    fake.messages = [{ id: "msg_1", text: long }];
+    const run = child();
+    run.say({ ...INIT, keep: true });
+    await run.wrote("ready");
+    run.say({ type: "prompt", text: "go" });
+    succeeded();
+    await run.wrote("ended");
+    expect(run.written.filter((message) => message.type === "record").length).toBeGreaterThan(1);
+    expect(records(run)).toEqual([{ id: "msg_1", text: long }]);
+  });
+
+  test("a restored session is imported whole, in place of a new one, and is not sent back", async () => {
+    const run = child();
+    const info = { id: "ses_old" };
+    const whole = JSON.stringify({ id: "msg_1", text: "earlier" });
+    run.say({ type: "restore", piece: whole.slice(0, 5), more: true });
+    run.say({ type: "restore", piece: whole.slice(5), more: false });
+    run.say({ ...INIT, keep: true, restore: info });
+    expect(await run.wrote("ready")).toMatchObject({ session: "ses_old" });
+    expect(fake.imported).toEqual([{ info, messages: [{ id: "msg_1", text: "earlier" }] }]);
+    expect(fake.created).toBe(0);
+    run.say({ type: "prompt", text: "go" });
+    fake.emit({ type: "session.execution.succeeded", data: { sessionID: "ses_old" } });
+    await run.wrote("ended");
+    expect(records(run)).toEqual([]);
+    expect(saves(run)).toEqual([{ type: "saved", order: ["msg_1"] }]);
+  });
+
+  test("a restore line after the init, or one that is no message, ends the child", async () => {
+    for (const line of [{ type: "restore", piece: "{", more: false } as const, null]) {
+      fake.reset();
+      const run = line === null ? await ready() : child();
+      run.say(line ?? { type: "restore", piece: "{}", more: false });
+      expect(await run.wrote("failed")).toMatchObject({ reason: "protocol" });
+    }
+  });
+});
 
 describe("the loop of the child", () => {
   test("says ready with exactly the tools of the run, once the plugins are up", async () => {

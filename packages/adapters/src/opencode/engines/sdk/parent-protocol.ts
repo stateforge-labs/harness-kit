@@ -12,6 +12,8 @@ const CHILD_MESSAGE = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal(Message.CancelCall), ask: z.number().int() }),
   z.strictObject({ type: z.literal(Message.Request), ask: z.number().int(), retry: z.boolean() }),
   z.strictObject({ type: z.literal(Message.Ended) }),
+  z.strictObject({ type: z.literal(Message.Record), piece: z.string(), more: z.boolean() }),
+  z.strictObject({ type: z.literal(Message.Saved), order: z.array(z.string()) }),
   z.strictObject({ type: z.literal(Message.Failed), reason: z.enum(FailedReason), message: z.string(), error: record.nullable() }),
 ]);
 
