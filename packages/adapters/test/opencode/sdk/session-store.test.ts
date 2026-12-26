@@ -134,14 +134,14 @@ describe("what a run writes to the store", () => {
   const told = (id: string, type: string, more: Readonly<Record<string, unknown>> = {}) => ({ id, type, time: { created: 1 }, ...more });
 
   test("a message that says nothing to the model is left out", async () => {
-    const silent = [told("msg_2", "agent-switched", { agent: "build" }), told("msg_3", "model-switched"), told("msg_4", "idle", { outcome: "succeeded" }), told("msg_5", "compaction", { status: "running" }), told("msg_6", "compaction", { status: "failed" })];
+    const silent = [told("msg_2", "agent-switched", { agent: "build" }), told("msg_3", "model-switched"), told("msg_4", "idle", { outcome: "succeeded" }), told("msg_5", "compaction", { status: "running" }), told("msg_6", "compaction", { status: "failed" }), told("msg_7", "system", { text: "Today's date is now" })];
     const store = memory();
     const { result } = await ran(keeping(save([user("msg_1", "go"), ...silent])), { store });
     expect(result.ok).toBe(true);
     expect(namedBy(store)).toEqual(["msg_1"]);
   });
 
-  test.each(["system", "skill", "shell", "location-switched", "of-a-later-version"])("a message of type %s ends the run as store-failed, not left out", async (type) => {
+  test.each(["skill", "shell", "location-switched", "of-a-later-version"])("a message of type %s ends the run as store-failed, not left out", async (type) => {
     const { result } = await ran(keeping(save([user("msg_1", "go"), told("msg_2", type, { text: "heard by the model" })])), { store: memory() });
     expect(result).toMatchObject({ ok: false, failure: { kind: "store-failed" } });
   });
@@ -254,6 +254,16 @@ describe("taking a stored session up again", () => {
     const after = keeping([]);
     await ran(after, { store, resume: resume() });
     expect(restoredOf(after).map((message) => message.id)).toEqual(["msg_1", "msg_2", "msg_5"]);
+  });
+
+  test("an update the library writes again after a resume is not stored", async () => {
+    const store = memory(EARLIER_ENTRIES);
+    const update = { id: "msg_5", type: "system", time: { created: 1 }, text: "Today's date is now" };
+    const next = user("msg_6", "again");
+    const { result } = await ran(keeping(save([...EARLIER, update, next], [update, next])), { store, resume: resume() });
+    expect(result.ok).toBe(true);
+    expect(namedBy(store)).toEqual([...IDS, "msg_6"]);
+    expect(store.entries.map((entry) => entry.json).join()).not.toContain("Today's date");
   });
 
   test("the last head says which revision of a message counts, and what no head names is no fault", async () => {

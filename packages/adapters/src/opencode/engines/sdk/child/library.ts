@@ -40,6 +40,7 @@ export interface SystemPart {
 export interface ContextEvent {
   readonly tools: Record<string, unknown>;
   readonly system: SystemPart[];
+  readonly messages: { readonly role: string }[];
 }
 
 export interface RetryEvent {

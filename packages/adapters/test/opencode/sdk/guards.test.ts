@@ -73,23 +73,40 @@ describe("the hooks of our plugin", () => {
   });
 
   test("foreign tools leave the context and the whole system text becomes the instructions", () => {
-    const event = { tools: { [OURS]: {}, execute: {} }, system: [{ type: "text", text: "You are another agent" }, { type: "text", text: "Today" }] };
+    const event = { tools: { [OURS]: {}, execute: {} }, system: [{ type: "text", text: "You are another agent" }, { type: "text", text: "Today" }], messages: [] };
     GUARDS.cleanContext(own, "be brief")(event);
     expect(Object.keys(event.tools)).toEqual([OURS]);
     expect(event.system).toEqual([{ type: "text", text: "be brief" }]);
   });
 
   test("with no instructions there is no system text at all", () => {
-    const event = { tools: {}, system: [{ type: "text", text: "You are another agent" }] };
+    const event = { tools: {}, system: [{ type: "text", text: "You are another agent" }], messages: [] };
     GUARDS.cleanContext(own, "")(event);
     expect(event.system).toEqual([]);
   });
 
   test("the summary request of a compaction gets our instructions and no tool at all", () => {
-    const event: { tools: Record<string, unknown>; system: { type: string; text: string }[] } = { tools: { [OURS]: {}, execute: {} }, system: [{ type: "text", text: "a date" }] };
+    const event: { tools: Record<string, unknown>; system: { type: string; text: string }[]; messages: { role: string }[] } = { tools: { [OURS]: {}, execute: {} }, system: [{ type: "text", text: "a date" }], messages: [] };
     GUARDS.cleanCompaction("be brief")(event);
     expect(event.tools).toEqual({});
     expect(event.system).toEqual([{ type: "text", text: "be brief" }]);
+  });
+
+  const hooks = [
+    ["a model request", GUARDS.cleanContext(own, "be brief")],
+    ["a summary request", GUARDS.cleanCompaction("be brief")],
+  ] as const;
+
+  test.each(hooks)("every message of role system leaves the history of %s, in place, and nothing else changes", (_kind, clean) => {
+    const update = { role: "system", content: "Today's date is now" };
+    const others = [{ role: "user", content: "go" }, { role: "assistant", content: "calling" }, { role: "tool", content: "counted" }];
+    const [asked, called, counted] = others as [(typeof others)[number], (typeof others)[number], (typeof others)[number]];
+    const messages = [update, asked, update, update, called, counted, update];
+    const event = { tools: {}, system: [], messages };
+    clean(event);
+    expect(event.messages).toBe(messages);
+    expect(messages).toEqual(others);
+    expect(messages.every((message, at) => message === others[at])).toBe(true);
   });
 });
 

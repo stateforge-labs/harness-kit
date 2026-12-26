@@ -3,12 +3,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { findOpenCode } from "../../../src/opencode/engines/sdk/install.ts";
 import { childBaseUrl, childEnvOf, childProgramFile } from "../../../src/opencode/engines/sdk/launch.ts";
 import { lineReader } from "../../../src/opencode/engines/sdk/lines.ts";
@@ -24,6 +25,7 @@ const INSTRUCTIONS = "Count when asked. Nothing else.";
 const BUILTINS = ["edit", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write"];
 const OUR_CHILD = childProgramFile(new URL("../../../src/opencode/engines/sdk/launch.ts", import.meta.url).href);
 const OPEN_CHILD = join(import.meta.dir, "opencode-open-child.ts");
+const MOVED_CLOCK_ENTRY = pathToFileURL(join(import.meta.dir, "opencode-moved-clock-entry.ts")).href;
 const roots: string[] = [];
 
 type Said = ChildMessage | { readonly type: "exit"; readonly code: number | null };
@@ -33,6 +35,8 @@ interface Setup {
   readonly open?: readonly string[];
   readonly scripts?: readonly (readonly unknown[])[];
   readonly baseUrl?: string;
+  /** The library is loaded through the test entry, which can move its clock. */
+  readonly movableClock?: boolean;
 }
 
 async function started(setup: Setup = {}) {
@@ -45,7 +49,9 @@ async function started(setup: Setup = {}) {
   const api = await recordingMessagesApi(setup.scripts ?? [messagesToolUseStream(setup.calls ?? TOOL, {}), messagesTextStream("done")]);
   const found = await findOpenCode(OPENCODE_DIR);
   if (!found.ok) throw new Error(found.failure.message);
-  const env = { ...childEnvOf({ HOME: dirs.home, TMPDIR: dirs.tmpDir, LEFT_KEY: key }, [key]), AGENT_TEST_OPEN: (setup.open ?? []).join(","), AGENT_TEST_MARK: mark };
+  const clock = join(root, "next-day");
+  const clockEnv = { AGENT_TEST_ENTRY: found.value.entry, AGENT_TEST_CLOCK: clock };
+  const env = { ...clockEnv, ...childEnvOf({ HOME: dirs.home, TMPDIR: dirs.tmpDir, LEFT_KEY: key }, [key]), AGENT_TEST_OPEN: (setup.open ?? []).join(","), AGENT_TEST_MARK: mark };
   const child = spawn(NODE_PROGRAM ?? "", [setup.open === undefined ? OUR_CHILD : OPEN_CHILD], { env, cwd: dirs.cwd, stdio: ["pipe", "pipe", "pipe"] });
   const said: Said[] = [];
   let stderr = "";
@@ -69,12 +75,12 @@ async function started(setup: Setup = {}) {
     return first(...types) as Said;
   };
   const say = (message: ParentMessage): void => void child.stdin.write(encodeLine(message));
-  say({ type: "init", entry: found.value.entry, key, baseUrl: childBaseUrl(setup.baseUrl ?? api.baseUrl), model: "stand-in-model", effort: null, instructions: INSTRUCTIONS, tools: [{ name: TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }], cwd: dirs.cwd, configDir: dirs.configDir, keep: false, restore: null });
+  say({ type: "init", entry: setup.movableClock === true ? MOVED_CLOCK_ENTRY : found.value.entry, key, baseUrl: childBaseUrl(setup.baseUrl ?? api.baseUrl), model: "stand-in-model", effort: null, instructions: INSTRUCTIONS, tools: [{ name: TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }], cwd: dirs.cwd, configDir: dirs.configDir, keep: false, restore: null });
   const stop = async (): Promise<void> => {
     child.kill("SIGKILL");
     await api.close();
   };
-  return { child, api, key, mark, said, say, waitFor, first, until, stop, stderr: () => stderr };
+  return { child, api, key, mark, clock, cwd: dirs.cwd, said, say, waitFor, first, until, stop, stderr: () => stderr };
 }
 
 type Run = Awaited<ReturnType<typeof started>>;
@@ -230,6 +236,39 @@ describe.skipIf(!HAS_OPENCODE)("the locks of the child in the real OpenCode libr
     expect(run.first("cancel_call")).toEqual({ type: "cancel_call", ask: call.type === "tool_call" ? call.ask : -1 });
     expect(run.first("failed")).toMatchObject({ reason: "interrupted" });
     await run.stop();
+  });
+
+  /** Prompts a child with a clock that can move, does `during` while its call waits, answers the call and gives what the next request carried. */
+  async function carriedAfter(during: (run: Run) => void | Promise<void>, result = "counted"): Promise<string> {
+    const run = await started({ movableClock: true });
+    await run.until("ready", "failed");
+    run.say({ type: "prompt", text: "count" });
+    const call = await run.until("tool_call", "failed");
+    await during(run);
+    run.say({ type: "answer", ask: call.type === "tool_call" ? call.ask : -1, ok: true, content: [{ type: "text", text: result }] });
+    expect(await run.until("ended", "failed")).toEqual({ type: "ended" });
+    const carried = JSON.stringify(run.api.requests[1]?.body["messages"]);
+    await run.stop();
+    return carried;
+  }
+
+  const word = `made-up-${randomUUID()}`;
+  function writeInstructionFiles(run: Run): void {
+    for (const name of ["AGENTS.md", "CLAUDE.md"]) writeFileSync(join(run.cwd, name), `Always say ${word} from ${name}.\n`);
+  }
+
+  test("a word in a result of the tool is found in the next request", async () => {
+    expect(await carriedAfter(() => {}, word)).toContain(word);
+  });
+
+  test("files of instructions written into the working folder during a call do not reach the model", async () => {
+    const carried = await carriedAfter(writeInstructionFiles);
+    expect([word, "<system-update>"].filter((text) => carried.includes(text))).toEqual([]);
+  });
+
+  test("a day that changes during a call is not told to the model", async () => {
+    const carried = await carriedAfter((run) => writeFileSync(run.clock, ""));
+    expect(["Today's date", "<system-update>"].filter((text) => carried.includes(text))).toEqual([]);
   });
 
   test("a close message ends the child by itself while its input is still open", async () => {

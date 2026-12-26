@@ -60,6 +60,9 @@ export const Rule = { Any: "*", Deny: "deny", Allow: "allow" } as const;
 
 export const Agent = { Build: "build" } as const;
 
+/** The role under which OpenCode puts its own updates about the date, the folders and instruction files into the history. */
+export const UPDATE_ROLE = "system";
+
 export const RequestKind = { Primary: "primary", Compaction: "compaction" } as const;
 
 export const ForeignRequest = {

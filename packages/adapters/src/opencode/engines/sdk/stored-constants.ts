@@ -9,8 +9,8 @@ export const EntryType = { Message: "message", Head: "head" } as const;
 export const MessageType = { User: "user", Assistant: "assistant", Synthetic: "synthetic", Compaction: "compaction" } as const;
 export type MessageType = (typeof MessageType)[keyof typeof MessageType];
 
-/** The message types of OpenCode 2.5.1 that put nothing before the model, so a stored session leaves them out. */
-export const SILENT_TYPES: ReadonlySet<unknown> = new Set(["agent-switched", "model-switched", "idle"]);
+/** The message types of OpenCode 2.5.1 that put nothing before the model, so a stored session leaves them out; `system` is its own update, which our hook takes out. */
+export const SILENT_TYPES: ReadonlySet<unknown> = new Set(["agent-switched", "model-switched", "idle", "system"]);
 
 export const ContentType = { Text: "text", Reasoning: "reasoning", Tool: "tool", File: "file" } as const;
 

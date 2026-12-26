@@ -1,4 +1,4 @@
-import { ChildMessage, NEEDED_PLUGINS, PluginState, PLUGINS_OFF, Rule, RequestKind, Retry } from "../constants.ts";
+import { ChildMessage, NEEDED_PLUGINS, PluginState, PLUGINS_OFF, Rule, RequestKind, Retry, UPDATE_ROLE } from "../constants.ts";
 import type { ChildTool, InitMessage } from "../protocol.ts";
 import type { ContextEvent, ExecutionEvent, LibraryTool, PermissionRule, RequestEvent, RetryEvent, ToolContext, ToolDraft, ToolOutcome } from "./library.ts";
 import { localEnd } from "./local-answer.ts";
@@ -50,6 +50,11 @@ function guardExecution(own: ReadonlySet<string>): (event: ExecutionEvent) => vo
   };
 }
 
+function dropUpdates(messages: ContextEvent["messages"]): void {
+  const kept = messages.filter((message) => message.role !== UPDATE_ROLE);
+  messages.splice(0, messages.length, ...kept);
+}
+
 function cleanContext(own: ReadonlySet<string>, instructions: string): (event: ContextEvent) => void {
   return (event) => {
     for (const name of Object.keys(event.tools)) {
@@ -59,6 +64,7 @@ function cleanContext(own: ReadonlySet<string>, instructions: string): (event: C
     }
     const system = instructions === "" ? [] : [{ type: "text", text: instructions }];
     event.system.splice(0, event.system.length, ...system);
+    dropUpdates(event.messages);
   };
 }
 
