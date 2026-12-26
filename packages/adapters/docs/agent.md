@@ -374,7 +374,7 @@ names one of them comes back with the present folder.
 Only finished messages are stored, so a stored session never holds a tool call without its result. What a model sees after a run that did
 not end well:
 
-- cancelled during a tool call: the call, with the result `Tool execution interrupted`;
+- cancelled during a tool call: the call, with an error result that says it was stopped;
 - the process died during a tool call: neither the call nor its result, only what was stored before that model request. The tool may have
   run, and the model may call it again.
 

@@ -48,7 +48,7 @@ describe.skipIf(!HAS_OPENCODE)("the runtime with the real OpenCode library, whic
   test("a key that names no provider runs a tool of an MCP server and answers", async () => {
     const seen = await ran(3);
     expect(seen.result).toMatchObject({ ok: true, value: { text: "done", turns: 2 } });
-    expect(seen.events).toEqual(["started", "turn", "tool", "usage", "turn", "text", "usage", "finished"]);
+    expect(seen.events).toEqual(["started", "session", "turn", "tool", "usage", "turn", "text", "usage", "finished"]);
     expect(seen.calls).toBe(1);
     expect(seen.keys).toEqual([KEY, KEY]);
   });
@@ -56,7 +56,7 @@ describe.skipIf(!HAS_OPENCODE)("the runtime with the real OpenCode library, whic
   test("with one turn allowed the tool runs, the second call is not sent and one turn is reported", async () => {
     const seen = await ran(1);
     expect(seen.result).toMatchObject({ ok: false, failure: { kind: "max-turns", turns: 1 } });
-    expect(seen.events).toEqual(["started", "turn", "tool", "usage", "finished"]);
+    expect(seen.events).toEqual(["started", "session", "turn", "tool", "usage", "finished"]);
     expect(seen.calls).toBe(1);
     expect(seen.keys).toEqual([KEY]);
   });

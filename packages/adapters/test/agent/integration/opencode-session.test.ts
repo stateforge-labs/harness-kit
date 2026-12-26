@@ -52,14 +52,15 @@ interface Setup {
   readonly scripts?: readonly (readonly unknown[])[];
   readonly start?: Partial<AgentStart>;
   readonly result?: (cwd: string) => string;
-  readonly hold?: Promise<void>;
+  /** The server never answers a call, so the run is stopped while the call waits. */
+  readonly hold?: boolean;
   readonly blocks?: readonly unknown[];
 }
 
 async function begun(setup: Setup) {
   const dirs = await folders();
   const answered = () => ({ content: setup.blocks ?? [{ type: "text", text: setup.result?.(dirs.cwd) ?? "counted" }] });
-  const server = await mcpServer({ result: () => setup.hold?.then(answered) ?? answered() });
+  const server = await mcpServer({ result: answered, holdCalls: setup.hold === true });
   servers.push(server);
   const api = await recordingMessagesApi(setup.scripts ?? [messagesTextStream("done")]);
   const runtime = createRuntime({ drivers: { opencode: OPENCODE_DRIVER }, agentEngines: { opencode: openCodeSdkEngine({ installDir: OPENCODE_DIR ?? "" }) } });
@@ -122,9 +123,7 @@ describe.skipIf(!HAS_OPENCODE)("the session store with the real OpenCode library
 
   test.each(stops)("a run %s in the middle of a tool call leaves a store from which the next goes on", async (_name, stop, kind, callSeen) => {
     const store = fakeTranscriptStore();
-    let release: () => void = () => {};
-    const released = new Promise<void>((resolve) => (release = resolve));
-    const first = await begun({ store, scripts: CALL, hold: released });
+    const first = await begun({ store, scripts: CALL, hold: true });
     const seen: AgentEvent[] = [];
     const reading = (async () => {
       for await (const event of first.run.events) {
@@ -136,14 +135,13 @@ describe.skipIf(!HAS_OPENCODE)("the session store with the real OpenCode library
       }
     })();
     await reading;
-    release();
     expect(await first.run.settled).toMatchObject({ ok: false, failure: { kind } });
     await first.close();
     const session = seen.find((event) => event.kind === "session");
     const next = await ran({ store, start: { prompt: "PROMPT-two", resume: { sessionId: (session?.kind === "session" ? session.id : "") as never } } });
     expect(next.result.ok).toBe(true);
     const history = sent(next.requests[0]?.body);
-    expect(found(history, ["PROMPT-one", "PROMPT-two", "tool_use", "tool_result"])).toEqual([true, true, callSeen, callSeen]);
+    expect(found(history, ["PROMPT-one", "PROMPT-two", "tool_use", "tool_result", "the call was stopped"])).toEqual([true, true, callSeen, callSeen, callSeen]);
   });
 
   test("after a structured answer and after the turn limit the session is still usable", async () => {

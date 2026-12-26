@@ -14,7 +14,7 @@ describe.skipIf(!HAS_OPENCODE)("the OpenCode engine with the real library, which
     if (!done.ok) throw new Error(JSON.stringify(done.failure));
     expect(done.value.output).toMatchObject({ text: "done", turns: 1, model: "stand-in-model" });
     expect(done.value.output.usage).toEqual([{ turn: 1, model: "stand-in-model", input: expect.any(Number) as never, cacheWrite: expect.any(Number) as never, cacheRead: expect.any(Number) as never, output: expect.any(Number) as never }]);
-    expect((await events).map((event) => event.kind)).toEqual(["started", "turn", "text", "usage"]);
+    expect((await events).map((event) => event.kind)).toEqual(["started", "session", "turn", "text", "usage"]);
     expect(api.requests).toHaveLength(1);
     expect(api.requests[0]?.key).toBe(KEY);
     expect(api.requests[0]?.body["system"]).toMatchObject([{ text: "be brief" }]);
