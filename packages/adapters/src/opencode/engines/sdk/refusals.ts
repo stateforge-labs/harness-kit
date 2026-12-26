@@ -5,6 +5,7 @@ import { EngineMessage } from "../../../core/engine-constants.ts";
 import type { RunFailure } from "../../../core/failure.ts";
 import { ToolSetting } from "../../../core/policy.ts";
 import { EnvVar } from "../../../env.ts";
+import { effortWord } from "./effort.ts";
 import { RunField, RunMessage } from "./parent-constants.ts";
 
 const invalid = (message: string, field: string): RunFailure => ({ kind: "invalid-config", message, field });
@@ -12,9 +13,8 @@ const invalid = (message: string, field: string): RunFailure => ({ kind: "invali
 const notYet = (capability: string): RunFailure => ({ kind: "unsupported", message: EngineMessage.Unsupported, capability, engine: Engine.Sdk, why: UnsupportedReason.NotImplemented });
 
 function missingCapability(input: AgentRunInput): string | null {
-  const { effort, limits } = input.start;
+  const { limits } = input.start;
   const asked: readonly (readonly [unknown, string])[] = [
-    [effort, CapabilityName.Effort],
     [limits?.maxBudgetUsd, CapabilityName.MaxBudget],
   ];
   return asked.find(([value]) => value !== undefined)?.[1] ?? null;
@@ -33,6 +33,10 @@ export function refusedRun(input: AgentRunInput): RunFailure | null {
   }
   if (input.start.harnessOptions !== undefined) {
     return invalid(AgentMessage.NoHarnessOptions, RunField.HarnessOptions);
+  }
+  const effort = effortWord(input.start.effort, input.start.model ?? "");
+  if (!effort.ok) {
+    return effort.failure;
   }
   const missing = missingCapability(input);
   return missing === null ? null : notYet(missing);

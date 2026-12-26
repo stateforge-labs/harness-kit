@@ -363,6 +363,30 @@ describe("what a run refuses before a child is started", () => {
     expect(await refused({ start: { harnessOptions: { a: 1 } } })).toMatchObject({ kind: "invalid-config", field: "harnessOptions" });
   });
 
+  test("an effort word for a model that was never measured with it is refused before any child", async () => {
+    const asked = [
+      { model: "stand-in-model", effort: "high", why: "not-implemented" },
+      { model: "claude-opus-4-6", effort: "xhigh", why: "harness-limit" },
+      { model: "claude-haiku-4-5-20251001", effort: "low", why: "harness-limit" },
+      { model: "claude-sonnet-5-6", effort: { native: "ultra" }, why: "harness-limit" },
+    ] as const;
+    for (const { model, effort, why } of asked) expect(await refused({ start: { model, effort } })).toMatchObject({ kind: "unsupported", capability: "effort", why });
+  });
+
+  test("a measured model gets its word to the child, and no word without one", async () => {
+    const asked = [
+      { start: { model: "claude-sonnet-5-6", effort: "xhigh" }, sent: "xhigh" },
+      { start: { model: "claude-opus-4-6", effort: { native: "max" } }, sent: "max" },
+      { start: { model: "claude-sonnet-5-6", effort: "harness-default" }, sent: null },
+      { start: { model: "stand-in-model" }, sent: null },
+    ] as const;
+    for (const { start, sent } of asked) {
+      const child = saying();
+      await finished(child, { start });
+      expect(child.heard.find((message) => message.type === "init")).toMatchObject({ effort: sent });
+    }
+  });
+
   test("OpenCode that is not installed where the consumer says", async () => {
     const empty = mkdtempSync(join(tmpdir(), "no-opencode-"));
     const run = openCodeSdkEngine({ installDir: empty, tools: countingTools().open }).start(runInput());

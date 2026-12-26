@@ -69,7 +69,7 @@ async function started(setup: Setup = {}) {
     return first(...types) as Said;
   };
   const say = (message: ParentMessage): void => void child.stdin.write(encodeLine(message));
-  say({ type: "init", entry: found.value.entry, key, baseUrl: childBaseUrl(setup.baseUrl ?? api.baseUrl), model: "stand-in-model", instructions: INSTRUCTIONS, tools: [{ name: TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }], cwd: dirs.cwd, configDir: dirs.configDir, keep: false, restore: null });
+  say({ type: "init", entry: found.value.entry, key, baseUrl: childBaseUrl(setup.baseUrl ?? api.baseUrl), model: "stand-in-model", effort: null, instructions: INSTRUCTIONS, tools: [{ name: TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }], cwd: dirs.cwd, configDir: dirs.configDir, keep: false, restore: null });
   const stop = async (): Promise<void> => {
     child.kill("SIGKILL");
     await api.close();

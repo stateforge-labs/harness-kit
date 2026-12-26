@@ -11,6 +11,7 @@ export const OPENCODE_MEASUREMENTS: readonly Measurement[] = [
   {"cell":"structured-output","version":"2.5.1","program":"2.5.1","date":"2026-12-25","ref":"scripts/measure/opencode-cases.ts#structured-output","result":"passed"},
   {"cell":"ephemeral","version":"2.5.1","program":"2.5.1","date":"2026-12-25","ref":"scripts/measure/opencode-cases.ts#ephemeral","result":"passed"},
   {"cell":"per-turn-usage","version":"2.5.1","program":"2.5.1","date":"2026-12-25","ref":"scripts/measure/opencode-cases.ts#per-turn-usage","result":"passed"},
+  {"cell":"effort","version":"2.5.1","program":"2.5.1","date":"2026-12-26","ref":"scripts/measure/opencode-cases.ts#effort","result":"passed","words":["low","medium","high","xhigh","max"]},
   {"cell":"session-store","version":"2.5.1","program":"2.5.1","date":"2026-12-25","ref":"scripts/measure/opencode-cases.ts#session-store","result":"passed"},
   {"cell":"resume","version":"2.5.1","program":"2.5.1","date":"2026-12-25","ref":"scripts/measure/opencode-cases.ts#resume","result":"passed"},
   {"cell":"resume-checkpoint","version":"2.5.1","program":"2.5.1","date":"2026-12-25","ref":"scripts/measure/opencode-cases.ts#resume-checkpoint","result":"passed"},

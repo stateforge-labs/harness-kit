@@ -12,6 +12,7 @@ const INIT: InitMessage = {
   model: "m1",
   keep: false,
   restore: null,
+  effort: null,
   instructions: "be brief",
   tools: [{ name: OURS, description: "Counts.", inputSchema: { type: "object" } }],
   cwd: "/w",
@@ -40,6 +41,14 @@ describe("the config of the child", () => {
   test("denies everything and then allows each of our tools by its whole name", () => {
     expect(config.permissions).toEqual([DENY_ALL, ALLOW_OURS]);
     expect(config.permissions.filter((rule) => rule.effect === "allow").every((rule) => own.has(rule.action))).toBe(true);
+  });
+
+  test("an effort word is a variant of the model, and there is none without a word", () => {
+    const asked = openCodeConfig({ ...INIT, effort: "high" }, GUARDS);
+    const [model] = Object.values(asked.providers.account.models);
+    expect(model?.variants).toEqual([{ id: "high", settings: { thinking: { type: "adaptive", display: "summarized" }, effort: "high" } }]);
+    expect(asked.model).toBe(config.model);
+    expect(Object.values(config.providers.account.models)[0]).not.toHaveProperty("variants");
   });
 
   test("turns every plugin off first and names only the ones it needs", () => {

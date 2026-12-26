@@ -294,7 +294,9 @@ word make the whole runtime refuse every call with `invalid-config` on `drivers`
 ## OpenCode
 
 The engine for OpenCode 2.5.1 comes from `@stateforge-labs/harness-adapters/opencode/agent` and is passed in:
-`createRuntime({ agentEngines: { opencode: openCodeSdkEngine({ installDir }) } })`. OpenCode is not a dependency of this package. It runs in
+`createRuntime({ agentEngines: { opencode: openCodeSdkEngine({ installDir }) } })`. OpenCode is not a dependency of this package: install
+`@opencode/sdk` at exactly 2.5.1 (`npm install @opencode/sdk@2.5.1` in a folder of your own) and give that folder as `installDir`; without it the
+engine looks in the `node_modules` above this package. It runs in
 a Node child (24.15 or later, up to 26) while the MCP client, the bearers and the hooks stay in your process. The start takes about 8
 seconds, nearly all of it the import of OpenCode. A run with MCP servers needs the optional peer `@modelcontextprotocol/sdk` (`^1.29.0`),
 and reaches servers over HTTP only. A run is refused while `/etc/opencode/opencode.json` or `.jsonc` exists, because OpenCode reads it
@@ -355,7 +357,23 @@ OpenCode runs with an API key of one account, `anthropic`; a plan is not offered
 and it has no `maxBudgetUsd`.
 
 The cells and all five hook points are measured with the real library (`scripts/measure-opencode.ts`, each case with a control). Effort
-has no row yet, so a run that asks for it is refused. The exported `agentContract` passes over a child in memory.
+is taken for the models it was measured with, see below. The exported `agentContract` passes over a child in memory.
+
+`compact_at_tokens` is not offered: it was not measured to mean in OpenCode what it means in Claude Code.
+
+### Effort
+
+The word is sent as a variant of the model of the session: `output_config.effort`, with adaptive thinking, which is how OpenCode spells its own
+variants of Claude models. A run without a word, or with `harness-default`, sends neither. The words of a model are those Claude Code sends to it
+unchanged; OpenCode itself checks no word.
+
+| Model | Words |
+| --- | --- |
+| `claude-opus-5-6`, `claude-sonnet-5-6` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `claude-opus-4-6`, `claude-sonnet-4-6` | `low`, `medium`, `high`, `max` |
+| `claude-haiku-4-5-20251001` | none |
+
+A run with a word that the model does not have, or with a word for any other model, ends as `unsupported` before any model call.
 
 ### Session store and resume
 
@@ -464,4 +482,4 @@ Not established, and therefore not claimed anywhere in the tables:
 - a cancel with a grandchild that outlives the leader, on a real SDK run (covered by a test with real processes);
 - the platform binary bundled with the SDK package, Windows and macOS (the reap uses a POSIX process group);
 - every hook point of Codex (`unmeasured`);
-- Codex under its SDK, and OpenCode under its library for effort.
+- Codex under its SDK.

@@ -87,7 +87,7 @@ describe("what the driver declares", () => {
   test("claims what was measured and nothing else", () => {
     expect(declarationOf("opencode")).toMatchObject({
       harness: { word: "opencode", program: "2.5.1" },
-      options: { effort: [], max_turns: true, output_schema: true, resume: true, max_budget: false },
+      options: { effort: ["low", "medium", "high", "xhigh", "max"], max_turns: true, output_schema: true, resume: true, max_budget: false },
       abilities: { hooks: { before_tool: "refuses", stop: "run-fails" }, resume: true, usage: true, structured_output: true },
     });
   });

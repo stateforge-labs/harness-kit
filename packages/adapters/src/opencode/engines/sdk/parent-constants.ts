@@ -32,6 +32,8 @@ export const RunTiming = {
 } as const;
 
 export const RunMessage = {
+  EffortUnmeasuredModel: "this model was never measured with an effort word; run it without one",
+  EffortNotOfModel: "this model has no such effort word",
   Cancelled: "the agent run was cancelled",
   SpawnFailed: "the OpenCode child could not be started",
   NeverReady: "the OpenCode child did not become ready",

@@ -7,6 +7,8 @@ import { Kind, Pipeline, type Middleware, type NeutralKind, type NeutralReply } 
 import { HookPoint } from "../../src/agent/constants.ts";
 import type { AgentEvent } from "../../src/agent/types.ts";
 import { CapabilityName } from "../../src/core/capability.ts";
+import type { Effort } from "../../src/core/run.ts";
+import { EFFORT_BY_MODEL } from "../../src/opencode/engines/sdk/effort.ts";
 import { fakeTranscriptStore, messagesTextStream, messagesToolUseStream, type FakeTranscriptStore } from "../../src/testing/index.ts";
 import { recordingMessagesApi, type RecordedRequest } from "../../test/agent/integration/recording-messages-api.ts";
 import { CANARY, filesWith, GIVEN, INSTRUCTIONS, KEY, makeWorld, PROMPT, run, TOOL, type Seen } from "./opencode-world.ts";
@@ -209,6 +211,35 @@ async function resumeCheckpoint(): Promise<Checks> {
   };
 }
 
+/** The effort words that some measured model got unchanged in its request, filled by the effort case. */
+const arrived = new Set<string>();
+export const OPENCODE_WORDS: Readonly<Record<string, () => readonly string[]>> = {
+  [CapabilityName.Effort]: () => [...new Set([...EFFORT_BY_MODEL.values()].flat())].filter((word) => arrived.has(word)),
+};
+
+const sentEffort = (seen: Seen): unknown => (seen.requests[0]?.body?.["output_config"] as { effort?: unknown } | undefined)?.effort;
+
+async function effort(): Promise<Checks> {
+  const checks: Record<string, boolean> = {};
+  for (const [model, words] of EFFORT_BY_MODEL) {
+    for (const word of words) {
+      const seen = await run({ start: { model, effort: word as Effort } });
+      const held = seen.ok && sentEffort(seen) === word;
+      checks[`${model} is sent ${word}`] = held;
+      if (held) arrived.add(word);
+    }
+  }
+  const plain = await run();
+  const lacked = await run({ start: { model: "claude-opus-4-6", effort: "xhigh" as Effort } });
+  const unmeasured = await run({ start: { model: "stand-in-model", effort: "high" } });
+  return {
+    ...checks,
+    "without a word no effort is sent (control)": plain.ok && sentEffort(plain) === undefined,
+    "a word the model lacks is refused before any call": lacked.failure === "unsupported" && lacked.requests.length === 0,
+    "a model that was never measured is refused a word": unmeasured.failure === "unsupported" && unmeasured.requests.length === 0,
+  };
+}
+
 async function structuredOutput(): Promise<Checks> {
   const scripts = [callOf(FINISH, { total: "three" }), callOf(FINISH, { total: 3 })];
   const asked = await run({ scripts, start: { outputSchema: TOTAL } });
@@ -317,6 +348,7 @@ export const OPENCODE_CASES: Readonly<Record<string, Case>> = {
   [CapabilityName.SessionStore]: sessionStore,
   [CapabilityName.Resume]: resume,
   [CapabilityName.ResumeCheckpoint]: resumeCheckpoint,
+  [CapabilityName.Effort]: effort,
   [CapabilityName.UnknownToolDetection]: unknownToolDetection,
   [HookPoint.PreTool]: preTool,
   [HookPoint.PostTool]: postTool,

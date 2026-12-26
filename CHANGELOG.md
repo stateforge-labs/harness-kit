@@ -38,6 +38,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 ### `@stateforge-labs/harness-adapters`
 
+- Added to the OpenCode agent engine: `effort`, for the Claude models it was measured with; the declaration names the words. A word a model does not have, or a word for any other model, is refused before any model call.
 - Added to the OpenCode agent engine: `store`, `resume` and `checkpoint`, with `session` events. Only finished messages are stored, without secrets or folders of the run. A store only has to append and keep the order. `agentContract` has a new check, `session-store-append-only`, and every stored entry is checked before a session is taken up again.
 - Added the `./declaration` entry: `harnessDeclarations()`, `declarationOf(word)` and `declarationDigest()`, what each harness with an agent engine can do, as plain data. Loading it loads no maker's package and no engine.
 - Changed: `abilities.hooks` of a declaration holds only what the driver states in `agentFacts.brokenHooks`. `agentContract` has a new check `broken-hook` that breaks a layer and proves each stated point; a subject gives it `driver` and, per stated point, a run in `broken`.

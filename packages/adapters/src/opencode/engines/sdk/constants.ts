@@ -78,6 +78,9 @@ export const Provider = {
   Capabilities: { tools: true, input: ["text", "image", "pdf"], output: ["text"] },
 } as const;
 
+/** The thinking that goes with an effort word, spelled as OpenCode spells it for its own variants of Claude models. */
+export const Thinking = { type: "adaptive", display: "summarized" } as const;
+
 export const Database = { Memory: ":memory:" } as const;
 
 export const LogLevel = { Error: "error" } as const;

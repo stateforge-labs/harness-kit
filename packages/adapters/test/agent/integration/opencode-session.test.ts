@@ -181,4 +181,12 @@ describe.skipIf(!HAS_OPENCODE)("the session store with the real OpenCode library
     expect(next.result.ok).toBe(true);
     expect(found(sent(next.requests[0]?.body), ["SUMMARY-TEXT", "PROMPT-two"])).toEqual([true, true]);
   });
+
+  test("a session taken up again is asked for its word of effort too", async () => {
+    const store = fakeTranscriptStore();
+    const first = await ran({ store, start: { model: "claude-sonnet-5-6", effort: "low" } });
+    const next = await ran({ store, start: { model: "claude-sonnet-5-6", effort: "max", resume: { sessionId: first.sessionId as never } } });
+    expect([first.result.ok, next.result.ok]).toEqual([true, true]);
+    expect([first, next].map((run) => (run.requests[0]?.body?.["output_config"] as { effort?: string } | undefined)?.effort)).toEqual(["low", "max"]);
+  });
 });

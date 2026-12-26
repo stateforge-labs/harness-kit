@@ -19,6 +19,7 @@ export interface InitMessage {
   readonly tools: readonly ChildTool[];
   readonly cwd: string;
   readonly configDir: string;
+  readonly effort: string | null;
   readonly keep: boolean;
   readonly restore: JsonObject | null;
 }

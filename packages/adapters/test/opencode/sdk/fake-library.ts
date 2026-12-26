@@ -14,6 +14,7 @@ export const fake = {
   prompts: [] as string[],
   messages: [] as Readonly<Record<string, unknown>>[],
   imported: [] as unknown[],
+  asked: [] as unknown[],
   exportFails: false,
   created: 0,
   interrupts: 0,
@@ -28,6 +29,7 @@ export const fake = {
     this.prompts = [];
     this.messages = [];
     this.imported = [];
+    this.asked = [];
     this.exportFails = false;
     this.created = 0;
     this.interrupts = 0;
@@ -137,7 +139,8 @@ async function create(options: Readonly<Record<string, unknown>>) {
       },
     },
     sessions: {
-      create: async () => {
+      create: async (input: unknown) => {
+        fake.asked.push(input);
         fake.created += 1;
         return { id: SESSION };
       },

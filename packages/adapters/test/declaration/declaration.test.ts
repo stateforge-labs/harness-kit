@@ -43,7 +43,7 @@ const CLAUDE = {
 const OPENCODE = {
   version: 1,
   harness: { word: "opencode", also: [], program: "2.5.1" },
-  options: { effort: [], max_turns: true, output_schema: true, resume: true, max_budget: false },
+  options: { effort: ["low", "medium", "high", "xhigh", "max"], max_turns: true, output_schema: true, resume: true, max_budget: false },
   harness_options: { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object", properties: {}, additionalProperties: false },
   accounts: [{ provider: "anthropic", kind: "key" }],
   protocols: ["anthropic-messages"],

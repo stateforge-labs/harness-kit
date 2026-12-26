@@ -5,7 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { MeasurementResult, type Measurement } from "../src/core/measurement.ts";
 import { OPENCODE_SDK_VERSION } from "../src/opencode/sdk-version.ts";
-import { OPENCODE_CASES } from "./measure/opencode-cases.ts";
+import { OPENCODE_CASES, OPENCODE_WORDS } from "./measure/opencode-cases.ts";
 
 const CASES_FILE = "scripts/measure/opencode-cases.ts";
 const OUTPUT = fileURLToPath(new URL("../src/opencode/measurements.ts", import.meta.url));
@@ -24,10 +24,13 @@ for (const [cell, measure] of Object.entries(OPENCODE_CASES).filter(([name]) => 
     (error: unknown) => ({ [`threw: ${error instanceof Error ? error.message : String(error)}`]: false }),
   );
   const result = Object.values(seen).every((held) => held) ? MeasurementResult.Passed : MeasurementResult.Failed;
-  outcomes.push({ row: { cell, version: OPENCODE_SDK_VERSION, program: OPENCODE_SDK_VERSION, date, ref: `${CASES_FILE}#${cell}`, result }, seen });
+  const words = OPENCODE_WORDS[cell]?.();
+  const row = { cell, version: OPENCODE_SDK_VERSION, program: OPENCODE_SDK_VERSION, date, ref: `${CASES_FILE}#${cell}`, result, ...(words === undefined ? {} : { words }) };
+  outcomes.push({ row, seen });
 }
 if (only.length === 0) {
   await writeFile(OUTPUT, `${HEADER}${outcomes.map((outcome) => `  ${JSON.stringify(outcome.row)},\n`).join("")}];\n`);
 }
 console.log(JSON.stringify(outcomes.map((outcome) => [outcome.row.cell, outcome.row.result === MeasurementResult.Passed ? "passed" : outcome.seen])));
+console.log(outcomes.map((outcome) => JSON.stringify(outcome.row)).join("\n"));
 process.exit(0);

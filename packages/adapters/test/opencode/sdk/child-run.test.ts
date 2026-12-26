@@ -17,6 +17,7 @@ const INIT: InitMessage = {
   configDir: "/c",
   keep: false,
   restore: null,
+  effort: null,
 };
 
 /** The child loop with its three ends in memory. */
@@ -151,6 +152,20 @@ describe("what the child keeps of the session", () => {
     await run.wrote("ended");
     expect(run.written.filter((message) => message.type === "record").length).toBeGreaterThan(1);
     expect(records(run)).toEqual([{ id: "msg_1", text: long }]);
+  });
+
+  const VARIANT = { providerID: "account", id: INIT.model, variant: "high" };
+
+  test("a word of effort is the variant of the model the session is made with, and of the one it is taken up with", async () => {
+    const fresh = child();
+    fresh.say({ ...INIT, effort: "high" });
+    await fresh.wrote("ready");
+    expect(fake.asked).toMatchObject([{ model: VARIANT }]);
+    fake.reset();
+    const resumed = child();
+    resumed.say({ ...INIT, effort: "high", restore: { id: "ses_old" } });
+    await resumed.wrote("ready");
+    expect(fake.imported).toEqual([{ info: { id: "ses_old", model: VARIANT }, messages: [] }]);
   });
 
   test("a restored session is imported whole, in place of a new one, and is not sent back", async () => {

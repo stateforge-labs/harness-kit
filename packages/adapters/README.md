@@ -232,7 +232,7 @@ SDK engine:
 <!-- sdk-cells:start -->
 | Capability | Claude | Codex | OpenCode |
 | --- | --- | --- | --- |
-| `effort` | supported | unsupported: not-implemented | unsupported: not-implemented |
+| `effort` | supported | unsupported: not-implemented | supported |
 | `structured-output` | supported | unmeasured: has this harness been measured for the agent facet? | supported |
 | `sessions-delete` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
 | `ephemeral` | supported | unsupported: harness-limit | supported |

@@ -19,7 +19,7 @@ export const OPENCODE_SDK_UNMEASURED = unmeasuredSupport(AGENT_UNMEASURED);
 const sdk = (name: CapabilityName): Support => measuredSupport(OPENCODE_MEASUREMENTS, name);
 
 export const OPENCODE_CAPABILITIES: Capabilities = {
-  [CapabilityName.Effort]: cell(unmeasuredSupport("2.2.6 documents provider/model#variant in --model; is there an effort flag?")),
+  [CapabilityName.Effort]: cell(unmeasuredSupport("2.2.6 documents provider/model#variant in --model; is there an effort flag?"), sdk(CapabilityName.Effort)),
   [CapabilityName.StructuredOutput]: cell(unsupported(UnsupportedReason.NotImplemented), sdk(CapabilityName.StructuredOutput)),
   [CapabilityName.SessionsDelete]: cell(unsupported(UnsupportedReason.NotImplemented)),
   [CapabilityName.Ephemeral]: cell(OPENCODE_EPHEMERAL, sdk(CapabilityName.Ephemeral)),

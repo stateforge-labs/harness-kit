@@ -17,6 +17,7 @@ import { piecesOf } from "./pieces.ts";
 import { placesOf } from "./places.ts";
 import type { Restored } from "./restore.ts";
 import { cancelled, unavailable } from "./failures.ts";
+import { effortWord } from "./effort.ts";
 import { childBaseUrl } from "./launch.ts";
 import { lineReader } from "./lines.ts";
 import type { FinishingTool } from "./output-tool.ts";
@@ -43,6 +44,11 @@ export interface Ran {
   readonly tree: AgentTree;
 }
 
+function wordOf(input: RunParts["input"]): string | null {
+  const word = effortWord(input.start.effort, input.start.model ?? "");
+  return word.ok ? word.value : null;
+}
+
 function initOf(parts: RunParts): InitMessage {
   const { input, entry, tools } = parts;
   const { credential, dirs } = input.options;
@@ -56,6 +62,7 @@ function initOf(parts: RunParts): InitMessage {
     tools: tools.tools,
     cwd: dirs.cwd,
     configDir: dirs.configDir,
+    effort: wordOf(input),
     keep: input.start.store !== undefined,
     restore: (parts.restored?.info ?? null) as InitMessage["restore"],
   };

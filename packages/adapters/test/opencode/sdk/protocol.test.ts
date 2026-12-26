@@ -13,6 +13,7 @@ const INIT = {
   tools: [{ name: "mcp__s__count", description: "Counts.", inputSchema: { type: "object" } }],
   cwd: "/w",
   configDir: "/c",
+  effort: "high",
   keep: true,
   restore: { id: "ses_1" },
 } as const;

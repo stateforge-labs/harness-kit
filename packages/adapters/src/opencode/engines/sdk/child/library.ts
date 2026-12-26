@@ -7,6 +7,12 @@ export interface ToolOutcome {
   readonly metadata: { readonly truncated: false };
 }
 
+export interface ModelRef {
+  readonly providerID: string;
+  readonly id: string;
+  readonly variant: string;
+}
+
 export interface LibraryTool {
   readonly name: string;
   readonly description: string;
@@ -101,7 +107,7 @@ export interface Library {
   readonly plugin: { list(input: { readonly location: Location }): Promise<{ readonly data: readonly { readonly id: string; readonly state: { readonly status: string } }[] }> };
   readonly agent: { list(input: { readonly location: Location }): Promise<{ readonly data: readonly { readonly id: string; readonly permissions: readonly PermissionRule[] }[] }> };
   readonly sessions: {
-    create(input: { readonly location: Location; readonly agent: string }): Promise<{ readonly id: string }>;
+    create(input: { readonly location: Location; readonly agent: string; readonly model?: ModelRef }): Promise<{ readonly id: string }>;
     prompt(input: { readonly sessionID: string; readonly text: string }): Promise<unknown>;
     interrupt(input: { readonly sessionID: string }): Promise<unknown>;
   };

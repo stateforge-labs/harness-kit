@@ -1,10 +1,10 @@
-import { Agent, ChildMessage, Database, FailedReason, FORWARDED_EVENTS, LibraryEvent, LogLevel, NEEDED_PLUGINS, PLUGIN_ID, PluginState } from "../constants.ts";
+import { Agent, ChildMessage, Database, FailedReason, FORWARDED_EVENTS, LibraryEvent, LogLevel, NEEDED_PLUGINS, PLUGIN_ID, PluginState, Provider } from "../constants.ts";
 import type { InitMessage, KeptMessage } from "../protocol.ts";
 import { openCodeConfig } from "./config.ts";
 import { keeping, type SessionMessage } from "./keeping.ts";
 import type { Guards, RunTool } from "./guards.ts";
 import { latch } from "./latch.ts";
-import type { Library, LibraryEvent as Event, LibraryModule, Plugin, PluginContext } from "./library.ts";
+import type { Library, LibraryEvent as Event, LibraryModule, Plugin, PluginContext, ModelRef } from "./library.ts";
 
 /** What the host tells the run that owns it. */
 export interface HostLink {
@@ -161,12 +161,15 @@ interface Session {
   readonly restored: readonly SessionMessage[];
 }
 
+/** The model of the session when a word of effort is asked for: the word names its variant, which only the session can choose. */
+const chosenModel = (init: InitMessage): { readonly model?: ModelRef } => (init.effort === null ? {} : { model: { providerID: Provider.Id, id: init.model, variant: init.effort } });
+
 async function openSession(library: Library, init: InitMessage, messages: readonly SessionMessage[]): Promise<Session> {
   if (init.restore === null) {
-    const created = await library.sessions.create({ location: { directory: init.cwd }, agent: Agent.Build });
+    const created = await library.sessions.create({ location: { directory: init.cwd }, agent: Agent.Build, ...chosenModel(init) });
     return { id: created.id, restored: [] };
   }
-  await library.experimental.session.import({ info: init.restore, messages });
+  await library.experimental.session.import({ info: { ...init.restore, ...chosenModel(init) }, messages });
   return { id: String(init.restore["id"]), restored: messages };
 }
 
