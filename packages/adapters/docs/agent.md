@@ -132,8 +132,8 @@ Not covered:
 - A broken `UserPromptSubmit` layer that was given no `onFault`: it is skipped and the prompt goes on.
 
 `agent.hooks` is a table, per hook point (`pre-tool`, `post-tool`, `stop`, `session-start`, `prompt-submit`), of the support state for the
-harness under its SDK: `supported`, `emulated` (with how), `unmeasured` or `unsupported`. For Claude, `session-start` is `emulated`. For Codex and
-OpenCode it is `unmeasured` at every point. A driver that says nothing about hooks has every point `unsupported`, and a run with hooks is
+harness under its SDK: `supported`, `emulated` (with how), `unmeasured` or `unsupported`. For Claude, `session-start` is `emulated`. For Codex it is
+`unmeasured` at every point, and for OpenCode `supported` at every point. A driver that says nothing about hooks has every point `unsupported`, and a run with hooks is
 refused before it starts.
 
 ## Tool names

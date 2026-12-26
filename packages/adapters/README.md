@@ -45,6 +45,7 @@ Pass an explicit object to test a module without touching the real environment.
 | `@stateforge-labs/harness-adapters/claude` | the Claude Code module | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/codex` | the Codex module | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/opencode` | the OpenCode module | 0.x, stable within 0.x |
+| `@stateforge-labs/harness-adapters/opencode/agent` | the agent engine for OpenCode, `openCodeSdkEngine`, passed to `createRuntime` | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/opencode/store` | the OpenCode store reader. It imports `node:sqlite`, which prints an `ExperimentalWarning` on Node 22 (checked on 22.23); the other subpaths never load it | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/tui` | the TUI screen chrome | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/runtime` | `createRuntime`, `Harness`, credentials, policy, results, failures and the agent types | 0.x, stable within 0.x |
@@ -105,7 +106,8 @@ events and a `settled` result that never rejects. This release has the Claude Ag
 exactly 0.3.345, an optional peer dependency you add yourself, see Install). The SDK is loaded by a dynamic import at the first run, so
 importing the package never loads it; a run without it ends `unavailable` with a message that names the package and the version to add.
 A CLI agent run is refused as
-`unsupported` before anything starts. The program below reads `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_BASE_URL`) from its own environment
+`unsupported` before anything starts. An engine for OpenCode 2.5.1 comes from `@stateforge-labs/harness-adapters/opencode/agent` and is passed
+to the runtime; [docs/agent.md](docs/agent.md#opencode) says how to install OpenCode, which Node it needs, what differs and what is refused. The program below reads `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_BASE_URL`) from its own environment
 and prints the answer; the library never reads a credential from the environment on its own.
 
 ```ts
