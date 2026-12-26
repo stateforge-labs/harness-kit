@@ -45,6 +45,7 @@ const DEFECTS: readonly (readonly [Defect, string[]])[] = [
   ["recovers-without-prompt", [AgentContractCheck.ResumeMissRefused]],
   ["no-recovered-event", [AgentContractCheck.ResumeMissRecovered]],
   ["never-recovers", [AgentContractCheck.ResumeMissRecovered]],
+  ["loses-stored-session", [AgentContractCheck.SessionStoreAppendOnly]],
 ];
 
 describe("each check fails when its rule is broken by the facet", () => {

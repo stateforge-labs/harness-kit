@@ -1675,6 +1675,8 @@ export type FakeTranscriptStore = TranscriptStore & {
     readonly entries: ReadonlyMap<string, readonly StoreEntry[]>;
     failNext(): void;
 };
+/** A store that only appends: it takes the uuid from inside the JSON, keeps the first entry of a uuid, and gives back what it parsed and wrote again, with a type. */
+export declare function appendOnlyTranscriptStore(): TranscriptStore;
 /** A transcript store for tests: appends accumulate per key, and \`failNext()\` makes the next append reject once. */
 export declare function fakeTranscriptStore(): FakeTranscriptStore;
 
@@ -1754,7 +1756,7 @@ export interface AgentContractSubject {
     readonly echo?: AgentContractEcho;
     readonly deadlineMs?: number;
 }
-/** The checks every agent engine must pass, run through \`subject.runtime()\`: exactly one terminal event and it is last; \`settled\` never rejects and equals the terminal result; cancel ends as cancelled; \`maxTurns\` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
+/** The checks every agent engine must pass, run through \`subject.runtime()\`: exactly one terminal event and it is last; \`settled\` never rejects and equals the terminal result; cancel ends as cancelled; \`maxTurns\` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a session written to a store that only appends is taken up again, whole and at a checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
 export declare function agentContract(subject: AgentContractSubject): Promise<readonly ContractCheck[]>;
 
 // testing/agent-constants.d.ts
@@ -1879,6 +1881,7 @@ export declare const AgentContractCheck: {
     readonly UsagePerMessage: "usage-per-message";
     readonly UsageNoPrice: "usage-carries-no-price";
     readonly SessionEvent: "session-event-id-and-checkpoint";
+    readonly SessionStoreAppendOnly: "session-store-append-only";
     readonly ResumeMissRecovered: "resume-miss-with-recovery-prompt";
     readonly ResumeMissRefused: "resume-miss-without-recovery-prompt";
 };
@@ -1887,6 +1890,7 @@ export declare const AgentContractText: {
     readonly Pass: "ok";
     readonly Separator: "; ";
     readonly Threw: "threw ";
+    readonly NotResumed: "a session from a store that only appends was not taken up again: ";
     readonly MissingScenario: "the subject supplies no scenario for this check: ";
     readonly MissingInputs: "the subject supplies no engine input recorder: ";
     readonly MissingEngine: "the subject supplies no engine to describe: ";

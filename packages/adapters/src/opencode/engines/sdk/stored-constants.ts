@@ -3,6 +3,9 @@ export const SESSION_FORMAT = 1;
 
 export const PROJECT_KEY = "opencode";
 
+/** The two kinds of entry in a store. Each is written once, under a uuid of its own, which its JSON repeats. */
+export const EntryType = { Message: "message", Head: "head" } as const;
+
 export const MessageType = { User: "user", Assistant: "assistant", Synthetic: "synthetic", Compaction: "compaction" } as const;
 export type MessageType = (typeof MessageType)[keyof typeof MessageType];
 
@@ -32,6 +35,8 @@ export const StoreMessage = {
   BadHead: "the head entry is not one of this session",
   OtherFormat: "the session was stored by another version of the format",
   Missing: "the head names a message that is not stored",
+  Twice: "the head names one message twice",
+  SameUuid: "two entries of one uuid hold different text",
   BadCheckpoint: "the checkpoint names no message of the stored session",
   NotFound: "the session to resume was not found",
 } as const;

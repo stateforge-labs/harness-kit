@@ -10,6 +10,7 @@ import type { Result } from "../core/result.ts";
 import { secret } from "../core/secret.ts";
 import { asSessionId, type SessionId } from "../core/session.ts";
 import type { ContractCheck } from "../driver/contract.ts";
+import { appendOnlyTranscriptStore } from "./fake-transcript-store.ts";
 import { captureThrow } from "../driver/execute.ts";
 import type { DriverFacts } from "../driver/port.ts";
 import type { EnvSource } from "../env.ts";
@@ -320,6 +321,7 @@ interface Wiring {
   readonly deadlineMs: number;
   readonly secrets: AgentOptions;
   readonly base: Lookup;
+  stored(label: string, start: Partial<AgentStart>): Promise<Observed>;
   readonly badTurns: readonly Lookup[];
   readonly hooked: Lookup;
   readonly cli: Lookup;
@@ -347,6 +349,7 @@ function wire(subject: AgentContractSubject): Wiring {
     deadlineMs,
     secrets,
     base: make("base", () => subject.runtime(), subject.inputs, secrets, baseStart()),
+    stored: (label, start) => make(label, () => subject.runtime(), subject.inputs, secrets, baseStart(start))(),
     badTurns: BAD_MAX_TURNS.map((turns) => make(`max-turns ${String(turns)}`, () => subject.runtime(), subject.inputs, secrets, { ...baseStart(), maxTurns: turns as number })),
     hooked: make("hooked", () => subject.runtime(), subject.inputs, secrets, baseStart({ hooks: { pipeline: new Pipeline() } })),
     cli: make("cli", () => subject.runtime(), subject.inputs, { ...secrets, engine: CliEngineValue as unknown as "sdk" }, baseStart()),
@@ -743,6 +746,28 @@ function hooksRefusedProblems(observed: Observed): readonly string[] {
   return [...out, ...neverStarted(observed)];
 }
 
+/** A run into a store that only appends, then the session taken up whole and at its last checkpoint. A harness that takes no store passes. */
+async function appendOnlyProblems(wiring: Wiring): Promise<readonly string[]> {
+  const store = appendOnlyTranscriptStore();
+  const first = await wiring.stored("store", { store });
+  const failure = failureOf(first);
+  if (failure !== null) {
+    return failure.kind === "unsupported" ? [] : [`${first.label}: ${AgentContractText.NotResumed}${failure.kind}`];
+  }
+  const session = first.events.findLast((event) => event.kind === "session");
+  if (session === undefined) {
+    return [AgentContractText.NoSession];
+  }
+  const { id: sessionId, checkpoint } = session;
+  const whole = await wiring.stored("store-resume", { store, resume: { sessionId } });
+  const cut = checkpoint === null ? null : await wiring.stored("store-checkpoint", { store, resume: { sessionId, checkpoint } });
+  const unresumed = (observed: Observed): readonly string[] => {
+    const lost = observed.threw ?? failureOf(observed)?.kind ?? null;
+    return lost === null ? [] : [`${observed.label}: ${AgentContractText.NotResumed}${lost}`];
+  };
+  return [whole, cut].flatMap((observed) => (observed === null ? [] : unresumed(observed)));
+}
+
 async function hookProblems(wiring: Wiring): Promise<readonly string[]> {
   if (wiring.deny === null && declaresNoHooks(wiring)) {
     return hooksRefusedProblems(await wiring.hooked());
@@ -759,7 +784,7 @@ async function judged(name: AgentContractCheck, work: () => Promise<readonly str
   return { name, ok: problems.length === 0, detail: problems.length === 0 ? AgentContractText.Pass : problems.join(AgentContractText.Separator) };
 }
 
-/** The checks every agent engine must pass, run through `subject.runtime()`: exactly one terminal event and it is last; `settled` never rejects and equals the terminal result; cancel ends as cancelled; `maxTurns` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
+/** The checks every agent engine must pass, run through `subject.runtime()`: exactly one terminal event and it is last; `settled` never rejects and equals the terminal result; cancel ends as cancelled; `maxTurns` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a session written to a store that only appends is taken up again, whole and at a checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
 export async function agentContract(subject: AgentContractSubject): Promise<readonly ContractCheck[]> {
   const wiring = wire(subject);
   const runs = (): Promise<readonly Observed[]> => everyRun(wiring);
@@ -804,6 +829,7 @@ export async function agentContract(subject: AgentContractSubject): Promise<read
   checks.push(await judged(AgentContractCheck.UsagePerMessage, async () => usageProblems(await wiring.base())));
   checks.push(await judged(AgentContractCheck.UsageNoPrice, async () => priceProblems(await wiring.base())));
   checks.push(await judged(AgentContractCheck.SessionEvent, async () => sessionProblems(await wiring.base())));
+  checks.push(await judged(AgentContractCheck.SessionStoreAppendOnly, () => appendOnlyProblems(wiring)));
   checks.push(await judged(AgentContractCheck.ResumeMissRecovered, () => scenarioProblems(wiring.recovered, "resumeMiss", recoveredProblems)));
   checks.push(await judged(AgentContractCheck.ResumeMissRefused, () => scenarioProblems(wiring.refused, "resumeMiss", unrecoveredProblems)));
   return checks;

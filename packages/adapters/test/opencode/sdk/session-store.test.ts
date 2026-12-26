@@ -65,8 +65,9 @@ function memory(entries: readonly StoreEntry[] = []): Memory {
   };
 }
 
-const stored = (message: { readonly id: string }): StoreEntry => ({ uuid: message.id, json: JSON.stringify(message) });
-const head = (order: readonly string[], format = 1): StoreEntry => ({ uuid: SESSION, json: JSON.stringify({ format, session: SESSION, order }) });
+const wrapped = (type: string, uuid: string, more: Readonly<Record<string, unknown>>): StoreEntry => ({ uuid, json: JSON.stringify({ type, uuid, ...more }) });
+const stored = (message: { readonly id: string }, uuid = `u-${message.id}`): StoreEntry => wrapped("message", uuid, { message });
+const head = (order: readonly string[], format = 1, session = SESSION): StoreEntry => wrapped("head", `u-head-${session}-${format}-${order.join("-")}`, { format, session, order });
 
 async function ran(child: FakeChild, start: Partial<AgentStart>) {
   let launched = 0;
@@ -81,7 +82,21 @@ async function ran(child: FakeChild, start: Partial<AgentStart>) {
 }
 
 const resume = (more: Readonly<Record<string, unknown>> = {}) => ({ sessionId: SESSION as never, ...more });
-const parsed = (entry: StoreEntry | undefined): unknown => JSON.parse(entry?.json ?? "null");
+interface Parsed {
+  readonly type: string;
+  readonly uuid: string;
+  readonly message?: { readonly id: string; readonly text?: string; readonly content?: readonly { readonly text?: string }[] };
+  readonly order?: readonly string[];
+}
+
+const parsed = (entry: StoreEntry | undefined): Parsed => JSON.parse(entry?.json ?? "null") as Parsed;
+const typesOf = (store: Memory): string[] => store.entries.map((entry) => parsed(entry).type);
+const uuidOf = (store: Memory, id: string): string | undefined => store.entries.findLast((entry) => parsed(entry).message?.id === id)?.uuid;
+/** The message ids that the last head names, through the entries it names. */
+const namedBy = (store: Memory): (string | undefined)[] => {
+  const ids = new Map(store.entries.map((entry) => [entry.uuid, parsed(entry).message?.id]));
+  return (parsed(store.entries.findLast((entry) => parsed(entry).type === "head")).order ?? []).map((uuid) => ids.get(uuid));
+};
 const sessions = (events: readonly AgentEvent[]) => events.filter((event) => event.kind === "session");
 
 describe("what a run writes to the store", () => {
@@ -90,15 +105,18 @@ describe("what a run writes to the store", () => {
     const store = memory();
     const { result, events } = await ran(keeping(save(all.slice(0, 1)), save(all, all.slice(1))), { store });
     expect(result.ok).toBe(true);
-    expect(store.entries.map((entry) => entry.uuid)).toEqual(["msg_1", SESSION, "msg_2", SESSION]);
-    expect(parsed(store.entries.at(-1))).toEqual({ format: 1, session: SESSION, order: ["msg_1", "msg_2"] });
+    expect(typesOf(store)).toEqual(["message", "head", "message", "head"]);
+    expect(store.entries.map((entry) => parsed(entry).uuid)).toEqual(store.entries.map((entry) => entry.uuid));
+    expect(new Set(store.entries.map((entry) => entry.uuid)).size).toBe(4);
+    const order = [uuidOf(store, "msg_1"), uuidOf(store, "msg_2")];
+    expect(parsed(store.entries.at(-1))).toEqual({ type: "head", uuid: store.entries.at(-1)?.uuid ?? "", format: 1, session: SESSION, order: order as string[] });
     expect(store.keys[0]).toEqual({ projectKey: "opencode", sessionId: SESSION });
     const text = store.entries.map((entry) => entry.json).join("\n");
     expect([text.includes(KEY), text.includes("/work/"), text.includes("/workshop"), text.includes("be brief")]).toEqual([false, false, true, false]);
-    expect((parsed(store.entries[2]) as { content: unknown[] }).content).toHaveLength(2);
+    expect(parsed(store.entries[2]).message?.content).toHaveLength(2);
     expect(sessions(events)).toEqual([
       { kind: "session", id: SESSION as never, checkpoint: null },
-      { kind: "session", id: SESSION as never, checkpoint: "msg_2" },
+      { kind: "session", id: SESSION as never, checkpoint: uuidOf(store, "msg_2") as string },
     ]);
   });
 
@@ -109,7 +127,7 @@ describe("what a run writes to the store", () => {
     const all = [user("msg_1", "go"), running, refused, unfinished, { id: "msg_5", type: "idle", time: { created: 4 }, outcome: "failed" }];
     const store = memory();
     await ran(keeping(save(all)), { store });
-    expect(parsed(store.entries.at(-1))).toMatchObject({ order: ["msg_1", "msg_3"] });
+    expect(namedBy(store)).toEqual(["msg_1", "msg_3"]);
     expect(store.entries.map((entry) => entry.json).join()).not.toContain("private");
   });
 
@@ -157,7 +175,7 @@ describe("what a run writes to the store", () => {
     expect(await run.done).toMatchObject({ ok: false, failure: { kind: "cancelled" } });
     await events;
     expect(endedEarly).toBe(false);
-    expect(store.entries.map((entry) => entry.uuid)).toEqual(["msg_1", SESSION]);
+    expect(typesOf(store)).toEqual(["message", "head"]);
   });
 
   test("a cancelled run settles although the store never answers", async () => {
@@ -183,7 +201,8 @@ describe("what a run writes to the store", () => {
 
 const EARLIER = [user("msg_1", "one in \uE000cwd\uE001"), answer("msg_2", words("first")), user("msg_3", "two"), answer("msg_4", words("second"))];
 const IDS = EARLIER.map((message) => message.id);
-const EARLIER_ENTRIES = [...EARLIER.map(stored), head(IDS)];
+const UUIDS = IDS.map((id) => `u-${id}`);
+const EARLIER_ENTRIES = [...EARLIER.map((message) => stored(message)), head(UUIDS)];
 
 const restoredOf = (child: FakeChild): { id: string; text?: string }[] => {
   let held = "";
@@ -206,26 +225,27 @@ describe("taking a stored session up again", () => {
     expect(restoredOf(child).map((message) => message.id)).toEqual(IDS);
     expect(restoredOf(child)[0]?.text).toBe("one in /work");
     expect(child.heard[4]).toMatchObject({ keep: true, restore: { id: SESSION, location: { directory: "/work" } } });
-    expect(sessions(events)).toEqual([{ kind: "session", id: SESSION as never, checkpoint: "msg_4" }]);
+    expect(sessions(events)).toEqual([{ kind: "session", id: SESSION as never, checkpoint: "u-msg_4" }]);
   });
 
   test("a checkpoint drops what came after it, and the next save says so", async () => {
     const store = memory(EARLIER_ENTRIES);
     const next = user("msg_5", "again");
     const child = keeping(save([...EARLIER.slice(0, 2), next], [next]));
-    const { result } = await ran(child, { store, resume: resume({ checkpoint: "msg_2" }) });
+    const { result } = await ran(child, { store, resume: resume({ checkpoint: "u-msg_2" }) });
     expect(result.ok).toBe(true);
     expect(restoredOf(child).map((message) => message.id)).toEqual(["msg_1", "msg_2"]);
-    expect(parsed(store.entries.at(-1))).toMatchObject({ order: ["msg_1", "msg_2", "msg_5"] });
+    expect(namedBy(store)).toEqual(["msg_1", "msg_2", "msg_5"]);
     const after = keeping([]);
     await ran(after, { store, resume: resume() });
     expect(restoredOf(after).map((message) => message.id)).toEqual(["msg_1", "msg_2", "msg_5"]);
   });
 
-  test("a later entry of the same id replaces the earlier one", async () => {
+  test("the last head says which revision of a message counts, and what no head names is no fault", async () => {
     const child = keeping([]);
-    await ran(child, { store: memory([...EARLIER_ENTRIES, stored(user("msg_3", "two, as said last"))]), resume: resume() });
-    expect(restoredOf(child)[2]?.text).toBe("two, as said last");
+    const later = [stored(user("msg_3", "two, as said last"), "u-late"), head(["u-msg_1", "u-msg_2", "u-late", "u-msg_4"]), stored(user("msg_9", "left"))];
+    await ran(child, { store: memory([...EARLIER_ENTRIES, ...later, ...EARLIER_ENTRIES.slice(0, 1)]), resume: resume() });
+    expect(restoredOf(child).map((message) => message.text)).toEqual(["one in /work", undefined, "two, as said last", undefined]);
   });
 
   test.each([
@@ -245,16 +265,19 @@ describe("taking a stored session up again", () => {
 
   const fileCall = (uri: string) => answer("msg_2", { ...call("completed"), state: { status: "completed", input: {}, content: [{ type: "file", uri, mime: "image/png" }] } });
   const spoiled: Readonly<Record<string, readonly StoreEntry[]>> = {
-    "is not JSON": [{ uuid: "msg_1", json: "{" }, head([])],
-    "is of a foreign kind": [{ uuid: "x", json: '{"type":"user","uuid":"x"}' }, head([])],
-    "has another field": [stored({ ...user("msg_1", "go"), extra: 1 } as never), head(["msg_1"])],
-    "has another id than its entry": [{ uuid: "msg_2", json: JSON.stringify(user("msg_1", "go")) }, head(["msg_2"])],
-    "holds a call without a result": [stored(answer("msg_1", call("running"))), head(["msg_1"])],
-    "names a file outside the message": [stored(fileCall("file:///etc/passwd")), head(["msg_2"])],
+    "is not JSON": [{ uuid: "u-msg_1", json: "{" }, head([])],
+    "is of a foreign kind": [wrapped("user", "x", {}), head([])],
+    "has another field": [stored({ ...user("msg_1", "go"), extra: 1 } as never), head(["u-msg_1"])],
+    "has a field beside the message": [wrapped("message", "u-1", { message: user("msg_1", "go"), extra: 1 }), head(["u-1"])],
+    "has another uuid than its entry": [{ ...stored(user("msg_1", "go")), uuid: "u-2" }, head(["u-2"])],
+    "repeats a uuid with other content": [...EARLIER_ENTRIES, stored(user("msg_1", "other"))],
+    "holds a call without a result": [stored(answer("msg_1", call("running"))), head(["u-msg_1"])],
+    "names a file outside the message": [stored(fileCall("file:///etc/passwd")), head(["u-msg_2"])],
     "has no head": [stored(user("msg_1", "go"))],
-    "has a head that names what is not there": [head(["msg_1"])],
-    "has a head of another session": [{ uuid: SESSION, json: JSON.stringify({ format: 1, session: "ses_2", order: [] }) }],
-    "is left over beside a sound session": [...EARLIER_ENTRIES, { uuid: "msg_9", json: "{}" }],
+    "has a head that names what is not there": [head(["u-msg_1"])],
+    "has a head that names a message twice": [stored(user("msg_1", "go")), stored(user("msg_1", "go"), "u-2"), head(["u-msg_1", "u-2"])],
+    "has a head of another session": [head([], 1, "ses_2")],
+    "is left over beside a sound session": [...EARLIER_ENTRIES, stored({ id: "msg_9" })],
   };
 
   test.each(Object.entries(spoiled))("an entry that %s ends the run before any model call", async (_name, entries) => {
@@ -279,6 +302,78 @@ describe("taking a stored session up again", () => {
     const child = fakeChild((message, fake) => message.type === "init" && fake.say({ type: "ready", tools: [TOOL], session: "ses_other" }));
     const { result } = await ran(child, { store: memory(EARLIER_ENTRIES), resume: resume() });
     expect(result).toMatchObject({ ok: false, failure: { kind: "unparsable" } });
+  });
+});
+
+/** A store a consumer may well have. `lose` is a write that did not reach its end. */
+interface Consumer extends TranscriptStore {
+  lose(): void;
+}
+
+function keepsAll(): Consumer {
+  return { ...memory(), lose: () => {} };
+}
+
+/** Appends only, takes the uuid from inside the JSON, and gives back what it parsed and wrote again, with a type. */
+function rewrites(replace: boolean): Consumer {
+  const held = new Map<string, string>();
+  const take = (entry: StoreEntry): void => {
+    const read = JSON.parse(entry.json) as { readonly uuid?: unknown };
+    const uuid = typeof read.uuid === "string" ? read.uuid : "";
+    if (replace || !held.has(uuid)) held.set(uuid, JSON.stringify({ type: "", ...read }, null, 1));
+  };
+  return {
+    append: async (_key, added) => added.forEach(take),
+    load: async () => (held.size === 0 ? null : [...held].map(([uuid, json]) => ({ uuid, json }))),
+    listSubkeys: async () => [],
+    lose: () => {},
+  };
+}
+
+function losesTheEnd(): Consumer {
+  const batches: (readonly StoreEntry[])[] = [];
+  return {
+    append: async (_key, added) => void batches.push(added),
+    load: async () => (batches.length === 0 ? null : batches.flat()),
+    listSubkeys: async () => [],
+    lose: () => void batches.push((batches.pop() ?? []).slice(0, -1)),
+  };
+}
+
+type Restored = { readonly text?: string; readonly content?: readonly { readonly text?: string }[] };
+const saidIn = (messages: readonly Restored[]): (string | undefined)[] => messages.map((message) => message.text ?? message.content?.[0]?.text);
+
+async function takenUp(store: TranscriptStore, checkpoint?: string) {
+  const child = keeping([]);
+  const { result } = await ran(child, { store, resume: resume(checkpoint === undefined ? {} : { checkpoint }) });
+  return result.ok ? saidIn(restoredOf(child) as never) : result.failure.kind;
+}
+
+describe("a stored session in the stores a consumer may have", () => {
+  const STORES: readonly (readonly [string, () => Consumer, boolean])[] = [
+    ["keeps all", keepsAll, false],
+    ["keeps the first of a uuid it reads from the JSON", () => rewrites(false), false],
+    ["keeps the last of a uuid it reads from the JSON", () => rewrites(true), false],
+    ["loses the end of the last batch", losesTheEnd, true],
+  ];
+
+  test.each(STORES)("a store that %s gives back each checkpoint after other runs went on", async (_name, make, lost) => {
+    const store = make();
+    const asked = user("msg_1", "go");
+    const first = answer("msg_2", words("first"));
+    const changed = answer("msg_2", words("first, said again"));
+    const written = await ran(keeping(save([asked, first]), save([asked, changed], [changed])), { store });
+    const [one, two] = sessions(written.events).flatMap((event) => (event.kind === "session" && event.checkpoint !== null ? [event.checkpoint] : []));
+    store.lose();
+    expect(await takenUp(store)).toEqual(["go", lost ? "first" : "first, said again"]);
+
+    const next = [user("msg_3", "two"), answer("msg_4", words("second"))];
+    const child = keeping(save([asked, first, ...next], next));
+    const gone = await ran(child, { store, resume: resume({ checkpoint: one }) });
+    expect([gone.result.ok, saidIn(restoredOf(child) as never)]).toEqual([true, ["go", "first"]]);
+    expect(await takenUp(store)).toEqual(["go", "first", "two", "second"]);
+    expect(await takenUp(store, one)).toEqual(["go", "first"]);
+    expect(await takenUp(store, two)).toEqual(lost ? "invalid-config" : ["go", "first, said again"]);
   });
 });
 

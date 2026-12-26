@@ -1,18 +1,26 @@
+import { randomUUID } from "node:crypto";
+
 import type { StoreEntry, TranscriptStore } from "../../../agent/types.ts";
 import { parseJson } from "../../../core/rows.ts";
 import { keptPart } from "./kept-message.ts";
 import { joiner, type Piece } from "./pieces.ts";
 import { rewritten, type Places } from "./places.ts";
-import { MessageType, PROJECT_KEY, SESSION_FORMAT, StoreMessage } from "./stored-constants.ts";
+import { EntryType, MessageType, PROJECT_KEY, SESSION_FORMAT, StoreMessage } from "./stored-constants.ts";
 import { storedMessage, type StoredMessage } from "./stored-shape.ts";
 
-/** The messages a stored session holds, by id, and the order the head last named. */
+/** The entry that holds a message as it was last written. */
+export interface Stored {
+  readonly uuid: string;
+  readonly type: MessageType;
+}
+
+/** The messages a stored session holds, by message id, and their order. */
 export interface Held {
-  readonly types: ReadonlyMap<string, MessageType>;
+  readonly messages: ReadonlyMap<string, Stored>;
   readonly order: readonly string[];
 }
 
-export const NOTHING_HELD: Held = { types: new Map(), order: [] };
+export const NOTHING_HELD: Held = { messages: new Map(), order: [] };
 
 export interface KeeperParts {
   readonly store: TranscriptStore;
@@ -31,17 +39,19 @@ export interface Keeper {
   checkpoint(): string | null;
 }
 
-export function lastAnswer(types: ReadonlyMap<string, MessageType>, order: readonly string[]): string | null {
-  return order.findLast((id) => types.get(id) === MessageType.Assistant) ?? null;
+/** The checkpoint of a session: the uuid of the entry of its last assistant message. */
+export function lastAnswer({ messages, order }: Held): string | null {
+  const id = order.findLast((one) => messages.get(one)?.type === MessageType.Assistant);
+  return id === undefined ? null : (messages.get(id)?.uuid ?? null);
 }
 
 const sameOrder = (one: readonly string[], other: readonly string[]): boolean => one.length === other.length && one.every((id, at) => id === other[at]);
 
 export function keeper(parts: KeeperParts): Keeper {
-  const types = new Map(parts.held.types);
+  const messages = new Map(parts.held.messages);
   const whole = joiner();
   let order = parts.held.order;
-  let checkpoint = lastAnswer(types, order);
+  let checkpoint = lastAnswer(parts.held);
   let pending = new Map<string, StoreEntry>();
   let failure: string | null = null;
   let last: Promise<unknown> = Promise.resolve();
@@ -49,12 +59,19 @@ export function keeper(parts: KeeperParts): Keeper {
   const hidden = (text: string): string => parts.places.away(parts.redact(text));
 
   const take = (message: StoredMessage): void => {
-    types.set(message.id, message.type);
-    pending.set(message.id, { uuid: message.id, json: JSON.stringify(message) });
+    const uuid = randomUUID();
+    messages.set(message.id, { uuid, type: message.type });
+    pending.set(message.id, { uuid, json: JSON.stringify({ type: EntryType.Message, uuid, message }) });
+  };
+
+  const headOf = (named: readonly string[]): StoreEntry => {
+    const uuid = randomUUID();
+    const uuids = named.map((id) => messages.get(id)?.uuid);
+    return { uuid, json: JSON.stringify({ type: EntryType.Head, uuid, format: SESSION_FORMAT, session: parts.sessionId, order: uuids }) };
   };
 
   const drop = (id: string): void => {
-    types.delete(id);
+    messages.delete(id);
     pending.delete(id);
   };
 
@@ -93,14 +110,13 @@ export function keeper(parts: KeeperParts): Keeper {
       return null;
     },
     saved(told) {
-      const next = told.filter((id) => types.has(id));
+      const next = told.filter((id) => messages.has(id));
       if (pending.size === 0 && sameOrder(next, order)) {
         return;
       }
       order = next;
-      checkpoint = lastAnswer(types, order);
-      const head = { uuid: parts.sessionId, json: JSON.stringify({ format: SESSION_FORMAT, session: parts.sessionId, order }) };
-      const entries = [...pending.values(), head];
+      checkpoint = lastAnswer({ messages, order });
+      const entries = [...pending.values(), headOf(order)];
       const reached = checkpoint;
       pending = new Map();
       last = last.then(() => written(entries, reached)).then(undefined, rejected);

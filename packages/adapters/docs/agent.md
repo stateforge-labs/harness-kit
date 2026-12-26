@@ -185,6 +185,9 @@ mirrors its transcript through `append`, and a resume loads the session from `lo
 does not exist. A rejection of `append` ends the run with `store-failed`, after the SDK has retried (measured: about 2.2 s). With a store,
 the run keeps a transcript; without one, an agent run leaves no transcript file in the config directory.
 
+A store has to append the entries of a call, keep their order, and give them back from `load`. Nothing else is asked of it: it may drop an entry
+whose `uuid` it already holds, and may parse the JSON and write it again. `agentContract` runs a session into a store that only appends.
+
 ## Failures
 
 | Kind | When |
@@ -224,7 +227,7 @@ before they leave the run.
 - `agentContract(subject)` runs the checks every agent engine must pass against a runtime of the consumer's wiring: one terminal event and it
   is last; `settled` never rejects and equals the terminal result; a cancel resolves only after the terminal event and ends as `cancelled`;
   `maxTurns` is required; a CLI agent run is refused before anything starts; no secret reaches an event, even when the engine echoes it; the child environment is closed;
-  a deny becomes a `refused` event; a broken hook does what the driver states; usage is raw per message and carries no price; session events carry id and checkpoint; a resume miss
+  a deny becomes a `refused` event; a broken hook does what the driver states; usage is raw per message and carries no price; session events carry id and checkpoint; a session written to a store that only appends is taken up again, whole and at a checkpoint; a resume miss
   recovers only with a recovery prompt.
 
   The cancel check runs `cancel()` and looks for the terminal event the moment it resolves, with no wait. The `cancel` scenario of the
@@ -361,9 +364,10 @@ has no row yet, so a run that asks for it is refused. The exported `agentContrac
 | Where | OpenCode |
 | --- | --- |
 | resume without a `store` | `session-not-found`: nothing of a session is kept on disk |
-| `checkpoint` of a `session` event | the last assistant message that is in the store, `null` without a store; a checkpoint that names no stored message is `invalid-config` on `resume.checkpoint` |
+| `checkpoint` of a `session` event | the `uuid` of the entry of the last assistant message in the store, `null` without a store; a checkpoint that names no stored message is `invalid-config` on `resume.checkpoint` |
 | the store key | `{ projectKey: "opencode", sessionId }`, no subkeys |
-| the entries | one for each message (`uuid` is the message id) and one head (`uuid` is the session id) with the format number and the order of the messages. A later entry with the same `uuid` replaces the earlier one, so `load` returns entries in the order they were appended, or keeps the latest of each `uuid` |
+| the entries | each is written once, under a new `uuid` that its JSON repeats: a `message`, or a `head` with the format number and the entries that are the session now, in order. The last head in the order of `load` counts |
+| `checkpoint` on resume | the order of the last head that names it ends there, so it stays good after another run went on from an earlier one |
 | reading | every entry is checked before any model call; a broken or foreign one, or a head of another format number, ends the run as `store-failed` |
 | writing | before each model request and at the end of a turn; after a write that fails no model is called and the run ends `store-failed` |
 

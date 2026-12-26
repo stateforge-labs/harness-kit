@@ -26,7 +26,8 @@ export type Defect =
   | "accepts-any-turns"
   | "recovers-without-prompt"
   | "no-recovered-event"
-  | "never-recovers";
+  | "never-recovers"
+  | "loses-stored-session";
 
 function newBuffer() {
   const items: AgentEvent[] = [];
@@ -108,7 +109,9 @@ function begin(engine: AgentEngineImpl<string>, options: AgentOptions, start: Ag
           buffer.push(scrubbed(event));
         }
       })();
-      const end = await live.done;
+      const lost = defects.has("loses-stored-session") && attempt.resume !== undefined && attempt.store !== undefined;
+      const done = await live.done;
+      const end = lost ? fail({ kind: "store-failed", message: "lost", reason: "lost" } as RunFailure) : done;
       await pump;
       if (defects.has("cancel-early") && abort.signal.aborted) await pause(30);
       const resume = attempt.resume;

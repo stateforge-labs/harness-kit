@@ -126,6 +126,7 @@ export const AgentContractCheck = {
   UsagePerMessage: "usage-per-message",
   UsageNoPrice: "usage-carries-no-price",
   SessionEvent: "session-event-id-and-checkpoint",
+  SessionStoreAppendOnly: "session-store-append-only",
   ResumeMissRecovered: "resume-miss-with-recovery-prompt",
   ResumeMissRefused: "resume-miss-without-recovery-prompt",
 } as const;
@@ -135,6 +136,7 @@ export const AgentContractText = {
   Pass: "ok",
   Separator: "; ",
   Threw: "threw ",
+  NotResumed: "a session from a store that only appends was not taken up again: ",
   MissingScenario: "the subject supplies no scenario for this check: ",
   MissingInputs: "the subject supplies no engine input recorder: ",
   MissingEngine: "the subject supplies no engine to describe: ",
