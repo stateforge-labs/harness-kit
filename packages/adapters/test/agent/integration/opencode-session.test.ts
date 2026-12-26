@@ -103,7 +103,8 @@ describe.skipIf(!HAS_OPENCODE)("the session store with the real OpenCode library
     const text = textOf(store);
     expect(found(text, [KEY, BEARER, INSTRUCTIONS, ...Object.values(first.dirs), first.baseUrl])).toEqual([false, false, false, false, false, false, false, false]);
     expect(found(text, ["PROMPT-one", "counted it", "/notes"])).toEqual([true, true, true]);
-    expect(first.checkpoint).toStartWith("msg_");
+    const reached = [...store.entries.values()].flat().find((entry) => entry.uuid === first.checkpoint);
+    expect(JSON.parse(reached?.json ?? "{}")).toMatchObject({ type: "message", message: { type: "assistant" } });
 
     const second = await ran({ store, start: { prompt: "PROMPT-two", resume: { sessionId: first.sessionId as never } } });
     expect(second.result).toMatchObject({ ok: true, value: { sessionId: first.sessionId, turns: 1 } });

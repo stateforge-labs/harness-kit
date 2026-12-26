@@ -375,7 +375,9 @@ What is stored holds no key, bearer or instructions (secrets are redacted), no a
 `configDir`, `home` and `tmpDir` are replaced by marks and put back as the folders of the run that resumes. A tool result or a prompt that
 names one of them comes back with the present folder.
 
-Only finished messages are stored, so a stored session never holds a tool call without its result. What a model sees after a run that did
+Only finished messages are stored, so a stored session never holds a tool call without its result. Messages that put nothing before the model
+(a switch of agent or model, the end of a turn, a compaction that did not finish) are left out. A message of any other type that is not stored
+ends the run as `store-failed`; so does the note that OpenCode adds when the date changes during a run. What a model sees after a run that did
 not end well:
 
 - cancelled during a tool call: the call, with an error result that says it was stopped;

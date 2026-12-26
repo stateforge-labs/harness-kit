@@ -131,6 +131,21 @@ describe("what a run writes to the store", () => {
     expect(store.entries.map((entry) => entry.json).join()).not.toContain("private");
   });
 
+  const told = (id: string, type: string, more: Readonly<Record<string, unknown>> = {}) => ({ id, type, time: { created: 1 }, ...more });
+
+  test("a message that says nothing to the model is left out", async () => {
+    const silent = [told("msg_2", "agent-switched", { agent: "build" }), told("msg_3", "model-switched"), told("msg_4", "idle", { outcome: "succeeded" }), told("msg_5", "compaction", { status: "running" }), told("msg_6", "compaction", { status: "failed" })];
+    const store = memory();
+    const { result } = await ran(keeping(save([user("msg_1", "go"), ...silent])), { store });
+    expect(result.ok).toBe(true);
+    expect(namedBy(store)).toEqual(["msg_1"]);
+  });
+
+  test.each(["system", "skill", "shell", "location-switched", "of-a-later-version"])("a message of type %s ends the run as store-failed, not left out", async (type) => {
+    const { result } = await ran(keeping(save([user("msg_1", "go"), told("msg_2", type, { text: "heard by the model" })])), { store: memory() });
+    expect(result).toMatchObject({ ok: false, failure: { kind: "store-failed" } });
+  });
+
   test("a message of an unknown shape ends the run as store-failed", async () => {
     const odd = { ...user("msg_1", "go"), files: [{ uri: "file:///etc/passwd" }] };
     const { result } = await ran(keeping(save([odd])), { store: memory() });

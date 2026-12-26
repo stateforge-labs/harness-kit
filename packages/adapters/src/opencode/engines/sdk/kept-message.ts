@@ -1,5 +1,5 @@
 import { obj, type Row } from "../../../core/rows.ts";
-import { CompactionStatus, ContentType, MessageType, ToolState } from "./stored-constants.ts";
+import { CompactionStatus, ContentType, MessageType, SILENT_TYPES, ToolState } from "./stored-constants.ts";
 
 const list = (value: unknown): readonly Row[] => (Array.isArray(value) ? value.map((item: unknown) => obj(item)) : []);
 
@@ -29,18 +29,18 @@ function keptAssistant(row: Row): Row | null {
   return kept.length === 0 ? null : briefError({ ...without(row, "snapshot", "retry"), content: kept });
 }
 
-/** What of a message of the library is stored, null for nothing: only what is finished, so that no tool call is kept without its result. */
+/** What of a message of the library is stored, null for nothing: only what is finished, so that no tool call is kept without its result. A type it does not know is given back whole, for the shape check to refuse. */
 export function keptPart(value: unknown): Row | null {
   const row = obj(value);
   const type = row["type"];
-  if (type === MessageType.User || type === MessageType.Synthetic) {
-    return row;
+  if (SILENT_TYPES.has(type)) {
+    return null;
   }
   if (type === MessageType.Assistant) {
     return keptAssistant(row);
   }
-  if (type === MessageType.Compaction && row["status"] === CompactionStatus) {
-    return without(row, "native");
+  if (type === MessageType.Compaction) {
+    return row["status"] === CompactionStatus ? without(row, "native") : null;
   }
-  return null;
+  return row;
 }
