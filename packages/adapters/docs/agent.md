@@ -325,6 +325,9 @@ answer it. As with Claude, a `deny` of the prompt or after a tool is not enforce
 | a call whose input does not fit the tool schema | the server answers with an error; the pipeline hears `pre-tool` and `post-tool-failure` | OpenCode answers it itself where it can check the schema; the pipeline hears nothing of the call |
 | a stop check that says `continue` | its reason comes back as hook feedback | its reason is the next user message |
 
+OpenCode also writes updates of its own into a running conversation, about the date, the folders and instruction files such as `AGENTS.md`.
+They do not reach the model and are not stored. An agent that needs the date gets it from the instructions.
+
 Turns are model calls: a try of the same message is no new turn, a compaction is none, and what OpenCode sends on its own (after an
 answer cut at the output limit) is one. The call after `maxTurns` is never sent and the run ends `max-turns`; a stop check that says
 `continue` with no turn left ends it the same way. One model message is tried at most six times, with waits of at most 30 seconds; when the
@@ -394,9 +397,8 @@ What is stored holds no key, bearer or instructions (secrets are redacted), no a
 names one of them comes back with the present folder.
 
 Only finished messages are stored, so a stored session never holds a tool call without its result. Messages that put nothing before the model
-(a switch of agent or model, the end of a turn, a compaction that did not finish) are left out. A message of any other type that is not stored
-ends the run as `store-failed`; so does the note that OpenCode adds when the date changes during a run. What a model sees after a run that did
-not end well:
+(a switch of agent or model, the end of a turn, a compaction that did not finish, an update of OpenCode's own) are left out. A message of any other type that is not stored
+ends the run as `store-failed`. What a model sees after a run that did not end well:
 
 - cancelled during a tool call: the call, with an error result that says it was stopped;
 - the process died during a tool call: neither the call nor its result, only what was stored before that model request. The tool may have
