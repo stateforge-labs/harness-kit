@@ -62,5 +62,5 @@ describe.skipIf(!HAS_OPENCODE)("the contract suite with the real OpenCode librar
     const checks = await agentContract({ runtime: base.runtime, options, id: "opencode", driver: OPENCODE_DRIVER, broken: { beforeTool: call, stop }, deadlineMs: 60_000 });
     expect(checks.find((check) => check.name === AgentContractCheck.BrokenHook)).toMatchObject({ ok: true });
     expect(call.reached()).toBe(0);
-  });
+  }, 180_000);
 });
