@@ -53,7 +53,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     }
     const plugin = JSON.parse(read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", ".claude-plugin", "plugin.json"))) as { version: string };
     const hooksText = read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", "hooks", "hooks.json"));
-    expect(plugin.version).toBe(`0.4.0-${sha(hooksText).slice(0, 12)}`);
+    expect(plugin.version).toBe(`0.5.0-${sha(hooksText).slice(0, 12)}`);
     const dir = join(stateOf(m), "rendered", "claude-marketplace");
     expect(modeOf(dir)).toBe(0o700);
     for (const file of filesUnder(dir)) expect(modeOf(file)).toBe(0o600);

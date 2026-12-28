@@ -56,9 +56,11 @@ A run yields `AgentEvent` values:
 | `started` | `engine` (`"sdk"`) | the engine begins; first event of a run |
 | `session` | `id`, `checkpoint` | the vendor session id is known, and again when the checkpoint moves. `checkpoint` is the uuid of the last assistant message, or `null` |
 | `turn` | `n` | a model message begins; `n` counts from 1 |
+| `text-delta` | `block`, `text` | the model wrote a part of a text. See Live text and the end of a call |
 | `text` | `text` | the model produced text; secrets are redacted |
 | `usage` | `turn`, `model`, `input`, `cacheWrite`, `cacheRead`, `output` | the raw token counts of one model message. See Usage |
 | `tool` | `id`, `name`, `class`, `target`, `server` | the model called a tool. `target` is the file path, notebook path, path or pattern argument, or `null`. See Tool names |
+| `tool-end` | `id`, `outcome` | the call of the `tool` event with this `id` ended: `done`, `failed` or `refused`. See Live text and the end of a call |
 | `refused` | `id`, `tool`, `source`, `reason`, `text`, `server` | a hook denied the tool (`source: "hook"`), or the model called a tool absent from the child's tool list (`source: "unknown-tool"`). `tool` is named as in Tool names |
 | `output` | `value` | the structured result of a run that asked for an `outputSchema` |
 | `recovered` | `reason` (`"session-not-found"`) | a resume missed and the run starts again as a fresh session with the `recoveryPrompt`. See Resume and recovery |
@@ -74,6 +76,32 @@ for await (const event of run.events) {
   if (event.kind === "refused") console.error(event.tool, event.reason);
 }
 const result = await run.settled;
+```
+
+### Live text and the end of a call
+
+`text-delta` and `tool-end` come from agent runs only. A harness says in the capability cells of the same names whether its engine gives
+them; the one-shot runs of the command line engines give neither. The `text` event stays as it is: a consumer that wants no live text ignores
+`text-delta`, and one that shows live text works with every harness, because the whole text always comes.
+
+- `text-delta` is the text of the main agent as the model writes it, never a thought and never the text of a helper. `block` counts the texts
+  of the run from 1. The events of one block follow each other, and no other block comes between them.
+- A `text` event ends its block, and the `text` of the block's `text-delta` events, joined, is exactly the text of that event.
+- A higher `block` without a `text` event in between means that the block before it was given up (the model call was tried again): drop what you
+  showed of it. A run that is cancelled or fails can also end with a block that has no `text` event.
+- Secrets are replaced as in every event, also a secret that is split over two parts: an end that may be the start of a secret waits for the
+  next part.
+- A `text-delta` can come before the `turn` event of its message. Each one restarts `idleTimeoutMs`.
+- Every `tool` event gets exactly one `tool-end`, after it and before `finished`. Ends come in the order in which the calls end.
+- `refused` means that the call never ran: a hook, a permission rule or a tool that does not exist. Its `refused` event, where there is one, comes
+  before the `tool-end`. `failed` means that the tool answered with an error, or that the run ended, by a cancel too, before the end of the call was heard.
+
+```ts
+for await (const event of run.events) {
+  if (event.kind === "text-delta") show(event.block, event.text);
+  if (event.kind === "text") settle(event.text);
+  if (event.kind === "tool-end") mark(event.id, event.outcome);
+}
 ```
 
 ## Usage
@@ -228,7 +256,11 @@ before they leave the run.
   is last; `settled` never rejects and equals the terminal result; a cancel resolves only after the terminal event and ends as `cancelled`;
   `maxTurns` is required; a CLI agent run is refused before anything starts; no secret reaches an event, even when the engine echoes it; the child environment is closed;
   a deny becomes a `refused` event; a broken hook does what the driver states; usage is raw per message and carries no price; session events carry id and checkpoint; a session written to a store that only appends is taken up again, whole and at a checkpoint; a resume miss
-  recovers only with a recovery prompt.
+  recovers only with a recovery prompt; the `text-delta` events of a block, joined, are its text; every `tool` event has exactly one `tool-end`.
+
+  The live text check wires the subject's `pieces` scenario: an engine that writes one text in the pieces the suite hands it, a secret split over
+  two of them, and then the whole text. The check of the ends wires `calls`: one call that goes well, then one that fails. A harness whose cell
+  `text-delta` or `tool-end` says that it does not give them needs no such scenario. The suite looks at the ends of every run it makes, the cancelled one too.
 
   The cancel check runs `cancel()` and looks for the terminal event the moment it resolves, with no wait. The `cancel` scenario of the
   subject must therefore wire an engine whose end takes time after the abort (with `fakeAgentEngine`, a script with `settleDelayMs`), so that a
@@ -324,6 +356,7 @@ answer it. As with Claude, a `deny` of the prompt or after a tool is not enforce
 | context before and after a tool | blocks beside the tool result | further text parts inside the tool result, with the same label |
 | a call whose input does not fit the tool schema | the server answers with an error; the pipeline hears `pre-tool` and `post-tool-failure` | OpenCode answers it itself where it can check the schema; the pipeline hears nothing of the call |
 | a stop check that says `continue` | its reason comes back as hook feedback | its reason is the next user message |
+| the `tool-end` of a call that OpenCode answered itself | the server answers it, so it ends as `failed` at once | `failed`, at the end of the run |
 
 OpenCode also writes updates of its own into a running conversation, about the date, the folders and instruction files such as `AGENTS.md`.
 They do not reach the model and are not stored. An agent that needs the date gets it from the instructions.
@@ -359,7 +392,8 @@ OpenCode runs with an API key of one account, `anthropic`; a plan is not offered
 `baseUrl`, which is what an agent run passes, is that account. It has no special options, so a run that sets `harnessOptions` is refused,
 and it has no `maxBudgetUsd`.
 
-The cells and all five hook points are measured with the real library (`scripts/measure-opencode.ts`, each case with a control). Effort
+The cells and all five hook points are measured with the real library (`scripts/measure-opencode.ts`, each case with a control), except
+`text-delta` and `tool-end`: the engine gives both, but their cells stay `unmeasured` until the script has run with an installation. Effort
 is taken for the models it was measured with, see below. The exported `agentContract` passes over a child in memory.
 
 `compact_at_tokens` is not offered: it was not measured to mean in OpenCode what it means in Claude Code.
@@ -416,6 +450,9 @@ needs:
    not fill is refused.
 2. `credentials`: which credential modes it takes, and how one becomes the environment of the child.
 3. `run.agent`: the engine. It turns one run into events and one result. Without it `runtime.agent` answers `unsupported`.
+   An engine that can tell the text as it is written emits `text-delta` with the raw text and a `block` that differs from the one before; the
+   library cuts the secrets and counts the blocks. It emits `tool-end` when a call ended; the library makes it exactly one per call and closes
+   what is open at the end. When the engine cannot, the cells `text-delta` and `tool-end` say `unsupported`, and no end is added.
 4. `hooks`, only when the engine really runs them. Leave it out and every run with hooks is refused before it starts. State in
    `agentFacts.brokenHooks` what a broken hook does, only for what the engine does: `agentContract` breaks a layer and checks it. When the
    driver states `agentFacts.program`, every usable SDK cell and hook point needs `evidence` with that version.
@@ -460,6 +497,8 @@ usable cell was measured with, so a new SDK version means running the script aga
 | `session-store` | entries reach the store; a failing store ends the run |
 | `ephemeral` | a run without a store leaves no transcript file; with a store it leaves one |
 | `max-budget` | the run ends as `budget-reached` with no further model call |
+| `text-delta` | a part of a text arrives while the model still writes, the parts joined are the text, and a secret split over two of them is cut |
+| `tool-end` | a call that ran ends as `done`; a call of a tool that does not exist ends as `refused` |
 | `effort` | which effort word each model's request carries, see below |
 | `pre-tool` | a denied call never reaches the tool server and the model sees the reason |
 | `post-tool` | the pipeline hears the result of a call once |

@@ -44,7 +44,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const { front, m } = await fresh();
     const r = await install(front, m, []);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain("checked: harness-hooks 0.4.0 serial 1");
+    expect(r.stdout).toContain("checked: harness-hooks 0.5.0 serial 1");
     expect(r.stdout).toContain("re-run with --apply");
     nothingWritten(m);
   });

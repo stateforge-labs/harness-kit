@@ -227,6 +227,8 @@ CLI engine:
 | `unknown-tool-detection` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
 | `session-store` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
 | `max-budget` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| `text-delta` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| `tool-end` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
 <!-- cells:end -->
 
 SDK engine:
@@ -252,6 +254,8 @@ SDK engine:
 | `unknown-tool-detection` | supported | unmeasured: one exec tool nests the other tools; can an unknown tool be told apart? | supported |
 | `session-store` | supported | unsupported: harness-limit | supported |
 | `max-budget` | supported | unsupported: not-implemented | unsupported: not-implemented |
+| `text-delta` | supported | unsupported: not-implemented | unmeasured: has the measuring script run this cell? |
+| `tool-end` | supported | unsupported: not-implemented | unmeasured: has the measuring script run this cell? |
 <!-- sdk-cells:end -->
 
 ## Errors

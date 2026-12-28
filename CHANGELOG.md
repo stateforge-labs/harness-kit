@@ -5,24 +5,6 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 ## Unreleased
 
-### `@stateforge-labs/harness-hooks`
-
-- Fixed: a failed OpenCode tool call (`tool.execute.after` with status `error`) is a `post-tool-failure`, no longer a `post-tool`. Its `ctx.raw.error` is the text of the error, as with Claude Code. A status this version does not know is a `post-tool-failure` too and is reported under `wrong_type`. `result.output` is optional, as OpenCode sends it.
-- Added `Decoded.payload`: what the layers read as `raw` when an adapter has to restate the payload.
-- Changed: with `strict`, a deny of a gate event that has no reason of its own (`{ deny: true }`, `{ deny: {} }`) carries the reason of the strict deny.
-- Changed: `ToolRef` also carries `input`, the arguments of the call, and `server`, the MCP server that owns the tool where the caller knows it (`null` from a decoded payload, which keeps the raw name).
-- Changed: `NeutralEvent.harness` also takes the word of an engine written outside the library.
-- Added the `trusted-proxy` admission mode (`AdmissionMode.TrustedProxy`): no token or `Host` check, the identity (uid, user, groups, locale) comes from configured headers, and a missing or malformed uid header is `401`.
-- Added `ctx.identity` and `ctx.claims` to the middleware context. Claims are the allow-listed `x-hook-<name>` request headers (`claims` option of `createHookHandler`), with validated values.
-- Added `budgetMs` to `createHookHandler` and `handle()`: when the pipeline runs past it, the answer is `{}` (or the deny of a fail-closed pipeline). Worktree events are exempt. `Handled` gains `budgetExhausted`.
-- Added `NeutralReply.ask`: Claude Code `PreToolUse` answers `permissionDecision: "ask"`. Other harnesses ignore it. A deny wins over an ask.
-- Added to the shim: `HOOK_HEADERS_HELPER` runs a command with the contract of Claude Code's MCP `headersHelper`, caches its headers on disk until the token's `exp`, and fails open. `HOOK_SHIM_ENV_HEADERS` sends set env vars as `x-hook-<claim>` headers.
-- **Breaking:** the `Admit` function type now returns `{ refused: Response } | { refused: null; identity? }` instead of `Response | null`.
-- Added `HandleOptions.strict`: a gate event (`pre-tool`, `permission-request`) with no sound answer gets the given deny, also when a layer given no `onFault` of its own fails. `Handled` gains `unanswered` (`UnansweredReason`), which also reports a `Stop` check that broke. Off by default.
-- Added an optional second argument to `Pipeline.run` (`RunOptions`, with a `FaultResolver`).
-- With `strict`, a layer of a gate or `stop` event that answers with something that is no reply object (a forgotten `return`) is a fault. Without `strict` it is still passed over.
-- Added `Pipeline.resolvesFaults`. With `strict`, a pipeline without this mark (an older copy) is not run and counts as `pipeline-failed`.
-
 ### `@stateforge-labs/harness-hooks-server` (private)
 
 - Added fast hooks (G13): the login agent forwards hooks (socket op `hook` on its unix socket, a kept-alive gateway connection; every Claude Code and Codex hook is the compiled command, ADR 0008; a cold first hook may wait up to 1 s for the login), `harness-hooks` is compiled for `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64` (darwin signed ad hoc) and served from the install bundle, and `GET /install/manifest(.txt)` picks the transport per harness and event from the capability matrix. A client on the binary path needs only `sh`, `curl`, `gzip` and a sha256 tool. Hook answers carry `Server-Timing`. The shim stays for other platforms and older harness versions. See `docs/plans/g13-fast-hook-client/`.
@@ -36,8 +18,18 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added the install bundle (`HOOK_INSTALL_DIR`, `GET`/`HEAD /install/<path>`), `scripts/build-install.ts` and `install/install.sh` (install, `--check`, `--refresh`, `--rollback`). The bundle is **not signed**: the gateway's Authentik check covers every download, and the manifest's sha256 and size values catch a corrupt one. A lower `serial` is refused unless `--allow-downgrade`. There is no `manifest.json.sig`, no `allowed_signers`, no `not_after` and no signing job in CI (ADR 0006).
 - Changed: the calls to the policy service forward the person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) and name the service with `x-eng-internal-caller`; hooks-server has no login of its own and sends no `authorization` header and no `x-eng-internal-token`. `HOOK_POLICY_TOKEN` is removed: a set value stops the server at start (exit 2). `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` also stops it. See ADR 0006.
 
+## harness-adapters 0.8.0 - 2026-12-28
+
 ### `@stateforge-labs/harness-adapters`
 
+- Added the event `text-delta` (`block`, `text`): the text of the main agent while the model writes it. The `text` event stays as it is, and the `text-delta` events of a block, joined, are its text. Secrets are cut, also one that is split over two events.
+- Added the event `tool-end` (`id`, `outcome`: `done`, `failed` or `refused`): exactly one for each `tool` event of an agent run, also when the run is cancelled. The type `ToolOutcome` is exported.
+- Added the capability cells `text-delta` and `tool-end`. The Claude and OpenCode agent engines give both; the OpenCode cells are `unmeasured` until the measuring script has run. The command line engines and the Codex agent say `not-implemented`.
+- `agentContract` has two new checks, `text-delta-joins-to-text` and `tool-end-once-per-call`. A subject gives the scenarios `pieces` and `calls`, unless its harness says in its cells that it gives neither.
+- **Breaking (types):** `RunEvent` and `AgentEvent` have two new kinds, so a `switch` that names every kind needs a branch for each or a default. At run time an event of a kind you do not know can be passed over. `Capabilities` has two new required members, which a driver of your own must fill.
+- Changed: `idleTimeoutMs` of an agent run also restarts at each `text-delta`, so a long answer that is still being written no longer counts as idle.
+- The OpenCode agent engine needs Node 24.15 or later, up to 26, for its child. The package itself still runs on Node 22.13 or later.
+- Needs `@stateforge-labs/harness-hooks` 0.5.0.
 - Added to the OpenCode agent engine: `effort`, for the Claude models it was measured with; the declaration names the words. A word a model does not have, or a word for any other model, is refused before any model call.
 - Added to the OpenCode agent engine: `store`, `resume` and `checkpoint`, with `session` events. Only finished messages are stored, without secrets or folders of the run. A store only has to append and keep the order. `agentContract` has a new check, `session-store-append-only`, and every stored entry is checked before a session is taken up again.
 - Added the `./declaration` entry: `harnessDeclarations()`, `declarationOf(word)` and `declarationDigest()`, what each harness with an agent engine can do, as plain data. Loading it loads no maker's package and no engine.
@@ -62,7 +54,27 @@ and the project uses [Semantic Versioning](https://semver.org).
 - A broken hook now refuses the tool. A `PreToolUse` or `PermissionRequest` with no sound answer is denied, or its callback throws under `onFailure: "block"`; a layer given no `onFault` of its own is no longer skipped there. A `refused` event with `source: "hook"` and `reason: "hook-broken"` says so.
 - **Breaking:** added the run failure kind `hook-broken` (`point: "stop"`): a run whose last `Stop` hook check broke no longer ends ok. `SubagentStop` is not covered.
 - A run that asks for hooks and gets none (no Claude hook adapter) ends `unsupported` instead of running without them.
-- Needs the `harness-hooks` release that has `HandleOptions.strict`. A `start.hooks.pipeline` from an older `harness-hooks` is refused with `invalid-config` on `hooks`.
+- A `start.hooks.pipeline` from an older `harness-hooks` is refused with `invalid-config` on `hooks`.
+
+## harness-hooks 0.5.0 - 2026-12-28
+
+### `@stateforge-labs/harness-hooks`
+
+- Fixed: a failed OpenCode tool call (`tool.execute.after` with status `error`) is a `post-tool-failure`, no longer a `post-tool`. Its `ctx.raw.error` is the text of the error, as with Claude Code. A status this version does not know is a `post-tool-failure` too and is reported under `wrong_type`. `result.output` is optional, as OpenCode sends it.
+- Added `Decoded.payload`: what the layers read as `raw` when an adapter has to restate the payload.
+- Changed: with `strict`, a deny of a gate event that has no reason of its own (`{ deny: true }`, `{ deny: {} }`) carries the reason of the strict deny.
+- Changed: `ToolRef` also carries `input`, the arguments of the call, and `server`, the MCP server that owns the tool where the caller knows it (`null` from a decoded payload, which keeps the raw name).
+- Changed: `NeutralEvent.harness` also takes the word of an engine written outside the library.
+- Added the `trusted-proxy` admission mode (`AdmissionMode.TrustedProxy`): no token or `Host` check, the identity (uid, user, groups, locale) comes from configured headers, and a missing or malformed uid header is `401`.
+- Added `ctx.identity` and `ctx.claims` to the middleware context. Claims are the allow-listed `x-hook-<name>` request headers (`claims` option of `createHookHandler`), with validated values.
+- Added `budgetMs` to `createHookHandler` and `handle()`: when the pipeline runs past it, the answer is `{}` (or the deny of a fail-closed pipeline). Worktree events are exempt. `Handled` gains `budgetExhausted`.
+- Added `NeutralReply.ask`: Claude Code `PreToolUse` answers `permissionDecision: "ask"`. Other harnesses ignore it. A deny wins over an ask.
+- Added to the shim: `HOOK_HEADERS_HELPER` runs a command with the contract of Claude Code's MCP `headersHelper`, caches its headers on disk until the token's `exp`, and fails open. `HOOK_SHIM_ENV_HEADERS` sends set env vars as `x-hook-<claim>` headers.
+- **Breaking:** the `Admit` function type now returns `{ refused: Response } | { refused: null; identity? }` instead of `Response | null`.
+- Added `HandleOptions.strict`: a gate event (`pre-tool`, `permission-request`) with no sound answer gets the given deny, also when a layer given no `onFault` of its own fails. `Handled` gains `unanswered` (`UnansweredReason`), which also reports a `Stop` check that broke. Off by default.
+- Added an optional second argument to `Pipeline.run` (`RunOptions`, with a `FaultResolver`).
+- With `strict`, a layer of a gate or `stop` event that answers with something that is no reply object (a forgotten `return`) is a fault. Without `strict` it is still passed over.
+- Added `Pipeline.resolvesFaults`. With `strict`, a pipeline without this mark (an older copy) is not run and counts as `pipeline-failed`.
 
 ## harness-adapters 0.7.0 - 2026-11-23
 

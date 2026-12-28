@@ -39,6 +39,7 @@
   "author": "stateforge-labs",
   "license": "MIT",
   "overrides": {
-    "cross-spawn": "7.1.2"
+    "cross-spawn": "7.1.2",
+    "hono": "4.13.26"
   }
 }
