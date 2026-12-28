@@ -18,6 +18,12 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added the install bundle (`HOOK_INSTALL_DIR`, `GET`/`HEAD /install/<path>`), `scripts/build-install.ts` and `install/install.sh` (install, `--check`, `--refresh`, `--rollback`). The bundle is **not signed**: the gateway's Authentik check covers every download, and the manifest's sha256 and size values catch a corrupt one. A lower `serial` is refused unless `--allow-downgrade`. There is no `manifest.json.sig`, no `allowed_signers`, no `not_after` and no signing job in CI (ADR 0006).
 - Changed: the calls to the policy service forward the person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) and name the service with `x-eng-internal-caller`; hooks-server has no login of its own and sends no `authorization` header and no `x-eng-internal-token`. `HOOK_POLICY_TOKEN` is removed: a set value stops the server at start (exit 2). `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` also stops it. See ADR 0006.
 
+## harness-adapters 0.8.1 - 2026-12-28
+
+### `@stateforge-labs/harness-adapters`
+
+- Changed: Claude Agent SDK 0.3.358 and MCP SDK 1.32.3. The Claude SDK peer and the development pins move to the newest release of each.
+
 ## harness-adapters 0.8.0 - 2026-12-28
 
 ### `@stateforge-labs/harness-adapters`

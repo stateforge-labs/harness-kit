@@ -22,7 +22,7 @@ const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as 
 
 const CLAUDE = {
   version: 1,
-  harness: { word: "claude-agent-sdk", also: ["claude"], program: "0.3.345" },
+  harness: { word: "claude-agent-sdk", also: ["claude"], program: "0.3.358" },
   options: { effort: ["low", "medium", "high", "xhigh", "max"], max_turns: true, output_schema: true, resume: true, max_budget: true },
   harness_options: {
     $schema: "https://json-schema.org/draft/2020-12/schema",

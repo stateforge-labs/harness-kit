@@ -1,1 +1,1 @@
-export const CLAUDE_SDK_VERSION = "0.3.345";
+export const CLAUDE_SDK_VERSION = "0.3.358";

@@ -8,8 +8,8 @@
 # (tools/ci-claude-program.test.ts compares the version). CLAUDE_PROGRAM_REGISTRY names another registry, which the test uses.
 set -euo pipefail
 
-version=0.3.345
-sha512=FWVNBftMT4ffiMJM5EcpUV/h/Z0bCEwr+1+cZqlqwFbwIwSJ0eA28GaA+bjXq4HEGlKdP/r1Wwru6nJmN5B5SQ==
+version=0.3.358
+sha512=bZfCx2UTYBeCTNt/gPRSK+GnlHvqzbtgl0JYMsrWOh5cV71doO4Gg/cC4Qzf3cv+Jzj7Hjg5H4IG/3juMfnGXA==
 package=claude-agent-sdk-linux-x64
 registry=${CLAUDE_PROGRAM_REGISTRY:-https://registry.npmjs.org}
 

@@ -18,8 +18,8 @@ The Claude engine of the agent facet needs `@anthropic-ai/claude-agent-sdk`, an 
 install. Add it, at exactly the version the engine is written against, only if you start agent runs:
 
 ```sh
-bun add --exact @anthropic-ai/claude-agent-sdk@0.3.345
-npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.345
+bun add --exact @anthropic-ai/claude-agent-sdk@0.3.358
+npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.358
 ```
 
 Node 22.13 or later, or Bun. The package uses no Bun API in its shipped code.
@@ -103,7 +103,7 @@ returns `plan(...)`, to see the invocation without running it, and `stream(...)`
 
 `runtime.agent(word, options)` returns an `Agent` whose `start(...)` runs the harness through its vendor SDK and returns a run: a stream of
 events and a `settled` result that never rejects. This release has the Claude Agent SDK engine (`@anthropic-ai/claude-agent-sdk` at
-exactly 0.3.345, an optional peer dependency you add yourself, see Install). The SDK is loaded by a dynamic import at the first run, so
+exactly 0.3.358, an optional peer dependency you add yourself, see Install). The SDK is loaded by a dynamic import at the first run, so
 importing the package never loads it; a run without it ends `unavailable` with a message that names the package and the version to add.
 A CLI agent run is refused as
 `unsupported` before anything starts. An engine for OpenCode 2.5.1 comes from `@stateforge-labs/harness-adapters/opencode/agent` and is passed

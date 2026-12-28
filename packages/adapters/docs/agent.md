@@ -4,9 +4,9 @@
 events and one settled result. An agent run goes through the vendor SDK engine of the harness. The CLI engine is never used for an agent run:
 an options object that asks for it (`engine: "cli"`, which the type does not allow) returns `unsupported` with `why: "agent-runs-use-the-sdk-engine"` before anything starts.
 
-The built-in SDK engine is Claude's; the one for [OpenCode](#opencode) is injected. Claude runs through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.345. The SDK is an optional peer
+The built-in SDK engine is Claude's; the one for [OpenCode](#opencode) is injected. Claude runs through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.358. The SDK is an optional peer
 dependency: the package does not install it, so a consumer that starts agent runs adds it with
-`bun add --exact @anthropic-ai/claude-agent-sdk@0.3.345` or `npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.345`. The package
+`bun add --exact @anthropic-ai/claude-agent-sdk@0.3.358` or `npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.358`. The package
 loads it with a dynamic import inside the first `start`, so importing the package, or using the one-shot `headless` facet, never loads it.
 When it cannot be loaded, the run ends `unavailable` with reason `spawn-failed` and a message that names the package and the version to
 add. For any other
