@@ -78,6 +78,10 @@ function assistant(content: readonly unknown[], stop: string | null, usage: Usag
   };
 }
 
+function streamEvent(event: Over, over: Over): Record<string, unknown> {
+  return { type: FakeSdkMessage.StreamEvent, event, parent_tool_use_id: null, session_id: FakeSdkDefaults.SessionId, uuid: FakeSdkDefaults.Uuid, ...over };
+}
+
 function resultBase(subtype: string, isError: boolean, over: Over): Record<string, unknown> {
   return {
     type: FakeSdkMessage.Result,
@@ -130,6 +134,12 @@ export const claudeMessages = {
       timestamp: FakeSdkDefaults.Timestamp,
       ...over,
     };
+  },
+  textBlockStart(over: Over = {}): Record<string, unknown> {
+    return streamEvent({ type: FakeSdkMessage.BlockStart, index: 0, content_block: { type: FakeSdkMessage.Text, text: "" } }, over);
+  },
+  textDelta(text: string, over: Over = {}): Record<string, unknown> {
+    return streamEvent({ type: FakeSdkMessage.BlockDelta, index: 0, delta: { type: FakeSdkMessage.TextDelta, text } }, over);
   },
   resultSuccess(text: string = FakeSdkDefaults.Text, over: Over = {}): Record<string, unknown> {
     return resultBase(FakeSdkMessage.Success, false, {

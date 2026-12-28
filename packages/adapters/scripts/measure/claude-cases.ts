@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentStart } from "../../src/agent/types.ts";
 import { fakeTranscriptStore, messagesTextStream, messagesToolUseStream } from "../../src/testing/index.ts";
 import { COUNT_TOOL, countingMcpServer } from "../../test/agent/integration/counting-mcp-server.ts";
+import { joinedPieces, liveScript, outcomesOf } from "../../test/agent/integration/live-text-script.ts";
 import { numbered, recordingMessagesApi, type RecordedRequest } from "../../test/agent/integration/recording-messages-api.ts";
 import { COUNT_ONCE, inWorld, KEY, makeWorld, optionsFor, runAgent, runUnguarded, type World } from "./claude-world.ts";
 
@@ -245,6 +246,23 @@ const sessionStart: Case = () =>
     return { ran: run.result.ok, "the context of the session start reaches the first request": carries(run.requests[0], CANARY) };
   });
 
+const textDelta: Case = () =>
+  inWorld(async (world) => {
+    const live = liveScript(KEY);
+    const api = await recordingMessagesApi([live.script]);
+    const run = await runAgent(optionsFor(world, api.baseUrl), COUNT_ONCE, live.saw);
+    await api.close();
+    const whole = run.events.findIndex((event) => event.kind === "text" && event.text === live.text);
+    const first = run.events.findIndex((event) => event.kind === "text-delta");
+    return { ran: run.result.ok, "a piece comes while the model still writes": first >= 0 && first < whole, "the pieces joined are the text": joinedPieces(run.events) === live.text, "a secret split over two pieces is cut": !JSON.stringify(run.events).includes(KEY) };
+  });
+
+const toolEnd: Case = async () => {
+  const good = await inWorld((world) => counted(world));
+  const bad = await inWorld((world) => scripted(world, [UNKNOWN_CALL, DONE]));
+  return { ran: good.result.ok && bad.result.ok, "a call that ran ends as done": isDeepStrictEqual(outcomesOf(good.events), ["done"]) && good.calls === 1, "a call that could not run does not (control)": isDeepStrictEqual(outcomesOf(bad.events), ["refused"]) };
+};
+
 export const CLAUDE_CASES: Readonly<Record<string, Case>> = {
   "builtin-tools-off": builtinToolsOff,
   "mcp-none": mcpNone,
@@ -260,6 +278,8 @@ export const CLAUDE_CASES: Readonly<Record<string, Case>> = {
   "session-store": sessionStore,
   ephemeral,
   "max-budget": maxBudget,
+  "text-delta": textDelta,
+  "tool-end": toolEnd,
   "pre-tool": preTool,
   "post-tool": postTool,
   "prompt-submit": promptSubmit,

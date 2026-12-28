@@ -68,12 +68,17 @@ function messageEnd(stop: string, usage: ScriptedUsage | undefined): readonly un
   ];
 }
 
-/** The Messages API stream events of one assistant message that says `text` and ends the turn. */
-export function messagesTextStream(text: string, usage?: ScriptedUsage, model: string = MessagesApi.DefaultModel): readonly unknown[] {
+function textDelta(text: string): unknown {
+  return { type: MessagesApi.BlockDelta, index: 0, delta: { type: MessagesApi.TextDelta, text } };
+}
+
+/** The Messages API stream events of one assistant message that says `text` and ends the turn. A list is one text in these pieces. */
+export function messagesTextStream(text: string | readonly string[], usage?: ScriptedUsage, model: string = MessagesApi.DefaultModel): readonly unknown[] {
+  const pieces = typeof text === "string" ? [text] : text;
   return [
     messageStart(model, usage),
     { type: MessagesApi.BlockStart, index: 0, content_block: { type: MessagesApi.TextBlock, text: "" } },
-    { type: MessagesApi.BlockDelta, index: 0, delta: { type: MessagesApi.TextDelta, text } },
+    ...pieces.map(textDelta),
     ...messageEnd(MessagesApi.EndTurn, usage),
   ];
 }

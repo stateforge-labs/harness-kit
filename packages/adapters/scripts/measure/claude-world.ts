@@ -69,13 +69,16 @@ function openDriver() {
   return { ...driver, capabilities, hooks: driver.hooks === undefined ? undefined : Object.fromEntries(Object.keys(driver.hooks).map((point) => [point, supported])) } as typeof driver;
 }
 
-export async function runAgent(options: AgentOptions, start: AgentStart) {
+export async function runAgent(options: AgentOptions, start: AgentStart, saw: (event: AgentEvent) => void = () => {}) {
   await using runtime = createRuntime({ drivers: { ...builtinDrivers(), claude: openDriver() } });
   const agent = runtime.agent("claude", options);
   if (!agent.ok) throw new Error(agent.failure.message);
   const started = agent.value.start(start);
   const events: AgentEvent[] = [];
-  for await (const event of started.events) events.push(event);
+  for await (const event of started.events) {
+    events.push(event);
+    saw(event);
+  }
   const result = await started.settled;
   if (!result.ok) return { events, result, output: null, failure: result.failure };
   return { events, result, output: result.value, failure: null };

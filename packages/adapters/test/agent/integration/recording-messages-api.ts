@@ -1,5 +1,5 @@
 // A stand-in model on 127.0.0.1 that keeps what each model request carried.
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 export interface RecordedRequest {
@@ -20,7 +20,20 @@ export function numbered(n: number, stream: readonly unknown[]): readonly unknow
   return JSON.parse(JSON.stringify(stream).replaceAll(ID_SUFFIX, `${n}${ID_SUFFIX}`)) as readonly unknown[];
 }
 
-/** Answers model request number n with `scripts[n]`, and with the last script after that. `asked` runs while a request waits for its answer. */
+/** A wait in a script: what comes after it is not sent before it settles. */
+export type Wait = () => Promise<void>;
+
+const isWait = (part: unknown): part is Wait => typeof part === "function";
+
+async function play(res: ServerResponse, script: readonly unknown[]): Promise<void> {
+  for (const part of script) {
+    if (isWait(part)) await part();
+    else res.write(frame(part));
+  }
+  res.end();
+}
+
+/** Answers model request number n with `scripts[n]`, and with the last script after that. A function in a script is a wait. `asked` runs while a request waits for its answer. */
 export async function recordingMessagesApi(scripts: readonly (readonly unknown[])[], asked: () => Promise<void> = () => Promise.resolve()) {
   const requests: RecordedRequest[] = [];
   const server = createServer((req, res) => {
@@ -37,7 +50,7 @@ export async function recordingMessagesApi(scripts: readonly (readonly unknown[]
       await asked();
       const script = scripts[Math.min(requests.length, scripts.length) - 1] ?? [];
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(script.map(frame).join(""));
+      await play(res, script);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

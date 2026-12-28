@@ -68,6 +68,7 @@ export interface Setup {
   readonly baseUrl?: string;
   readonly start?: Partial<AgentStart>;
   readonly during?: (cwd: string) => Promise<void>;
+  readonly saw?: (event: AgentEvent) => void;
 }
 
 export interface Seen {
@@ -97,7 +98,10 @@ export async function run(setup: Setup = {}): Promise<Seen> {
   if (!agent.ok) throw new Error(agent.failure.message);
   const started = agent.value.start({ instructions: INSTRUCTIONS, prompt: PROMPT, model: "claude-sonnet-4-6", maxTurns: 4, ...setup.start });
   const events: AgentEvent[] = [];
-  for await (const event of started.events) events.push(event);
+  for await (const event of started.events) {
+    events.push(event);
+    setup.saw?.(event);
+  }
   const result = await started.settled;
   const seen = { ok: result.ok, output: result.ok ? result.value.output : null, failure: result.ok ? null : result.failure.kind, events, requests: api.requests, calls: server.calls(), asked: server.methods.length };
   await runtime.close();

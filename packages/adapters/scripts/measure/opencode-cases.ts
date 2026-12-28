@@ -10,6 +10,7 @@ import { CapabilityName } from "../../src/core/capability.ts";
 import type { Effort } from "../../src/core/run.ts";
 import { EFFORT_BY_MODEL } from "../../src/opencode/engines/sdk/effort.ts";
 import { fakeTranscriptStore, messagesTextStream, messagesToolUseStream, type FakeTranscriptStore } from "../../src/testing/index.ts";
+import { joinedPieces, liveScript, outcomesOf } from "../../test/agent/integration/live-text-script.ts";
 import { recordingMessagesApi, type RecordedRequest } from "../../test/agent/integration/recording-messages-api.ts";
 import { CANARY, filesWith, GIVEN, INSTRUCTIONS, KEY, makeWorld, PROMPT, run, TOOL, type Seen } from "./opencode-world.ts";
 
@@ -335,6 +336,29 @@ async function stop(): Promise<Checks> {
   };
 }
 
+async function textDelta(): Promise<Checks> {
+  const live = liveScript(KEY);
+  const ran = await run({ scripts: [live.script], saw: live.saw });
+  const whole = ran.events.findIndex((event) => event.kind === "text" && event.text === live.text);
+  const first = ran.events.findIndex((event) => event.kind === "text-delta");
+  return {
+    ran: ran.ok,
+    "a piece comes while the model still writes": first >= 0 && first < whole,
+    "the pieces joined are the text": joinedPieces(ran.events) === live.text,
+    "a secret split over two pieces is cut": !JSON.stringify(ran.events).includes(KEY),
+  };
+}
+
+async function toolEnd(): Promise<Checks> {
+  const good = await run({ scripts: COUNT_ONCE });
+  const denied = await hooked(hearing(Kind.PreTool, { deny: { reason: PLANTED } }));
+  return {
+    ran: good.ok && denied.ok,
+    "a call that ran ends as done": isDeepStrictEqual(outcomesOf(good.events), ["done"]) && good.calls === 1,
+    "a denied call ends as refused (control)": isDeepStrictEqual(outcomesOf(denied.events), ["refused"]) && denied.calls === 0,
+  };
+}
+
 export const OPENCODE_CASES: Readonly<Record<string, Case>> = {
   [CapabilityName.BuiltinToolsOff]: builtinToolsOff,
   [CapabilityName.McpNone]: mcpNone,
@@ -350,6 +374,8 @@ export const OPENCODE_CASES: Readonly<Record<string, Case>> = {
   [CapabilityName.ResumeCheckpoint]: resumeCheckpoint,
   [CapabilityName.Effort]: effort,
   [CapabilityName.UnknownToolDetection]: unknownToolDetection,
+  [CapabilityName.TextDelta]: textDelta,
+  [CapabilityName.ToolEnd]: toolEnd,
   [HookPoint.PreTool]: preTool,
   [HookPoint.PostTool]: postTool,
   [HookPoint.PromptSubmit]: () => opening(Kind.PromptSubmit),

@@ -1,3 +1,4 @@
+import { liveEvents } from "../../../../src/agent/live.ts";
 import { AgentWhy } from "../../../../src/agent/constants.ts";
 import type { AgentEngineImpl, AgentEngineRun, AgentRunInput } from "../../../../src/agent/engine.ts";
 import type { Agent, AgentEvent, AgentOptions, AgentOutput, AgentRun, AgentStart } from "../../../../src/agent/types.ts";
@@ -27,7 +28,9 @@ export type Defect =
   | "recovers-without-prompt"
   | "no-recovered-event"
   | "never-recovers"
-  | "loses-stored-session";
+  | "loses-stored-session"
+  | "splits-secret"
+  | "no-tool-end";
 
 function newBuffer() {
   const items: AgentEvent[] = [];
@@ -96,6 +99,8 @@ function begin(engine: AgentEngineImpl<string>, options: AgentOptions, start: Ag
   const secrets = [reveal(options.credential.key), ...Object.values(options.env.set).filter(isSecret).map(reveal)];
   const redact = redactor(secrets);
   const scrubbed = <T>(value: T): T => (defects.has("no-redaction") ? value : (redactValue(value, redact) as T));
+  const shown = liveEvents({ secrets: defects.has("splits-secret") ? [] : secrets, redact, endsCalls: true });
+  const show = (events: readonly AgentEvent[]): void => events.filter((event) => event.kind !== "tool-end" || !defects.has("no-tool-end")).forEach((event) => buffer.push(scrubbed(event)));
   const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
   const work = async (): Promise<Result<AgentOutput, RunFailure>> => {
@@ -106,7 +111,7 @@ function begin(engine: AgentEngineImpl<string>, options: AgentOptions, start: Ag
       const pump = (async () => {
         for await (const event of live.events) {
           if (event.kind === "started" && defects.has("no-started")) continue;
-          buffer.push(scrubbed(event));
+          show(shown.take(event));
         }
       })();
       const lost = defects.has("loses-stored-session") && attempt.resume !== undefined && attempt.store !== undefined;
@@ -132,6 +137,7 @@ function begin(engine: AgentEngineImpl<string>, options: AgentOptions, start: Ag
 
   const settledOut = (async (): Promise<Result<AgentOutput, RunFailure>> => {
     const result = scrubbed(await work());
+    show(shown.end());
     if (defects.has("settled-before-terminal")) {
       setTimeout(() => {
         buffer.push({ kind: "finished", result, tree: "gone" });

@@ -17,7 +17,7 @@ describe("agentContract on a faithful facet over the fake engine", () => {
   test("a subject with only runtime, options and id fails the checks that need wiring and says what to supply", async () => {
     const checks = await agentContract(subjectOf({ bare: true }));
     const byName = new Map(checks.map((check) => [check.name, check]));
-    for (const name of [AgentContractCheck.CancelCancelled, AgentContractCheck.DenyRefused, AgentContractCheck.NoSecretLeak, AgentContractCheck.ResumeMissRecovered, AgentContractCheck.ResumeMissRefused]) {
+    for (const name of [AgentContractCheck.CancelCancelled, AgentContractCheck.DenyRefused, AgentContractCheck.NoSecretLeak, AgentContractCheck.ResumeMissRecovered, AgentContractCheck.ResumeMissRefused, AgentContractCheck.TextDelta, AgentContractCheck.ToolEnd]) {
       expect(byName.get(name)?.ok).toBe(false);
       expect(byName.get(name)?.detail).toContain("supplies no scenario");
     }
@@ -46,6 +46,8 @@ const DEFECTS: readonly (readonly [Defect, string[]])[] = [
   ["no-recovered-event", [AgentContractCheck.ResumeMissRecovered]],
   ["never-recovers", [AgentContractCheck.ResumeMissRecovered]],
   ["loses-stored-session", [AgentContractCheck.SessionStoreAppendOnly]],
+  ["splits-secret", [AgentContractCheck.TextDelta]],
+  ["no-tool-end", [AgentContractCheck.ToolEnd]],
 ];
 
 describe("each check fails when its rule is broken by the facet", () => {

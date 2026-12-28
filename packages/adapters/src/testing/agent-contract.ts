@@ -2,7 +2,7 @@ import { Kind, Pipeline, type Middleware, type NeutralKind } from "@stateforge-l
 import type { AgentEngineImpl, AgentRunInput } from "../agent/engine.ts";
 import { AgentWhy, HOOK_BROKEN, HookPoint } from "../agent/constants.ts";
 import type { Agent, AgentEvent, AgentOptions, AgentOutput, AgentRun, AgentStart } from "../agent/types.ts";
-import { ENGINE_CAPABILITY, SupportState } from "../core/capability.ts";
+import { CapabilityName, ENGINE_CAPABILITY, isUsable, SupportState, type AgentCell, type Support } from "../core/capability.ts";
 import { statedBrokenHooks, type BrokenHooks } from "../core/declared.ts";
 import type { RunFailure } from "../core/failure.ts";
 import { REDACTED } from "../core/redact.ts";
@@ -14,6 +14,7 @@ import { appendOnlyTranscriptStore } from "./fake-transcript-store.ts";
 import { captureThrow } from "../driver/execute.ts";
 import type { DriverFacts } from "../driver/port.ts";
 import type { EnvSource } from "../env.ts";
+import { outcomeProblems, pieceProblems, SPLIT_SECRET_PIECES, splitSecretProblems, toolEndProblems } from "./live-contract.ts";
 import {
   AgentContractCheck,
   AgentContractText,
@@ -63,7 +64,12 @@ export interface AgentContractEcho {
   readonly inputs?: () => readonly AgentRunInput[];
 }
 
-/** What the agent contract runs against. `runtime`, `options` and `id` are enough for the plain checks; the rest wires the checks that must see the engine or make it behave in one specific way. A check whose wiring is missing fails and says what to supply. */
+/** A scenario whose engine writes one block of text in the pieces `runtime` is given and then gives the whole text. */
+export interface AgentContractPieces {
+  readonly runtime: (pieces: readonly string[]) => AgentRuntime;
+}
+
+/** What the agent contract runs against. `runtime`, `options` and `id` are enough for the plain checks; the rest wires the checks that must see the engine or make it behave in one specific way. A check whose wiring is missing fails and says what to supply. `pieces` is needed unless the harness says it gives no `text-delta`; `calls`, a run of two tool calls of which the first goes well and the second fails, unless it says it gives no `tool-end`. */
 export interface AgentContractSubject {
   readonly runtime: (source?: EnvSource) => AgentRuntime;
   readonly options: AgentOptions;
@@ -76,6 +82,8 @@ export interface AgentContractSubject {
   readonly broken?: AgentContractBroken;
   readonly resumeMiss?: AgentContractScenario;
   readonly echo?: AgentContractEcho;
+  readonly pieces?: AgentContractPieces;
+  readonly calls?: AgentContractScenario;
   readonly deadlineMs?: number;
 }
 
@@ -333,6 +341,8 @@ interface Wiring {
   readonly recovered: Lookup | null;
   readonly refused: Lookup | null;
   readonly echo: Lookup | null;
+  readonly pieces: Lookup | null;
+  readonly calls: Lookup | null;
 }
 
 function wire(subject: AgentContractSubject): Wiring {
@@ -361,11 +371,13 @@ function wire(subject: AgentContractSubject): Wiring {
     recovered: scenario("resume-recovered", subject.resumeMiss, resume(ContractSubject.RecoveryPrompt)),
     refused: scenario("resume-refused", subject.resumeMiss, resume(undefined)),
     echo: subject.echo === undefined ? null : make("echo", () => (subject.echo as AgentContractEcho).runtime(ECHO_VALUES), subject.echo.inputs, secrets, baseStart()),
+    pieces: subject.pieces === undefined ? null : make("pieces", () => (subject.pieces as AgentContractPieces).runtime(SPLIT_SECRET_PIECES), undefined, secrets, baseStart()),
+    calls: scenario("calls", subject.calls, baseStart()),
   };
 }
 
 async function everyRun(wiring: Wiring): Promise<readonly Observed[]> {
-  const lookups = [wiring.base, ...wiring.badTurns, wiring.cli, wiring.cancel, wiring.deny, wiring.brokenCall, wiring.brokenStop, wiring.recovered, wiring.refused, wiring.echo].filter((found): found is Lookup => found !== null);
+  const lookups = [wiring.base, ...wiring.badTurns, wiring.cli, wiring.cancel, wiring.deny, wiring.brokenCall, wiring.brokenStop, wiring.recovered, wiring.refused, wiring.echo, wiring.pieces, wiring.calls].filter((found): found is Lookup => found !== null);
   const out: Observed[] = [];
   for (const lookup of lookups) {
     out.push(await lookup());
@@ -728,6 +740,33 @@ function unrecoveredProblems(observed: Observed): readonly string[] {
   return out;
 }
 
+function supportOf({ subject, secrets }: Wiring, name: AgentCell): Support | undefined {
+  const made = captureThrow(() => subject.runtime().agent(subject.id, secrets));
+  return made.ok && made.value.ok ? made.value.value.capabilities[name] : undefined;
+}
+
+function goesWithout(wiring: Wiring, name: AgentCell): boolean {
+  const support = supportOf(wiring, name);
+  return support !== undefined && !isUsable(support);
+}
+
+async function textDeltaProblems(wiring: Wiring, runs: readonly Observed[]): Promise<readonly string[]> {
+  const joined = runs.flatMap((observed) => pieceProblems(observed.events));
+  if (wiring.pieces === null && goesWithout(wiring, CapabilityName.TextDelta)) {
+    return joined;
+  }
+  return [...joined, ...(await scenarioProblems(wiring.pieces, "pieces", (observed) => splitSecretProblems(observed.events)))];
+}
+
+async function callEndProblems(wiring: Wiring, runs: readonly Observed[]): Promise<readonly string[]> {
+  const endsCalls = supportOf(wiring, CapabilityName.ToolEnd)?.state !== SupportState.Unsupported;
+  const ends = runs.flatMap((observed) => toolEndProblems(observed.events, endsCalls));
+  if (wiring.calls === null && goesWithout(wiring, CapabilityName.ToolEnd)) {
+    return ends;
+  }
+  return [...ends, ...(await scenarioProblems(wiring.calls, "calls", (observed) => outcomeProblems(observed.events)))];
+}
+
 function declaresNoHooks({ subject, secrets }: Wiring): boolean {
   const made = captureThrow(() => subject.runtime().agent(subject.id, secrets));
   if (!made.ok || !made.value.ok) {
@@ -783,7 +822,7 @@ async function judged(name: AgentContractCheck, work: () => Promise<readonly str
   return { name, ok: problems.length === 0, detail: problems.length === 0 ? AgentContractText.Pass : problems.join(AgentContractText.Separator) };
 }
 
-/** The checks every agent engine must pass, run through `subject.runtime()`: exactly one terminal event and it is last; `settled` never rejects and equals the terminal result; cancel ends as cancelled; `maxTurns` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a session written to a store that only appends is taken up again, whole and at a checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
+/** The checks every agent engine must pass, run through `subject.runtime()`: exactly one terminal event and it is last; `settled` never rejects and equals the terminal result; cancel ends as cancelled; `maxTurns` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a session written to a store that only appends is taken up again, whole and at a checkpoint; a resume miss recovers only with a recovery prompt; the pieces of a text, joined, are the text, with a secret split over two of them cut out; every tool call has exactly one end, also in a cancelled run. The same suite runs against the fake engine and against a real one. */
 export async function agentContract(subject: AgentContractSubject): Promise<readonly ContractCheck[]> {
   const wiring = wire(subject);
   const runs = (): Promise<readonly Observed[]> => everyRun(wiring);
@@ -831,5 +870,7 @@ export async function agentContract(subject: AgentContractSubject): Promise<read
   checks.push(await judged(AgentContractCheck.SessionStoreAppendOnly, () => appendOnlyProblems(wiring)));
   checks.push(await judged(AgentContractCheck.ResumeMissRecovered, () => scenarioProblems(wiring.recovered, "resumeMiss", recoveredProblems)));
   checks.push(await judged(AgentContractCheck.ResumeMissRefused, () => scenarioProblems(wiring.refused, "resumeMiss", unrecoveredProblems)));
+  checks.push(await judged(AgentContractCheck.TextDelta, async () => textDeltaProblems(wiring, await runs())));
+  checks.push(await judged(AgentContractCheck.ToolEnd, async () => callEndProblems(wiring, await runs())));
   return checks;
 }

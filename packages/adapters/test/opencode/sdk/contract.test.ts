@@ -11,7 +11,7 @@ import { createRuntime } from "../../../src/runtime/index.ts";
 import { agentContract, AgentContractCheck, fakeFs, type AgentContractSubject, type AgentRuntime } from "../../../src/testing/index.ts";
 import { fakeChild, type FakeChild } from "./fake-child.ts";
 import { modelChild, type Turn } from "./model-child.ts";
-import { countingTools, TOOL, type CountingTools } from "./run-input.ts";
+import { countingTools, FAILS, failingTools, TOOL, type CountingTools } from "./run-input.ts";
 
 const OPTIONS: AgentOptions = {
   credential: { mode: "api-key", key: secret("sk-placeholder"), baseUrl: "http://127.0.0.1:1" },
@@ -30,13 +30,13 @@ interface Scene {
 }
 
 /** One kind of run: a runtime of its own for each run, over a fresh child, with what the engine got written down. */
-function scene(child: () => FakeChild, added: Partial<AgentStart> = {}): Scene {
+function scene(child: () => FakeChild, added: Partial<AgentStart> = {}, toolsOf: () => CountingTools = countingTools): Scene {
   let starts: AgentRunInput[] = [];
-  let tools: CountingTools = countingTools();
+  let tools: CountingTools = toolsOf();
   return {
     runtime(source) {
       starts = [];
-      tools = countingTools();
+      tools = toolsOf();
       const engine = openCodeSdkEngine({ launch: child().launch, tools: tools.open });
       const recording: AgentEngineImpl<"opencode"> = {
         ...engine,
@@ -105,6 +105,8 @@ function subject(): AgentContractSubject {
       },
       inputs: echo.inputs,
     },
+    pieces: { runtime: (pieces) => scene(() => modelChild([{ pieces }])).runtime() },
+    calls: { runtime: scene(() => modelChild([CALL, [{ name: TOOL, input: FAILS }], "done"]), {}, failingTools).runtime },
   };
 }
 

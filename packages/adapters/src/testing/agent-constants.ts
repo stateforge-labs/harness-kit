@@ -19,6 +19,10 @@ export const FakeSdkMessage = {
   Text: "text",
   ToolUse: "tool_use",
   ToolResult: "tool_result",
+  StreamEvent: "stream_event",
+  BlockStart: "content_block_start",
+  BlockDelta: "content_block_delta",
+  TextDelta: "text_delta",
   Success: "success",
   ErrorMaxTurns: "error_max_turns",
   MaxTurnsTerminal: "max_turns",
@@ -129,6 +133,8 @@ export const AgentContractCheck = {
   SessionStoreAppendOnly: "session-store-append-only",
   ResumeMissRecovered: "resume-miss-with-recovery-prompt",
   ResumeMissRefused: "resume-miss-without-recovery-prompt",
+  TextDelta: "text-delta-joins-to-text",
+  ToolEnd: "tool-end-once-per-call",
 } as const;
 export type AgentContractCheck = (typeof AgentContractCheck)[keyof typeof AgentContractCheck];
 
@@ -193,6 +199,14 @@ export const AgentContractText = {
   FreshResume: "the fresh run still carries the resume",
   RecoveryFailed: "the recovered run did not end ok",
   WrongSessionId: "session-not-found names another session",
+  BlockFalls: "the block number of a text-delta falls",
+  PiecesDiffer: "the text-delta events of a block, joined, are not its text event",
+  TooFewPieces: "a text written in pieces came in fewer than two text-delta events: ",
+  SplitSecret: "a secret split over two pieces was not replaced by the redaction marker",
+  EndWithoutStart: "a tool-end event has no open tool event before it",
+  StartWithoutEnd: "a tool event has no tool-end event before the run finished",
+  RefusedEndsElse: "a refused tool call did not end as refused",
+  WrongOutcomes: "one call that goes well and one that fails did not end as done and failed, got ",
   NoEchoText: "the echo run produced no text event holding the redaction marker: the subject did not echo the secrets, or the marker is missing",
   NoEchoTool: "the echo run produced no tool event holding the redaction marker: the subject did not echo the secrets, or the marker is missing",
 } as const;
@@ -212,6 +226,8 @@ export const ContractSubject = {
   PoisonValue: "contract-ambient-value-5d2e",
   MinDescribeValueLength: 6,
 } as const;
+
+export const LiveContract = { Before: "the key is ", After: " and no more", FewestPieces: 2 } as const;
 
 export const BAD_MAX_TURNS: readonly (number | undefined)[] = [undefined, 0, -1, 1.5];
 

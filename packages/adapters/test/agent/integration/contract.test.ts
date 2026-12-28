@@ -11,7 +11,7 @@ import { secret } from "../../../src/core/secret.ts";
 import { createRuntime } from "../../../src/runtime/index.ts";
 import { agentContract, AgentContractCheck, claudeMessages, fakeAgentEngine, fakeClaudeQuery, fakeFs, fakeHarness, type AgentContractSubject, type AgentRuntime, type FakeClaudeMessages, type FakeHarness, type FakeHarnessBehaviour, type FakeClaudeQueryBehaviour, type FakeClaudeQueryCall } from "../../../src/testing/index.ts";
 import { fixture } from "../hooks/support.ts";
-import { brokenCallEvents, DENIED_TOOL, denyEvents, echoEvents, normalEvents } from "../../testing/agent/support/subjects.ts";
+import { brokenCallEvents, callEvents, DENIED_TOOL, denyEvents, echoEvents, normalEvents, pieceEvents } from "../../testing/agent/support/subjects.ts";
 import { fail } from "../../../src/core/result.ts";
 import type { EnvSource } from "../../../src/env.ts";
 
@@ -77,6 +77,29 @@ function echoMessages(values: readonly string[]): readonly unknown[] {
     claudeMessages.init(),
     withId(claudeMessages.assistantText(`the key is ${values.join(" and ")}`, { input: 2, output: 4 }), "msg-1", "00000000-0000-4000-8000-0000000000b1"),
     withId(claudeMessages.assistantToolUse("Read", { file_path: `/w/${values.join("-")}` }, { input: 3, output: 5 }), "msg-2", "00000000-0000-4000-8000-0000000000b2"),
+    claudeMessages.resultSuccess("done"),
+  ];
+}
+
+function pieceMessages(pieces: readonly string[]): readonly unknown[] {
+  return [claudeMessages.init(), claudeMessages.textBlockStart(), ...pieces.map((piece) => claudeMessages.textDelta(piece)), claudeMessages.assistantText(pieces.join("")), claudeMessages.resultSuccess("done")];
+}
+
+function readCall(toolId: string, messageId: string, uuid: string): Record<string, unknown> {
+  const row = claudeMessages.assistantToolUse("Read");
+  const content = [{ type: "tool_use", id: toolId, name: "Read", input: { file_path: `/w/${toolId}` } }];
+  return { ...row, uuid, message: { ...(row["message"] as Record<string, unknown>), id: messageId, content } };
+}
+
+const FAILED_RESULT = { type: "tool_result", tool_use_id: "toolu-bad", content: "no such file", is_error: true };
+
+function callMessages(): readonly unknown[] {
+  return [
+    claudeMessages.init(),
+    readCall("toolu-good", "msg-1", "00000000-0000-4000-8000-0000000000c1"),
+    claudeMessages.toolResult("toolu-good", "read"),
+    readCall("toolu-bad", "msg-2", "00000000-0000-4000-8000-0000000000c2"),
+    { ...claudeMessages.toolResult("toolu-bad", ""), message: { role: "user", content: [FAILED_RESULT] } },
     claudeMessages.resultSuccess("done"),
   ];
 }
@@ -156,6 +179,8 @@ function claudeSubject(): AgentContractSubject {
       },
       inputs: () => echo.starts,
     },
+    pieces: { runtime: (pieces) => runtimeOf(seam(pieceMessages(pieces))) },
+    calls: { runtime: () => runtimeOf(seam(callMessages())) },
   };
 }
 
@@ -255,6 +280,8 @@ describe("the exported contract suite against the real facet", () => {
         },
         inputs: () => echoEngine.starts,
       },
+      pieces: { runtime: (pieces) => runtimeOf(fakeAgentEngine("claude", [{ events: pieceEvents(pieces) }])) },
+      calls: { runtime: through(() => [{ events: callEvents() }]) },
     };
     const checks = await agentContract(subject);
     expect(checks.filter((check) => !check.ok)).toEqual([]);

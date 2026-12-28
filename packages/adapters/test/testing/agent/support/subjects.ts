@@ -59,6 +59,26 @@ export function echoEvents(values: readonly string[]): AgentEvent[] {
   ];
 }
 
+/** One block of text in these pieces, and then the whole text. */
+export function pieceEvents(pieces: readonly string[]): AgentEvent[] {
+  const deltas = pieces.map((text): AgentEvent => ({ kind: "text-delta", block: 1, text }));
+  return [{ kind: "started", engine: "sdk" }, { kind: "session", id: SESSION, checkpoint: "checkpoint-1" }, { kind: "turn", n: 1 }, ...deltas, { kind: "text", text: pieces.join("") }, { kind: "usage", turn: 1, model: "model-a", input: 2, cacheWrite: 0, cacheRead: 0, output: 4 }];
+}
+
+/** Two tool calls: the first goes well, the second fails. */
+export function callEvents(): AgentEvent[] {
+  return [
+    { kind: "started", engine: "sdk" },
+    { kind: "session", id: SESSION, checkpoint: "checkpoint-1" },
+    { kind: "turn", n: 1 },
+    { kind: "tool", id: "tool-good", name: "Read", class: "read", target: "/w/a" },
+    { kind: "tool", id: "tool-bad", name: "Read", class: "read", target: "/w/b" },
+    { kind: "tool-end", id: "tool-bad", outcome: "failed" },
+    { kind: "tool-end", id: "tool-good", outcome: "done" },
+    { kind: "usage", turn: 1, model: "model-a", input: 2, cacheWrite: 0, cacheRead: 0, output: 4 },
+  ];
+}
+
 export interface Tracked {
   readonly runtime: (source?: EnvSource) => ReturnType<typeof referenceRuntime>;
   readonly inputs: () => readonly AgentRunInput[];
@@ -75,11 +95,11 @@ export function tracked(scripts: () => readonly FakeAgentScript[], defects: Read
   };
 }
 
-export function trackedEcho(defects: ReadonlySet<Defect>): { readonly runtime: (values: readonly string[]) => ReturnType<typeof referenceRuntime>; readonly inputs: () => readonly AgentRunInput[] } {
+export function trackedEcho(defects: ReadonlySet<Defect>, eventsOf: (values: readonly string[]) => AgentEvent[] = echoEvents): { readonly runtime: (values: readonly string[]) => ReturnType<typeof referenceRuntime>; readonly inputs: () => readonly AgentRunInput[] } {
   let latest: FakeAgentEngine<string> | null = null;
   return {
     runtime(values) {
-      latest = fakeAgentEngine("claude", [{ events: echoEvents(values) }]);
+      latest = fakeAgentEngine("claude", [{ events: eventsOf(values) }]);
       return referenceRuntime(latest, defects, {});
     },
     inputs: () => latest?.starts ?? [],
@@ -92,6 +112,8 @@ export interface SubjectParts {
   readonly deny?: () => readonly FakeAgentScript[];
   readonly cancel?: () => readonly FakeAgentScript[];
   readonly resume?: () => readonly FakeAgentScript[];
+  readonly pieces?: (pieces: readonly string[]) => AgentEvent[];
+  readonly calls?: () => readonly FakeAgentScript[];
   readonly engine?: AgentContractSubject["engine"];
   readonly bare?: boolean;
 }
@@ -124,6 +146,8 @@ export function subjectOf(parts: SubjectParts = {}): AgentContractSubject {
     deny: { runtime: deny.runtime, inputs: deny.inputs, tool: DENIED_TOOL },
     resumeMiss: { runtime: resume.runtime, inputs: resume.inputs },
     echo: { runtime: echo.runtime, inputs: echo.inputs },
+    pieces: { runtime: trackedEcho(defects, parts.pieces ?? pieceEvents).runtime },
+    calls: { runtime: tracked(parts.calls ?? (() => [{ events: callEvents() }]), defects).runtime },
   };
 }
 
