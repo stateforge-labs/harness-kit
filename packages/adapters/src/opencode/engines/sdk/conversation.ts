@@ -6,6 +6,7 @@ import { UnavailableReason, type RunFailure } from "../../../core/failure.ts";
 import { FAILURE_TAIL_BYTES } from "../../../core/engine-constants.ts";
 import { tailBytes } from "../../../core/limits.ts";
 import { fail, ok, type Result } from "../../../core/result.ts";
+import { ToolOutcome } from "../../../core/run.ts";
 import { FailedReason, LINE_LIMIT, Message, Part } from "./constants.ts";
 import { decoder } from "./decode.ts";
 import { cancelled, exited, failureOf, unavailable, unparsable } from "./failures.ts";
@@ -113,6 +114,8 @@ export function conversation(parts: ConversationParts): Conversation {
       .then(() => carriedOut(call, stop.signal))
       .then(undefined, () => refusedAnswer(RunMessage.RunFailed));
     running.delete(call.ask);
+    const done = answered.ok && !stop.signal.aborted;
+    parts.emit({ kind: "tool-end", id: call.callId, outcome: done ? ToolOutcome.Done : ToolOutcome.Failed });
     if (!stop.signal.aborted) {
       session.send(lineOf(call.ask, answered));
     }

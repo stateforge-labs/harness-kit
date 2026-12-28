@@ -39,6 +39,7 @@ export function decoder(input: DecoderInput): Decoder {
   const names = new Map<string, string>();
   const usage: TurnUsage[] = [];
   let answer = "";
+  let block = 0;
   let model: string | null = null;
 
   const turnOf = (message: string, out: AgentEvent[]): number => {
@@ -76,6 +77,9 @@ export function decoder(input: DecoderInput): Decoder {
       const out: AgentEvent[] = [];
       const row = data as Row;
       const message = text(row["assistantMessageID"]);
+      if (event === StepEvent.Started || event === StepEvent.Text) {
+        block += 1;
+      }
       if (event === StepEvent.Started) {
         models.set(message, text(obj(row["model"])["id"]));
       } else if (event === StepEvent.InputStarted) {
@@ -83,6 +87,8 @@ export function decoder(input: DecoderInput): Decoder {
       } else if (event === StepEvent.Called) {
         turnOf(message, out);
         called(row, out);
+      } else if (event === StepEvent.TextDelta && text(row["delta"]) !== "") {
+        out.push({ kind: "text-delta", block, text: text(row["delta"]) });
       } else if (event === StepEvent.Text && text(row["text"]) !== "") {
         turnOf(message, out);
         const said = input.redact(text(row["text"]));

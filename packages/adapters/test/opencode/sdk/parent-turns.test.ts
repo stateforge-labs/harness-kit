@@ -35,7 +35,7 @@ describe("turns", () => {
     expect(failureOf(result)).toEqual({ kind: "max-turns", message: expect.any(String) as never, turns: 1 });
     expect(sends(child)).toEqual([true, false]);
     expect(tools.calls).toHaveLength(1);
-    expect(events.map((one) => one.kind)).toEqual(["started", "session", "turn", "tool", "usage"]);
+    expect(events.map((one) => one.kind)).toEqual(["started", "session", "turn", "tool", "tool-end", "usage"]);
     expect(stops).toBe(0);
   });
 

@@ -100,6 +100,7 @@ export const FORWARDED_EVENTS = [
   "session.step.started",
   "session.step.ended",
   "session.step.failed",
+  "session.text.delta",
   "session.text.ended",
   "session.tool.input.started",
   "session.tool.called",

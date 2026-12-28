@@ -54,7 +54,8 @@ describe.skipIf(!HAS_OPENCODE)("turns and ends with the real OpenCode library, w
     expect(run.result).toMatchObject({ ok: false, failure: { kind: "max-turns", turns: 1 } });
     expect(run.api.requests).toHaveLength(1);
     expect(run.server.calls).toHaveLength(1);
-    expect(run.events.map((event) => event.kind)).toEqual(["started", "session", "turn", "tool", "usage"]);
+    expect(run.events.filter((event) => event.kind === "tool-end")).toMatchObject([{ outcome: "done" }]);
+    expect(run.events.map((event) => event.kind).filter((kind) => kind !== "tool-end")).toEqual(["started", "session", "turn", "tool", "usage"]);
   });
 
   test("a right finishing call ends the run with its output and no further model call", async () => {

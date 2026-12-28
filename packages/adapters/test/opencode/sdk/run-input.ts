@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { AgentRunInput } from "../../../src/agent/engine.ts";
 import type { AgentEvent, AgentOptions, AgentStart } from "../../../src/agent/types.ts";
 import type { Clock } from "../../../src/core/io.ts";
@@ -46,14 +47,23 @@ export interface CountingTools {
   closed: number;
 }
 
+const COUNTED: ToolAnswer = { ok: true, content: [{ type: "text", text: "counted" }] };
+/** The input of a call that a tool of `failingTools` answers with an error. */
+export const FAILS = { fails: true } as const;
+
+/** One tool whose calls are counted and that fails when it is asked to. */
+export const failingTools = (): CountingTools => answeringTools((input) => ({ ...COUNTED, ok: !isDeepStrictEqual(input, FAILS) }));
+
 /** One tool whose calls are counted, in place of the MCP servers of a run. */
-export function countingTools(answer: ToolAnswer = { ok: true, content: [{ type: "text", text: "counted" }] }): CountingTools {
+export const countingTools = (answer: ToolAnswer = COUNTED): CountingTools => answeringTools(() => answer);
+
+function answeringTools(answerTo: (input: unknown) => ToolAnswer): CountingTools {
   const host = (): RunToolHost => ({
     tools: [{ name: TOOL, description: "Counts one call.", inputSchema: { type: "object", properties: {} } }],
     runTools: { servers: [{ server: "counter", prefix: "mcp__counter__" }], finishingTool: null },
     call: async (name, input) => {
       tools.calls.push({ name, input });
-      return answer;
+      return answerTo(input);
     },
     close: async () => {
       tools.closed += 1;
@@ -62,6 +72,9 @@ export function countingTools(answer: ToolAnswer = { ok: true, content: [{ type:
   const tools: CountingTools = { calls: [], closed: 0, open: async () => ok(host()) };
   return tools;
 }
+
+/** The kinds of the events without the pieces of text: how many pieces a text comes in is up to the library. */
+export const kindsWithoutPieces = (events: readonly { readonly kind: string }[]): string[] => events.map((event) => event.kind).filter((kind) => kind !== "text-delta");
 
 export async function collected(events: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
   const out: AgentEvent[] = [];

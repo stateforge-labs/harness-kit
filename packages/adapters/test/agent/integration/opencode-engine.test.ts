@@ -1,7 +1,7 @@
 // The OpenCode engine from end to end: our parent, our child, the real library and a stand-in model on this machine.
 import { afterAll, describe, expect, test } from "bun:test";
 import { AgentTree } from "../../../src/agent/constants.ts";
-import { KEY } from "../../opencode/sdk/run-input.ts";
+import { KEY, kindsWithoutPieces } from "../../opencode/sdk/run-input.ts";
 import { HAS_OPENCODE } from "./opencode-program.ts";
 import { removeRuns, started } from "./opencode-run.ts";
 
@@ -14,7 +14,7 @@ describe.skipIf(!HAS_OPENCODE)("the OpenCode engine with the real library, which
     if (!done.ok) throw new Error(JSON.stringify(done.failure));
     expect(done.value.output).toMatchObject({ text: "done", turns: 1, model: "stand-in-model" });
     expect(done.value.output.usage).toEqual([{ turn: 1, model: "stand-in-model", input: expect.any(Number) as never, cacheWrite: expect.any(Number) as never, cacheRead: expect.any(Number) as never, output: expect.any(Number) as never }]);
-    expect((await events).map((event) => event.kind)).toEqual(["started", "session", "turn", "text", "usage"]);
+    expect(kindsWithoutPieces(await events)).toEqual(["started", "session", "turn", "text", "usage"]);
     expect(api.requests).toHaveLength(1);
     expect(api.requests[0]?.key).toBe(KEY);
     expect(api.requests[0]?.body["system"]).toMatchObject([{ text: "be brief" }]);

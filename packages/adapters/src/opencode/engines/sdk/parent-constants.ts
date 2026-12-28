@@ -80,6 +80,7 @@ export const StepEvent = {
   Compacted: "session.compaction.ended",
   InputStarted: "session.tool.input.started",
   Called: "session.tool.called",
+  TextDelta: "session.text.delta",
   Text: "session.text.ended",
   Ended: "session.step.ended",
   Started: "session.step.started",

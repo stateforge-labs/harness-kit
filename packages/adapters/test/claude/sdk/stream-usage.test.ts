@@ -19,6 +19,14 @@ function delta(output: number, parent: string | null = null): Record<string, unk
   return { type: "stream_event", parent_tool_use_id: parent, uuid: "d", session_id: INIT["session_id"], event: { type: "message_delta", usage: { output_tokens: output } } };
 }
 
+function block(type: string, parent: string | null = null): Record<string, unknown> {
+  return { type: "stream_event", parent_tool_use_id: parent, uuid: "b", session_id: INIT["session_id"], event: { type: "content_block_start", index: 0, content_block: { type } } };
+}
+
+function written(delta: Record<string, unknown>, parent: string | null = null): Record<string, unknown> {
+  return { type: "stream_event", parent_tool_use_id: parent, uuid: "w", session_id: INIT["session_id"], event: { type: "content_block_delta", index: 0, delta } };
+}
+
 function filler(type: string, parent: string | null = null): Record<string, unknown> {
   return { type: "stream_event", parent_tool_use_id: parent, uuid: "f", session_id: INIT["session_id"], event: { type } };
 }
@@ -99,5 +107,35 @@ describe("sdk usage from the message stream", () => {
     setTimeout(() => handle.cancel(), 10);
     const { events } = await collect(handle);
     expect(outputs(events)).toEqual([7]);
+  });
+});
+
+describe("the pieces of a text", () => {
+  const pieces = (events: readonly AgentEvent[]) => events.flatMap((event) => (event.kind === "text-delta" ? [event] : []));
+
+  test("each text delta of the main agent is one event, before the text, with a new number for each block", async () => {
+    const script = [INIT, block("text"), written({ type: "text_delta", text: "o" }), block("text"), written({ type: "text_delta", text: "o" }), written({ type: "text_delta", text: "k" }), ASSISTANT, RESULT];
+    const { events } = await run(script);
+    const found = pieces(events);
+    expect(found.map((event) => event.text)).toEqual(["o", "o", "k"]);
+    expect(found[0]?.block).not.toBe(found[1]?.block);
+    expect(found[1]?.block).toBe(found[2]?.block);
+    expect(events.findLastIndex((event) => event.kind === "text-delta")).toBeLessThan(events.findIndex((event) => event.kind === "text"));
+  });
+
+  test("a thought, the input of a call, an empty text and the text of a helper give none", async () => {
+    const script = [INIT, block("thinking"), written({ type: "thinking_delta", thinking: "hm" }), written({ type: "input_json_delta", partial_json: "{" }), written({ type: "text_delta", text: "" }), written({ type: "text_delta", text: "helper" }, "toolu_1"), ASSISTANT, RESULT];
+    expect(pieces((await run(script)).events)).toEqual([]);
+  });
+});
+
+describe("the end of a tool call", () => {
+  const result = (id: string, more: Record<string, unknown> = {}, parent: string | null = null) => ({ type: "user", parent_tool_use_id: parent, uuid: "r", session_id: INIT["session_id"], message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "x", ...more }] } });
+  const ends = (events: readonly AgentEvent[]) => events.flatMap((event) => (event.kind === "tool-end" ? [[event.id, event.outcome]] : []));
+
+  test("a result ends a call as done, an error as failed, a denied permission as refused; the result of a helper gives none", async () => {
+    const denied = { type: "system", subtype: "permission_denied", tool_name: "Read", tool_use_id: "c", uuid: "p", session_id: INIT["session_id"] };
+    const { events } = await run([INIT, result("a"), result("b", { is_error: true }), denied, result("d", {}, "toolu_1"), ASSISTANT, RESULT]);
+    expect(ends(events)).toEqual([["a", "done"], ["b", "failed"], ["c", "refused"]]);
   });
 });

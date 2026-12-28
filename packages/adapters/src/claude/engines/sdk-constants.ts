@@ -75,6 +75,7 @@ export const SdkSubtype = {
   Init: "init",
   MirrorError: "mirror_error",
   CompactBoundary: "compact_boundary",
+  PermissionDenied: "permission_denied",
   Success: "success",
   MaxTurns: "error_max_turns",
   Execution: "error_during_execution",
@@ -109,6 +110,8 @@ export const SdkField = {
   StructuredOutput: "structured_output",
   ApiErrorStatus: "api_error_status",
   Event: "event",
+  ContentBlock: "content_block",
+  Delta: "delta",
   ToolUseId: "tool_use_id",
   ToolName: "tool_name",
   PermissionDenials: "permission_denials",
@@ -118,7 +121,9 @@ export const SdkField = {
   ResetsAt: "resetsAt",
 } as const;
 
-export const SdkStreamType = { MessageStart: "message_start", MessageDelta: "message_delta" } as const;
+export const SdkStreamType = { MessageStart: "message_start", MessageDelta: "message_delta", BlockStart: "content_block_start", BlockDelta: "content_block_delta" } as const;
+
+export const SdkDeltaType = { Text: "text_delta" } as const;
 
 export const SdkUsageField = {
   Input: "input_tokens",

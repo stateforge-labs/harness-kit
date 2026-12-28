@@ -7,11 +7,12 @@ import type { JsonValue } from "../../core/json.ts";
 import { tailBytes } from "../../core/limits.ts";
 import { redactValue } from "../../core/redact.ts";
 import { arr, count, num, obj, str, type Row } from "../../core/rows.ts";
+import { ToolOutcome } from "../../core/run.ts";
 import { asSessionId, type SessionId } from "../../core/session.ts";
 import { ClaudeBlockType, ClaudeModel } from "../constants.ts";
 import { claudeToolClass, claudeToolTarget } from "../tools.ts";
 import { refusedEnd, rejectionOf, type RefusalSignals, type Rejection } from "./sdk-ends.ts";
-import { SdkField, SdkMatch, SdkMessage, SdkReason, SdkStatus, SdkStreamType, SdkSubtype, SdkType, SdkUsageField } from "./sdk-constants.ts";
+import { SdkDeltaType, SdkField, SdkMatch, SdkMessage, SdkReason, SdkStatus, SdkStreamType, SdkSubtype, SdkType, SdkUsageField } from "./sdk-constants.ts";
 
 export type SdkFinal =
   | { readonly ok: true; readonly text: string; readonly output: JsonValue | null; readonly turns: number }
@@ -120,6 +121,25 @@ function finalOf(row: Row, input: SdkDecoderInput, seenAssistant: boolean, signa
   return { ok: false, failure: runFailure(row, message, "", input.redact, signals) };
 }
 
+function ofMainAgent(row: Row): boolean {
+  return row[SdkField.Parent] === null || row[SdkField.Parent] === undefined;
+}
+
+function toolEndOf(id: string | null, outcome: ToolOutcome): AgentEvent[] {
+  return id === null || id === "" ? [] : [{ kind: "tool-end", id, outcome }];
+}
+
+function toolResult(block: Row): AgentEvent[] {
+  if (block[SdkField.Type] !== ClaudeBlockType.ToolResult) {
+    return [];
+  }
+  return toolEndOf(str(block[SdkField.ToolUseId]), block[SdkField.IsError] === true ? ToolOutcome.Failed : ToolOutcome.Done);
+}
+
+function toolResults(row: Row): AgentEvent[] {
+  return ofMainAgent(row) ? arr(obj(row[SdkField.Message])[SdkField.Content]).flatMap(toolResult) : [];
+}
+
 function toolNames(value: unknown): ReadonlySet<string> {
   return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 }
@@ -135,6 +155,7 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
   let turn = 0;
   let pending: Pending | null = null;
   let streamed: Streamed | null = null;
+  let block = 0;
   let final: SdkFinal | null = null;
   let mirror: string | null = null;
   let apiError: string | null = null;
@@ -209,7 +230,7 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
 
   function assistant(row: Row): AgentEvent[] {
     const message = obj(row[SdkField.Message]);
-    const top = row[SdkField.Parent] === null || row[SdkField.Parent] === undefined;
+    const top = ofMainAgent(row);
     const id = str(message[SdkField.Id]) ?? str(row[SdkField.Uuid]) ?? "";
     const events: AgentEvent[] = [];
     seen = true;
@@ -249,12 +270,30 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
     return events;
   }
 
-  function streamEvent(row: Row): void {
-    if (row[SdkField.Parent] !== null && row[SdkField.Parent] !== undefined) {
-      return;
+  function textDelta(event: Row): AgentEvent[] {
+    const delta = obj(event[SdkField.Delta]);
+    const text = delta[SdkField.Type] === SdkDeltaType.Text ? str(delta[SdkField.Text]) : null;
+    return text === null || text === "" ? [] : [{ kind: "text-delta", block, text }];
+  }
+
+  function streamEvent(row: Row): AgentEvent[] {
+    if (!ofMainAgent(row)) {
+      return [];
     }
     const event = obj(row[SdkField.Event]);
     const type = str(event[SdkField.Type]);
+    if (type === SdkStreamType.BlockStart) {
+      block += 1;
+      return [];
+    }
+    if (type === SdkStreamType.BlockDelta) {
+      return textDelta(event);
+    }
+    streamUsage(event, type);
+    return [];
+  }
+
+  function streamUsage(event: Row, type: string | null): void {
     if (type === SdkStreamType.MessageStart) {
       const message = obj(event[SdkField.Message]);
       streamed = { id: str(message[SdkField.Id]) ?? "", ...countsOf(obj(message[SdkField.Usage])) };
@@ -280,6 +319,9 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
     }
     if (subtype === SdkSubtype.CompactBoundary) {
       return [{ kind: "compacted" }];
+    }
+    if (subtype === SdkSubtype.PermissionDenied) {
+      return toolEndOf(str(row[SdkField.ToolUseId]), ToolOutcome.Refused);
     }
     if (subtype === SdkSubtype.MirrorError) {
       mirror = input.redact(str(row[SdkField.Error]) ?? SdkMessage.StoreFailed);
@@ -314,15 +356,14 @@ export function createSdkDecoder(input: SdkDecoderInput): SdkDecoder {
         return result(row);
       }
       if (type === SdkType.StreamEvent) {
-        streamEvent(row);
-        return [];
+        return streamEvent(row);
       }
       if (type === SdkType.RateLimit) {
         rejection = rejectionOf(row) ?? rejection;
         return [];
       }
       if (type === SdkType.User) {
-        return [];
+        return toolResults(row);
       }
       return [{ kind: "unrecognised", payload: redactValue(message, input.redact) }];
     },

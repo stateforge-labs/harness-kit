@@ -9,6 +9,10 @@ const NOTHING = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 
 
 export const event = (id: string, name: string, data: Record<string, unknown>): ChildMessage => ({ type: "event", event: name, data: { assistantMessageID: id, ...data } as never });
 export const words = (id: string, text: string): ChildMessage[] => [event(id, "session.step.started", { model: { id: "stand-in-model" } }), event(id, "session.text.ended", { text }), event(id, "session.step.ended", { tokens: COUNTS })];
+export const wordsInPieces = (id: string, pieces: readonly string[]): ChildMessage[] => {
+  const [started, ...rest] = words(id, pieces.join(""));
+  return [started as ChildMessage, ...pieces.map((delta, ordinal) => event(id, "session.text.delta", { ordinal, delta })), ...rest];
+};
 /** What the library reports for the answer the child made itself: an empty text and no token. */
 export const localAnswer = (id: string): ChildMessage[] => [event(id, "session.step.started", { model: { id: "stand-in-model" } }), event(id, "session.text.ended", { text: "" }), event(id, "session.step.ended", { tokens: NOTHING })];
 
@@ -21,8 +25,8 @@ export interface Call {
   readonly input?: unknown;
 }
 
-/** One turn of the model: the calls it asks for, or the words it says. */
-export type Turn = readonly Call[] | string;
+/** One turn of the model: the calls it asks for, the words it says, or the words it says in pieces. */
+export type Turn = readonly Call[] | string | { readonly pieces: readonly string[] };
 
 /** A child that asks before every model request, as the real one does, and plays `turns`. */
 export function modelChild(turns: readonly Turn[]) {
@@ -52,6 +56,9 @@ export function modelChild(turns: readonly Turn[]) {
       end(child);
     } else if (typeof played === "string") {
       words(id, played).forEach(child.say);
+      end(child);
+    } else if ("pieces" in played) {
+      wordsInPieces(id, played.pieces).forEach(child.say);
       end(child);
     } else {
       open = played.length;

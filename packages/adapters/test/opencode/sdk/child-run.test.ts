@@ -219,11 +219,12 @@ describe("the loop of the child", () => {
     const run = await ready();
     run.say({ type: "prompt", text: "go" });
     fake.emit({ type: "session.step.ended", data: { sessionID: "other" } });
-    fake.emit({ type: "session.text.delta", data: { sessionID: SESSION } });
+    fake.emit({ type: "session.reasoning.delta", data: { sessionID: SESSION, delta: "a thought" } });
+    fake.emit({ type: "session.text.delta", data: { sessionID: SESSION, delta: "a piece" } });
     fake.emit({ type: "session.step.ended", data: { sessionID: SESSION, n: 1 } });
     fake.emit({ type: "session.execution.succeeded", data: { sessionID: SESSION } });
     await run.wrote("ended");
-    expect(run.written.slice(1)).toEqual([{ type: "event", event: "session.step.ended", data: { sessionID: SESSION, n: 1 } }, { type: "ended" }]);
+    expect(run.written.slice(1)).toEqual([{ type: "event", event: "session.text.delta", data: { sessionID: SESSION, delta: "a piece" } }, { type: "event", event: "session.step.ended", data: { sessionID: SESSION, n: 1 } }, { type: "ended" }]);
     expect(fake.prompts).toEqual(["go"]);
   });
 
