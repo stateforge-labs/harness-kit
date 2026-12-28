@@ -746,7 +746,6 @@ function hooksRefusedProblems(observed: Observed): readonly string[] {
   return [...out, ...neverStarted(observed)];
 }
 
-/** A run into a store that only appends, then the session taken up whole and at its last checkpoint. A harness that takes no store passes. */
 async function appendOnlyProblems(wiring: Wiring): Promise<readonly string[]> {
   const store = appendOnlyTranscriptStore();
   const first = await wiring.stored("store", { store });

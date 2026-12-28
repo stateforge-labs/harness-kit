@@ -21,9 +21,7 @@ export interface Restored {
 }
 
 interface Session {
-  /** The order each head names, as uuids of message entries, oldest head first. */
   readonly heads: readonly (readonly string[])[];
-  /** The message of each message entry, by the uuid of the entry. */
   readonly messages: ReadonlyMap<string, StoredMessage>;
 }
 
@@ -37,7 +35,6 @@ const fields = (row: Row, count: number): boolean => Object.keys(row).length ===
 
 const distinct = (values: readonly string[]): boolean => new Set(values).size === values.length;
 
-/** The entries by their uuid, each read once: the same entry twice is one, two texts under one uuid are a fault. */
 function rowsOf(entries: readonly StoreEntry[]): Result<ReadonlyMap<string, Row>, RunFailure> {
   const written = new Map<string, string>();
   const rows = new Map<string, Row>();
@@ -59,7 +56,6 @@ function rowsOf(entries: readonly StoreEntry[]): Result<ReadonlyMap<string, Row>
   return ok(rows);
 }
 
-/** The format of the first head that another version wrote, or null. It is asked first, so that the reason says so. */
 function otherFormat(rows: ReadonlyMap<string, Row>): number | null {
   const formats = [...rows.values()].filter((row) => row["type"] === EntryType.Head).map((row) => row["format"]);
   return formats.find((format): format is number => typeof format === "number" && format !== SESSION_FORMAT) ?? null;
@@ -100,7 +96,6 @@ function sessionOf(entries: readonly StoreEntry[], sessionId: string): Result<Se
   return heads.length === 0 ? fail(unreadable(StoreMessage.NoHead)) : ok({ heads, messages });
 }
 
-/** The last head names the session. A checkpoint is looked up in the last head that names it, and the order ends there. */
 function orderAt(heads: readonly (readonly string[])[], checkpoint: string | undefined): Result<readonly string[], RunFailure> {
   const head = checkpoint === undefined ? heads.at(-1) : heads.findLast((order) => order.includes(checkpoint));
   if (head === undefined) {

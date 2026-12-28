@@ -85,6 +85,8 @@ const resume = (more: Readonly<Record<string, unknown>> = {}) => ({ sessionId: S
 interface Parsed {
   readonly type: string;
   readonly uuid: string;
+  readonly format?: number;
+  readonly session?: string;
   readonly message?: { readonly id: string; readonly text?: string; readonly content?: readonly { readonly text?: string }[] };
   readonly order?: readonly string[];
 }

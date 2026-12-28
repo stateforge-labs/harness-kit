@@ -366,7 +366,7 @@ describe("what a run refuses before a child is started", () => {
   test("an effort word for a model that was never measured with it is refused before any child", async () => {
     const asked = [
       { model: "stand-in-model", effort: "high", why: "not-implemented" },
-      { model: "claude-opus-4-6", effort: "xhigh", why: "harness-limit" },
+      { model: "claude-opus-4-6", effort: { native: "xhigh" }, why: "harness-limit" },
       { model: "claude-haiku-4-5-20251001", effort: "low", why: "harness-limit" },
       { model: "claude-sonnet-5-6", effort: { native: "ultra" }, why: "harness-limit" },
     ] as const;
@@ -375,7 +375,7 @@ describe("what a run refuses before a child is started", () => {
 
   test("a measured model gets its word to the child, and no word without one", async () => {
     const asked = [
-      { start: { model: "claude-sonnet-5-6", effort: "xhigh" }, sent: "xhigh" },
+      { start: { model: "claude-sonnet-5-6", effort: { native: "xhigh" } }, sent: "xhigh" },
       { start: { model: "claude-opus-4-6", effort: { native: "max" } }, sent: "max" },
       { start: { model: "claude-sonnet-5-6", effort: "harness-default" }, sent: null },
       { start: { model: "stand-in-model" }, sent: null },

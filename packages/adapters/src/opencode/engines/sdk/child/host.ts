@@ -161,7 +161,6 @@ interface Session {
   readonly restored: readonly SessionMessage[];
 }
 
-/** The model of the session when a word of effort is asked for: the word names its variant, which only the session can choose. */
 const chosenModel = (init: InitMessage): { readonly model?: ModelRef } => (init.effort === null ? {} : { model: { providerID: Provider.Id, id: init.model, variant: init.effort } });
 
 async function openSession(library: Library, init: InitMessage, messages: readonly SessionMessage[]): Promise<Session> {
