@@ -1,11 +1,13 @@
 import { denyText, type Deny, type Handled } from "@stateforge-labs/harness-hooks";
 import { HOOK_BROKEN } from "./constants.ts";
-import { BROKEN_DENY, CONTEXT_POINTS } from "./hook-verdict.ts";
+import { BROKEN_DENY, CONTEXT_POINTS, RAN_OUTCOMES } from "./hook-verdict.ts";
 import type { HookPoint } from "./constants.ts";
+import type { ToolOutcome } from "../core/run.ts";
 
 /** What the consumer hears about the pipeline's answers; the observer decides nothing. */
 export interface HookObserver {
   refused(r: { readonly id: string; readonly tool: string; readonly reason: string; readonly text: string | null; readonly server?: string }): void;
+  ended(id: string, outcome: ToolOutcome): void;
   context(point: HookPoint, text: string): void;
   stopCheck(broken: boolean): void;
 }
@@ -31,6 +33,13 @@ function refusedName(handled: Handled, deny: Deny): string | null {
   return deny === BROKEN_DENY ? "" : null;
 }
 
+async function observeRan({ decoded }: Handled, id: string, observer: HookObserver): Promise<void> {
+  const outcome = decoded.event ? RAN_OUTCOMES[decoded.event.kind] : undefined;
+  if (outcome !== undefined) {
+    await notify(() => observer.ended(id, outcome));
+  }
+}
+
 export async function observeStopCheck(broken: boolean, observer: HookObserver): Promise<void> {
   await notify(() => observer.stopCheck(broken));
 }
@@ -49,6 +58,7 @@ export async function observe(handled: Handled, toolUseId: string | undefined, o
   if (deny && name !== null) {
     const id = callId(handled, toolUseId);
     const refusal = { id, tool: name, reason: deny.reason, text: text(denyText(deny)), ...owner(handled) };
+    await observeRan(handled, id, observer);
     await notify(() => observer.refused(refusal));
   }
   const point = decoded.event ? CONTEXT_POINTS[decoded.event.kind] : undefined;

@@ -240,6 +240,7 @@ async function execute(seam: ClaudeSdkSeam, input: AgentRunInput, abort: AbortCo
       stopBroken = broken;
     },
     refused: (r) => channel.push({ kind: "refused", source: "hook", ...r }),
+    ended: (id, outcome) => channel.push({ kind: "tool-end", id, outcome }),
     context: () => undefined,
   };
   const tools = runToolsOf(input);

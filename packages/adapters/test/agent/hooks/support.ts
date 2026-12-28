@@ -59,16 +59,20 @@ export function stockPipeline(seen: Seen[] = []): Pipeline {
 
 export interface Heard extends HookObserver {
   readonly refusals: Parameters<HookObserver["refused"]>[0][];
+  readonly ends: Parameters<HookObserver["ended"]>[];
   readonly contexts: { readonly point: HookPoint; readonly text: string }[];
 }
 
 export function observer(): Heard {
   const refusals: Heard["refusals"] = [];
+  const ends: Heard["ends"] = [];
   const contexts: { point: HookPoint; text: string }[] = [];
   return {
     refusals,
+    ends,
     contexts,
     refused: (r) => void refusals.push(r),
+    ended: (id, outcome) => void ends.push([id, outcome]),
     context: (point, text) => void contexts.push({ point, text }),
     stopCheck: () => {},
   };

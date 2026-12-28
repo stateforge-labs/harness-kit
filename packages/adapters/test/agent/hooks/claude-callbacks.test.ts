@@ -142,6 +142,9 @@ describe("faults", () => {
       refused() {
         throw new Error("observer failure");
       },
+      ended() {
+        throw new Error("observer failure");
+      },
       context() {
         throw new Error("observer failure");
       },
@@ -178,6 +181,25 @@ describe("post-tool failure", () => {
     expect(seen.map((s) => s.kind)).toEqual([Kind.PostToolFailure]);
     expect(heard.refusals).toEqual([]);
     expect(heard.contexts).toEqual([]);
+  });
+});
+
+describe("a deny after the tool ran", () => {
+  const denying = () => new Pipeline().use(() => ({ deny: DENY }));
+
+  test("tells how the call ended beside the refusal", async () => {
+    for (const [payload, outcome] of [[fixture("p4-PostToolUse-1.json"), "done"], [fixture("failure/post-tool-failure.json"), "failed"]] as const) {
+      const heard = observer();
+      await fire(claudeHookCallbacks({ pipeline: denying() }, heard), payload);
+      expect(heard.refusals.map((refusal) => refusal.reason)).toEqual([DENY.reason]);
+      expect(heard.ends).toEqual([[heard.refusals[0]!.id, outcome]]);
+    }
+  });
+
+  test("a deny at a gate tells no such end", async () => {
+    const heard = observer();
+    await fire(claudeHookCallbacks({ pipeline: denying() }, heard), fixture("p1-PreToolUse-1.json"));
+    expect([heard.refusals.length, heard.ends]).toEqual([1, []]);
   });
 });
 

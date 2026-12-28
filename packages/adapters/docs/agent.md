@@ -61,7 +61,7 @@ A run yields `AgentEvent` values:
 | `usage` | `turn`, `model`, `input`, `cacheWrite`, `cacheRead`, `output` | the raw token counts of one model message. See Usage |
 | `tool` | `id`, `name`, `class`, `target`, `server` | the model called a tool. `target` is the file path, notebook path, path or pattern argument, or `null`. See Tool names |
 | `tool-end` | `id`, `outcome` | the call of the `tool` event with this `id` ended: `done`, `failed` or `refused`. See Live text and the end of a call |
-| `refused` | `id`, `tool`, `source`, `reason`, `text`, `server` | a hook denied the tool (`source: "hook"`), or the model called a tool absent from the child's tool list (`source: "unknown-tool"`). `tool` is named as in Tool names |
+| `refused` | `id`, `tool`, `source`, `reason`, `text`, `server` | a hook denied the tool (`source: "hook"`; after the tool ran this undoes nothing), or the model called a tool absent from the child's tool list (`source: "unknown-tool"`). `tool` is named as in Tool names |
 | `output` | `value` | the structured result of a run that asked for an `outputSchema` |
 | `recovered` | `reason` (`"session-not-found"`) | a resume missed and the run starts again as a fresh session with the `recoveryPrompt`. See Resume and recovery |
 | `unrecognised` | `payload` | the SDK sent a message the decoder does not know; the payload is redacted |
@@ -95,6 +95,8 @@ them; the one-shot runs of the command line engines give neither. The `text` eve
 - Every `tool` event gets exactly one `tool-end`, after it and before `finished`. Ends come in the order in which the calls end.
 - `refused` means that the call never ran: a hook, a permission rule or a tool that does not exist. Its `refused` event, where there is one, comes
   before the `tool-end`. `failed` means that the tool answered with an error, or that the run ended, by a cancel too, before the end of the call was heard.
+- A hook that denies after the tool ran (`post-tool`, `post-tool-failure`) also gives a `refused` event, but it undoes nothing: the call ends as
+  `done` or `failed`. The `outcome` says whether the call ran, not the `refused` event.
 
 ```ts
 for await (const event of run.events) {
@@ -452,7 +454,8 @@ needs:
 3. `run.agent`: the engine. It turns one run into events and one result. Without it `runtime.agent` answers `unsupported`.
    An engine that can tell the text as it is written emits `text-delta` with the raw text and a `block` that differs from the one before; the
    library cuts the secrets and counts the blocks. It emits `tool-end` when a call ended; the library makes it exactly one per call and closes
-   what is open at the end. When the engine cannot, the cells `text-delta` and `tool-end` say `unsupported`, and no end is added.
+   what is open at the end. A `refused` event ends its call as `refused`; for a deny after the tool ran, emit the
+   `tool-end` before it. When the engine cannot, the cells `text-delta` and `tool-end` say `unsupported`, and no end is added.
 4. `hooks`, only when the engine really runs them. Leave it out and every run with hooks is refused before it starts. State in
    `agentFacts.brokenHooks` what a broken hook does, only for what the engine does: `agentContract` breaks a layer and checks it. When the
    driver states `agentFacts.program`, every usable SDK cell and hook point needs `evidence` with that version.

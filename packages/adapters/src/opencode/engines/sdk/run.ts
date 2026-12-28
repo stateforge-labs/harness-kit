@@ -119,7 +119,12 @@ function listen(session: ChildSession, push: (happening: Happening) => void): Pr
 
 function hooksOf(parts: RunParts): (sessionId: string) => RunHooks | null {
   const target = parts.input.start.hooks;
-  const observer: HookObserver = { refused: (r) => parts.emit({ kind: "refused", source: "hook", ...r }), context: () => undefined, stopCheck: () => undefined };
+  const observer: HookObserver = {
+    refused: (r) => parts.emit({ kind: "refused", source: "hook", ...r }),
+    ended: (id, outcome) => parts.emit({ kind: "tool-end", id, outcome }),
+    context: () => undefined,
+    stopCheck: () => undefined,
+  };
   return (sessionId) =>
     target === undefined ? null : runHooks({ pipeline: target.pipeline, sessionId, model: parts.input.start.model ?? "", tools: parts.tools.runTools, observer });
 }

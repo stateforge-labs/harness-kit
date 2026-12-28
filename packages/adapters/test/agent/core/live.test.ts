@@ -62,6 +62,15 @@ describe("the end of a tool call", () => {
     expect(played([refused("a"), tool("a"), ended("a", "failed")])).toEqual([refused("a"), tool("a"), ended("a", "refused")]);
   });
 
+  test("a refusal after the end, from a hook that denies what already ran, changes no end", () => {
+    expect(played([tool("a"), ended("a", "done"), refused("a"), ended("a", "done")])).toEqual([tool("a"), ended("a", "done"), refused("a")]);
+    expect(played([tool("a"), ended("a", "failed"), refused("a")])).toEqual([tool("a"), ended("a", "failed"), refused("a")]);
+  });
+
+  test("an end and a refusal of what already ran, both heard before the call, end it as it ended", () => {
+    expect(played([ended("a", "done"), refused("a"), tool("a")])).toEqual([refused("a"), tool("a"), ended("a", "done")]);
+  });
+
   test("an end without a call is not told", () => {
     expect(played([ended("helper", "done")])).toEqual([]);
   });

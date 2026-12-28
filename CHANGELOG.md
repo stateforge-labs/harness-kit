@@ -23,7 +23,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 ### `@stateforge-labs/harness-adapters`
 
 - Added the event `text-delta` (`block`, `text`): the text of the main agent while the model writes it. The `text` event stays as it is, and the `text-delta` events of a block, joined, are its text. Secrets are cut, also one that is split over two events.
-- Added the event `tool-end` (`id`, `outcome`: `done`, `failed` or `refused`): exactly one for each `tool` event of an agent run, also when the run is cancelled. The type `ToolOutcome` is exported.
+- Added the event `tool-end` (`id`, `outcome`: `done`, `failed` or `refused`): exactly one for each `tool` event of an agent run, also when the run is cancelled. A hook that denies after the tool ran does not make the outcome `refused`. The type `ToolOutcome` is exported.
 - Added the capability cells `text-delta` and `tool-end`. The Claude and OpenCode agent engines give both; the OpenCode cells are `unmeasured` until the measuring script has run. The command line engines and the Codex agent say `not-implemented`.
 - `agentContract` has two new checks, `text-delta-joins-to-text` and `tool-end-once-per-call`. A subject gives the scenarios `pieces` and `calls`, unless its harness says in its cells that it gives neither.
 - **Breaking (types):** `RunEvent` and `AgentEvent` have two new kinds, so a `switch` that names every kind needs a branch for each or a default. At run time an event of a kind you do not know can be passed over. `Capabilities` has two new required members, which a driver of your own must fill.
