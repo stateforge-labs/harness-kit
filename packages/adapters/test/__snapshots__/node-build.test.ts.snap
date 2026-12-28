@@ -153,7 +153,7 @@ export { type ClaudeCredential, type CodexCredential, type CredentialByHarness, 
 export { isSecret, secret, type Secret } from "../core/secret.ts";
 export { type SessionId } from "../core/session.ts";
 export { CredentialReason, CredentialUnsupportedReason, RUN_FAILURE_KINDS, UnavailableReason, type RunFailure, } from "../core/failure.ts";
-export { SpawnPurpose, type Cost, type CliPlan, type CommonOptions, type CwdSpec, type Effort, type HeadlessOptions, type LibraryEvent, type Limits, type Plan, type RunEvent, type RunOutput, type RunRequest, type SdkPlan, type TokenUsage, type ToolCall, } from "../core/run.ts";
+export { SpawnPurpose, type Cost, type CliPlan, type CommonOptions, type CwdSpec, type Effort, type HeadlessOptions, type LibraryEvent, type Limits, type Plan, type RunEvent, type RunOutput, type RunRequest, type SdkPlan, type TokenUsage, type ToolCall, type ToolOutcome, } from "../core/run.ts";
 export type { HeadlessHandle } from "../driver/handle.ts";
 export type { Runtime } from "../driver/create-runtime.ts";
 export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "../agent/index.ts";
@@ -424,6 +424,8 @@ export declare const CapabilityName: {
     readonly UnknownToolDetection: "unknown-tool-detection";
     readonly SessionStore: "session-store";
     readonly MaxBudget: "max-budget";
+    readonly TextDelta: "text-delta";
+    readonly ToolEnd: "tool-end";
 };
 export type CapabilityName = (typeof CapabilityName)[keyof typeof CapabilityName];
 export declare const ENGINE_CAPABILITY = "engine";
@@ -436,7 +438,7 @@ export declare const supported: Support;
 export declare function unsupported(reason: UnsupportedReason): Support;
 export declare const SDK_NOT_BUILT: Support;
 export declare function cell(cli: Support, sdk?: Support): Cell;
-export declare const AGENT_CELLS: readonly ["builtin-tools-off", "mcp-allowlist", "closed-env", "settings-sources", "resume", "resume-checkpoint", "per-turn-usage", "structured-output", "unknown-tool-detection", "session-store", "ephemeral", "max-budget"];
+export declare const AGENT_CELLS: readonly ["builtin-tools-off", "mcp-allowlist", "closed-env", "settings-sources", "resume", "resume-checkpoint", "per-turn-usage", "structured-output", "unknown-tool-detection", "session-store", "ephemeral", "max-budget", "text-delta", "tool-end"];
 export type AgentCell = (typeof AGENT_CELLS)[number];
 export declare function emulated(how: string): Support;
 export declare function unmeasuredSupport(question: string): Support;
@@ -892,11 +894,23 @@ export interface RunOutput {
     readonly tools?: readonly ToolCall[];
     readonly output?: JsonValue;
 }
+/** How a tool call ended: it gave a result, it gave an error or the run ended first, or it was refused and never ran. */
+export declare const ToolOutcome: {
+    readonly Done: "done";
+    readonly Failed: "failed";
+    readonly Refused: "refused";
+};
+export type ToolOutcome = (typeof ToolOutcome)[keyof typeof ToolOutcome];
+/** An event of a run. \`text-delta\` and \`tool-end\` come from agent runs only, where the cells of the same names say so. */
 export type RunEvent = {
     readonly kind: "started";
     readonly engine: Engine;
 } | {
     readonly kind: "text";
+    readonly text: string;
+} | {
+    readonly kind: "text-delta";
+    readonly block: number;
     readonly text: string;
 } | {
     readonly kind: "turn";
@@ -922,6 +936,10 @@ export type RunEvent = {
     readonly class: ToolClass;
     readonly target: string | null;
     readonly server?: string;
+} | {
+    readonly kind: "tool-end";
+    readonly id: string;
+    readonly outcome: ToolOutcome;
 } | {
     readonly kind: "refused";
     readonly id: string;
@@ -1658,6 +1676,8 @@ export declare const claudeMessages: {
     readonly assistantText: (text?: string, usage?: Usage, over?: Over) => Record<string, unknown>;
     readonly assistantToolUse: (name?: string, input?: Over, usage?: Usage, over?: Over) => Record<string, unknown>;
     readonly toolResult: (toolUseId?: string, content?: string, over?: Over) => Record<string, unknown>;
+    readonly textBlockStart: (over?: Over) => Record<string, unknown>;
+    readonly textDelta: (text: string, over?: Over) => Record<string, unknown>;
     readonly resultSuccess: (text?: string, over?: Over) => Record<string, unknown>;
     readonly resultMaxTurns: (over?: Over) => Record<string, unknown>;
     readonly rateLimit: (over?: Over) => Record<string, unknown>;
@@ -1699,8 +1719,8 @@ export interface ScriptedUsage {
     readonly cacheRead?: number;
     readonly output?: number;
 }
-/** The Messages API stream events of one assistant message that says \`text\` and ends the turn. */
-export declare function messagesTextStream(text: string, usage?: ScriptedUsage, model?: string): readonly unknown[];
+/** The Messages API stream events of one assistant message that says \`text\` and ends the turn. A list is one text in these pieces. */
+export declare function messagesTextStream(text: string | readonly string[], usage?: ScriptedUsage, model?: string): readonly unknown[];
 /** The Messages API stream events of one assistant message that calls a tool and stops for its result. */
 export declare function messagesToolUseStream(name: string, input: unknown, usage?: ScriptedUsage, model?: string): readonly unknown[];
 /** A local server on 127.0.0.1 that answers POST /v1/messages with the scripted stream as server-sent events. It records the path and headers of every request, with the key headers masked. Node \`http\` only. */
@@ -1741,7 +1761,11 @@ export interface AgentContractEcho {
     readonly runtime: (values: readonly string[]) => AgentRuntime;
     readonly inputs?: () => readonly AgentRunInput[];
 }
-/** What the agent contract runs against. \`runtime\`, \`options\` and \`id\` are enough for the plain checks; the rest wires the checks that must see the engine or make it behave in one specific way. A check whose wiring is missing fails and says what to supply. */
+/** A scenario whose engine writes one block of text in the pieces \`runtime\` is given and then gives the whole text. */
+export interface AgentContractPieces {
+    readonly runtime: (pieces: readonly string[]) => AgentRuntime;
+}
+/** What the agent contract runs against. \`runtime\`, \`options\` and \`id\` are enough for the plain checks; the rest wires the checks that must see the engine or make it behave in one specific way. A check whose wiring is missing fails and says what to supply. \`pieces\` is needed unless the harness says it gives no \`text-delta\`; \`calls\`, a run of two tool calls of which the first goes well and the second fails, unless it says it gives no \`tool-end\`. */
 export interface AgentContractSubject {
     readonly runtime: (source?: EnvSource) => AgentRuntime;
     readonly options: AgentOptions;
@@ -1754,9 +1778,11 @@ export interface AgentContractSubject {
     readonly broken?: AgentContractBroken;
     readonly resumeMiss?: AgentContractScenario;
     readonly echo?: AgentContractEcho;
+    readonly pieces?: AgentContractPieces;
+    readonly calls?: AgentContractScenario;
     readonly deadlineMs?: number;
 }
-/** The checks every agent engine must pass, run through \`subject.runtime()\`: exactly one terminal event and it is last; \`settled\` never rejects and equals the terminal result; cancel ends as cancelled; \`maxTurns\` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a session written to a store that only appends is taken up again, whole and at a checkpoint; a resume miss recovers only with a recovery prompt. The same suite runs against the fake engine and against a real one. */
+/** The checks every agent engine must pass, run through \`subject.runtime()\`: exactly one terminal event and it is last; \`settled\` never rejects and equals the terminal result; cancel ends as cancelled; \`maxTurns\` is required; a cli agent run is refused before anything starts; no secret reaches events, failures or a description, including when the engine echoes the secrets in a text and a tool event; the child env is closed; a deny becomes a refused event with the bare tool name, and a harness that declares no hooks refuses a run that asks for them; usage is raw per message and priceless; session events carry id and checkpoint; a session written to a store that only appends is taken up again, whole and at a checkpoint; a resume miss recovers only with a recovery prompt; the pieces of a text, joined, are the text, with a secret split over two of them cut out; every tool call has exactly one end, also in a cancelled run. The same suite runs against the fake engine and against a real one. */
 export declare function agentContract(subject: AgentContractSubject): Promise<readonly ContractCheck[]>;
 
 // testing/agent-constants.d.ts
@@ -1778,6 +1804,10 @@ export declare const FakeSdkMessage: {
     readonly Text: "text";
     readonly ToolUse: "tool_use";
     readonly ToolResult: "tool_result";
+    readonly StreamEvent: "stream_event";
+    readonly BlockStart: "content_block_start";
+    readonly BlockDelta: "content_block_delta";
+    readonly TextDelta: "text_delta";
     readonly Success: "success";
     readonly ErrorMaxTurns: "error_max_turns";
     readonly MaxTurnsTerminal: "max_turns";
@@ -1884,6 +1914,8 @@ export declare const AgentContractCheck: {
     readonly SessionStoreAppendOnly: "session-store-append-only";
     readonly ResumeMissRecovered: "resume-miss-with-recovery-prompt";
     readonly ResumeMissRefused: "resume-miss-without-recovery-prompt";
+    readonly TextDelta: "text-delta-joins-to-text";
+    readonly ToolEnd: "tool-end-once-per-call";
 };
 export type AgentContractCheck = (typeof AgentContractCheck)[keyof typeof AgentContractCheck];
 export declare const AgentContractText: {
@@ -1947,6 +1979,14 @@ export declare const AgentContractText: {
     readonly FreshResume: "the fresh run still carries the resume";
     readonly RecoveryFailed: "the recovered run did not end ok";
     readonly WrongSessionId: "session-not-found names another session";
+    readonly BlockFalls: "the block number of a text-delta falls";
+    readonly PiecesDiffer: "the text-delta events of a block, joined, are not its text event";
+    readonly TooFewPieces: "a text written in pieces came in fewer than two text-delta events: ";
+    readonly SplitSecret: "a secret split over two pieces was not replaced by the redaction marker";
+    readonly EndWithoutStart: "a tool-end event has no open tool event before it";
+    readonly StartWithoutEnd: "a tool event has no tool-end event before the run finished";
+    readonly RefusedEndsElse: "a refused tool call did not end as refused";
+    readonly WrongOutcomes: "one call that goes well and one that fails did not end as done and failed, got ";
     readonly NoEchoText: "the echo run produced no text event holding the redaction marker: the subject did not echo the secrets, or the marker is missing";
     readonly NoEchoTool: "the echo run produced no tool event holding the redaction marker: the subject did not echo the secrets, or the marker is missing";
 };
@@ -1964,6 +2004,11 @@ export declare const ContractSubject: {
     readonly PoisonName: "CONTRACT_AMBIENT_NAME";
     readonly PoisonValue: "contract-ambient-value-5d2e";
     readonly MinDescribeValueLength: 6;
+};
+export declare const LiveContract: {
+    readonly Before: "the key is ";
+    readonly After: " and no more";
+    readonly FewestPieces: 2;
 };
 export declare const BAD_MAX_TURNS: readonly (number | undefined)[];
 export declare const PRICE_FIELD_PATTERN: RegExp;

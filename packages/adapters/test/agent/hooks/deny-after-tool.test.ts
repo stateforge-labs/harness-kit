@@ -61,14 +61,14 @@ const AFTER_FAILURE = hook("PostToolUseFailure", { error: "bad" });
 async function claudeTold(messages: readonly unknown[], kind: NeutralKind): Promise<readonly string[]> {
   const query = fakeClaudeQuery([claudeMessages.init({ tools: ["Read"] }), CALLED, ...messages, claudeMessages.resultSuccess("ok")]);
   await using runtime = createRuntime({ source: {}, fs: FS, agentEngines: { claude: claudeSdkEngine({ query, hooks: claudeHookCallbacks }) } });
-  return told(runtime, "claude", OPTIONS, kind);
+  return await told(runtime, "claude", OPTIONS, kind);
 }
 
 async function openCodeTold(ok: boolean, kind: NeutralKind): Promise<readonly string[]> {
   const child = modelChild([[{ name: TOOL }], "done"]);
   const tools = countingTools({ ok, content: [{ type: "text", text: "counted" }] });
   await using runtime = createRuntime({ source: {}, fs: FS, agentEngines: { opencode: openCodeSdkEngine({ launch: child.launch, tools: tools.open }) } });
-  return told(runtime, "opencode", { ...OPTIONS, binary: NODE }, kind);
+  return await told(runtime, "opencode", { ...OPTIONS, binary: NODE }, kind);
 }
 
 describe("a deny after the tool ran leaves the end of the call as it was", () => {

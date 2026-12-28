@@ -95,7 +95,7 @@ const FAILED_RESULT = { type: "tool_result", tool_use_id: "toolu-bad", content: 
 
 function callMessages(): readonly unknown[] {
   return [
-    claudeMessages.init(),
+    claudeMessages.init({ tools: ["Read"] }),
     readCall("toolu-good", "msg-1", "00000000-0000-4000-8000-0000000000c1"),
     claudeMessages.toolResult("toolu-good", "read"),
     readCall("toolu-bad", "msg-2", "00000000-0000-4000-8000-0000000000c2"),
