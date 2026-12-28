@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const HELPER = fileURLToPath(new URL("../../../ci/lib/release-tag.sh", import.meta.url));
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+const CHANGELOG = readFileSync(new URL("../../../CHANGELOG.md", import.meta.url), "utf8");
+const STRICT_HOOKS_NOTE = "- Added `Pipeline.resolvesFaults`.";
 
 function run(call: string) {
   const result = spawnSync("bash", ["-c", `. "$1"; ${call}`, "bash", HELPER], { encoding: "utf8", cwd: ROOT });
@@ -42,6 +44,13 @@ describe("ci/lib/release-tag.sh", () => {
   test("the harness-hooks minimum adapters depends on is the version this workspace builds against", () => {
     const hooks = JSON.parse(readFileSync(new URL("../../hooks/package.json", import.meta.url), "utf8")).version;
     expect(run(`dependency_min_version packages/adapters @stateforge-labs/harness-hooks`).stdout).toBe(hooks);
+  });
+
+  test("the harness-hooks version adapters pins was cut with the strict hooks adapters needs, or later", () => {
+    const pinned = run(`dependency_min_version packages/adapters @stateforge-labs/harness-hooks`).stdout;
+    const heading = CHANGELOG.indexOf(`## harness-hooks ${pinned} - `);
+    expect(heading).toBeGreaterThan(-1);
+    expect(CHANGELOG.indexOf(STRICT_HOOKS_NOTE)).toBeGreaterThan(heading);
   });
 
   test("refuses a dependency that is not declared", () => {
