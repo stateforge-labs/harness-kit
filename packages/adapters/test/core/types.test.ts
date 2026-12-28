@@ -28,6 +28,8 @@ describe("constant objects", () => {
       UnknownToolDetection: "unknown-tool-detection",
       SessionStore: "session-store",
       MaxBudget: "max-budget",
+      TextDelta: "text-delta",
+      ToolEnd: "tool-end",
     });
   });
 

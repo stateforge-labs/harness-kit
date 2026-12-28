@@ -25,7 +25,7 @@ export interface AgentEnd {
   readonly stderrTail: string;
 }
 
-/** A started engine run. Its events never carry `finished`; the facet adds it after `done`. `done` settles after a cancel within the engine's own deadline; `tree`, read once `done` has settled, says whether the child process tree was confirmed gone (absent means the engine spawns none). */
+/** A started engine run. Its events never carry `finished`; the facet adds it after `done`. A `text-delta` carries the text as the model wrote it, with a `block` that differs from that of the block before; the facet cuts secrets out and numbers the blocks. A `tool-end` may come before its `tool` or not at all; the facet gives each call one end. `done` settles after a cancel within the engine's own deadline; `tree`, read once `done` has settled, says whether the child process tree was confirmed gone (absent means the engine spawns none). */
 export interface AgentEngineRun {
   readonly events: AsyncIterable<AgentEvent>;
   cancel(): void;

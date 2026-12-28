@@ -66,6 +66,7 @@ export {
   type SdkPlan,
   type TokenUsage,
   type ToolCall,
+  type ToolOutcome,
 } from "../core/run.ts";
 export type { HeadlessHandle } from "../driver/handle.ts";
 export type { Runtime } from "../driver/create-runtime.ts";

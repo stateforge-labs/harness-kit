@@ -1,3 +1,4 @@
+import { CapabilityName, SupportState } from "../core/capability.ts";
 import type { RunFailure } from "../core/failure.ts";
 import { fail, ok, type Result } from "../core/result.ts";
 import { type RuntimeContext, nextRunId, track } from "../driver/context.ts";
@@ -9,6 +10,7 @@ import { driverKeyOf } from "../driver/words.ts";
 import { AbortReason, AgentEventKind, AgentTree, AgentLabel, AgentMessage, RECOVERY_RUN_SUFFIX, SESSION_NOT_FOUND } from "./constants.ts";
 import type { AgentEngineImpl, AgentEngineRun, AgentRunInput } from "./engine.ts";
 import { channel, drain, internalFailure, merge, newSeen, observe, scrub } from "./fold.ts";
+import { liveEvents } from "./live.ts";
 import { admitStart, type AgentPrepared, checkDirs, prepareAgent } from "./prepare.ts";
 import { missedSession, recoverable, recoveryStart } from "./recover.ts";
 import type { Agent, AgentEvent, AgentOptions, AgentOutput, AgentRun, AgentStart } from "./types.ts";
@@ -70,7 +72,10 @@ function launch<I extends string>(ctx: RuntimeContext, prepared: AgentPrepared<I
     stopIdle = idle === undefined || finished ? noop : ctx.clock.after(idle, () => abort(AbortReason.Idle));
   };
 
-  const emit = (event: AgentEvent): void => out.push(scrub(event, prepared.redact));
+  const endsCalls = prepared.capabilities[CapabilityName.ToolEnd].state !== SupportState.Unsupported;
+  const shown = liveEvents({ secrets: prepared.secrets, redact: prepared.redact, endsCalls });
+  const push = (event: AgentEvent): void => out.push(scrub(event, prepared.redact));
+  const emit = (event: AgentEvent): void => shown.take(event).forEach(push);
 
   const inputOf = (runId: string, current: AgentStart): AgentRunInput => ({
     options,
@@ -174,6 +179,7 @@ function launch<I extends string>(ctx: RuntimeContext, prepared: AgentPrepared<I
     stopIdle();
     stopTimeout();
     detach.forEach((undo) => undo());
+    shown.end().forEach(push);
     out.push({ kind: "finished", result: final, tree });
     out.close();
     resolveSettled(final);

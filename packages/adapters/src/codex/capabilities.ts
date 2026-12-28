@@ -30,4 +30,6 @@ export const CODEX_CAPABILITIES: Capabilities = {
   [CapabilityName.UnknownToolDetection]: cell(unmeasuredSupport(AGENT_UNMEASURED), CODEX_SDK_UNKNOWN_TOOL),
   [CapabilityName.SessionStore]: cell(unmeasuredSupport(AGENT_UNMEASURED), CODEX_SDK_NO_STORE),
   [CapabilityName.MaxBudget]: cell(unsupported(UnsupportedReason.NotImplemented)),
+  [CapabilityName.TextDelta]: cell(unsupported(UnsupportedReason.NotImplemented)),
+  [CapabilityName.ToolEnd]: cell(unsupported(UnsupportedReason.NotImplemented)),
 };

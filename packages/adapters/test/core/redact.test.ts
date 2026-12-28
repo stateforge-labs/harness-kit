@@ -1,6 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { REDACTED, redactValue, redactor } from "../../src/core/redact.ts";
+import { pieceRedactor, REDACTED, redactValue, redactor } from "../../src/core/redact.ts";
 import { secret } from "../../src/core/secret.ts";
+
+/** Every way to cut `text` in two. */
+const cuts = (text: string): readonly (readonly [string, string])[] => Array.from({ length: text.length + 1 }, (_, at) => [text.slice(0, at), text.slice(at)] as const);
+
+describe("pieceRedactor", () => {
+  const SECRETS = ["abcab", "bca", "zz"];
+
+  test.each(["x abcab y.", "x bcabcab y.", "ababcabca.", "zzz abc."])("gives for %s, however it is cut, what the redactor gives", (text) => {
+    for (const [first, second] of cuts(text)) {
+      const pieces = pieceRedactor(SECRETS);
+      expect(`${pieces.take(first)}${pieces.take(second)}`).toBe(redactor(SECRETS)(text));
+    }
+  });
+
+  test("holds back what may be the start of a secret", () => {
+    const pieces = pieceRedactor(["secret"]);
+    expect(pieces.take("a sec")).toBe("a ");
+    expect(pieces.take("ond")).toBe("second");
+  });
+});
 
 describe("redactor", () => {
   test("replaces every listed value in a string", () => {

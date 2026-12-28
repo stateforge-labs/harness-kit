@@ -59,6 +59,8 @@ const CAPABILITIES: Capabilities = {
   [CapabilityName.UnknownToolDetection]: AGENT_ONLY,
   [CapabilityName.SessionStore]: AGENT_ONLY,
   [CapabilityName.MaxBudget]: NOWHERE,
+  [CapabilityName.TextDelta]: NOWHERE,
+  [CapabilityName.ToolEnd]: NOWHERE,
 };
 
 function parrotCredential(spec: unknown): Result<CredentialSpec, RunFailure> {

@@ -57,6 +57,8 @@ export const FAKE_CAPABILITIES: Capabilities = {
   [CapabilityName.UnknownToolDetection]: cell(SDK_NOT_BUILT),
   [CapabilityName.SessionStore]: cell(SDK_NOT_BUILT),
   [CapabilityName.MaxBudget]: cell(SDK_NOT_BUILT),
+  [CapabilityName.TextDelta]: cell(SDK_NOT_BUILT),
+  [CapabilityName.ToolEnd]: cell(SDK_NOT_BUILT),
 };
 
 export function fakeCredentialPlan(input: CredentialPlanInput<"fake">): Result<CredentialPlan, RunFailure> {

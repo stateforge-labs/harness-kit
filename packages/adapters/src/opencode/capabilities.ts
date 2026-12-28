@@ -37,6 +37,8 @@ export const OPENCODE_CAPABILITIES: Capabilities = {
   [CapabilityName.UnknownToolDetection]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.UnknownToolDetection)),
   [CapabilityName.SessionStore]: cell(unmeasuredSupport(AGENT_UNMEASURED), sdk(CapabilityName.SessionStore)),
   [CapabilityName.MaxBudget]: cell(unsupported(UnsupportedReason.NotImplemented)),
+  [CapabilityName.TextDelta]: cell(unsupported(UnsupportedReason.NotImplemented), sdk(CapabilityName.TextDelta)),
+  [CapabilityName.ToolEnd]: cell(unsupported(UnsupportedReason.NotImplemented), sdk(CapabilityName.ToolEnd)),
 };
 
 export const OPENCODE_HOOK_SUPPORT: Readonly<Record<HookPoint, Support>> = {

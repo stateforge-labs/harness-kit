@@ -85,14 +85,21 @@ export interface RunOutput {
   readonly output?: JsonValue;
 }
 
+/** How a tool call ended: it gave a result, it gave an error or the run ended first, or it was refused and never ran. */
+export const ToolOutcome = { Done: "done", Failed: "failed", Refused: "refused" } as const;
+export type ToolOutcome = (typeof ToolOutcome)[keyof typeof ToolOutcome];
+
+/** An event of a run. `text-delta` and `tool-end` come from agent runs only, where the cells of the same names say so. */
 export type RunEvent =
   | { readonly kind: "started"; readonly engine: Engine }
   | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "text-delta"; readonly block: number; readonly text: string }
   | { readonly kind: "turn"; readonly n: number }
   | { readonly kind: "compacted" }
   | { readonly kind: "usage"; readonly turn: number; readonly model: string | null; readonly input: number; readonly cacheWrite: number; readonly cacheRead: number; readonly output: number }
   | { readonly kind: "session"; readonly id: SessionId; readonly checkpoint: string | null }
   | { readonly kind: "tool"; readonly id: string; readonly name: string; readonly class: ToolClass; readonly target: string | null; readonly server?: string }
+  | { readonly kind: "tool-end"; readonly id: string; readonly outcome: ToolOutcome }
   | { readonly kind: "refused"; readonly id: string; readonly tool: string; readonly source: "hook" | "unknown-tool" | "permission"; readonly reason: string; readonly text: string | null; readonly server?: string }
   | { readonly kind: "output"; readonly value: JsonValue }
   | { readonly kind: "unrecognised"; readonly payload: unknown }

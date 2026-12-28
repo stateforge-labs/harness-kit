@@ -23,4 +23,6 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
   [CapabilityName.UnknownToolDetection]: cell(SDK_NOT_BUILT, sdk(CapabilityName.UnknownToolDetection)),
   [CapabilityName.SessionStore]: cell(SDK_NOT_BUILT, sdk(CapabilityName.SessionStore)),
   [CapabilityName.MaxBudget]: cell(SDK_NOT_BUILT, sdk(CapabilityName.MaxBudget)),
+  [CapabilityName.TextDelta]: cell(SDK_NOT_BUILT, sdk(CapabilityName.TextDelta)),
+  [CapabilityName.ToolEnd]: cell(SDK_NOT_BUILT, sdk(CapabilityName.ToolEnd)),
 };

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AgentEvent } from "../../../src/agent/types.ts";
 import { claudeSdkEngine, type ClaudeQueryOptions } from "../../../src/claude/engines/sdk.ts";
 import { ASSISTANT, INIT, SESSION, collect as collectRun, fakeQuery, memoryStore, runInput, withUuid } from "../../claude/sdk/support.ts";
-import { agentOf, collect, endOf, failureOf, finishedOf, options, rig, startOf } from "./support.ts";
+import { agentOf, collect, endOf, failureOf, finishedOf, KEY, options, rig, startOf } from "./support.ts";
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
 
@@ -49,6 +49,19 @@ describe("cancel", () => {
     expect(resolved).toBe(true);
     expect(failureOf(finishedOf(await seen)).kind).toBe("cancelled");
     expect(failureOf(await run.settled).kind).toBe("cancelled");
+  });
+
+  test("a cancelled run ends its open call as failed right before finished, and drops what it held back", async () => {
+    const call: AgentEvent = { kind: "tool", id: "call-1", name: "Read", class: "read", target: null };
+    const r = rig([{ events: [call, { kind: "text-delta", block: 1, text: `so ${KEY.slice(0, 5)}` }], hang: true }]);
+    const run = agentOf(r).start(startOf());
+    const seen: AgentEvent[] = [];
+    for await (const event of run.events) {
+      seen.push(event);
+      if (event.kind === "text-delta") void run.cancel();
+    }
+    expect(seen.slice(0, -1)).toEqual([call, { kind: "text-delta", block: 1, text: "so " }, { kind: "tool-end", id: "call-1", outcome: "failed" }]);
+    expect(failureOf(finishedOf(seen)).kind).toBe("cancelled");
   });
 
   test("the finished event says gone when the engine confirmed the tree, and unconfirmed when it gave up", async () => {

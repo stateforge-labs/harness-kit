@@ -24,6 +24,8 @@ const EXPECTED_CLI: Readonly<Record<keyof Capabilities, (typeof supported) | Ret
   [CapabilityName.UnknownToolDetection]: SDK_NOT_BUILT,
   [CapabilityName.SessionStore]: SDK_NOT_BUILT,
   [CapabilityName.MaxBudget]: NOT_IMPLEMENTED,
+  [CapabilityName.TextDelta]: NOT_IMPLEMENTED,
+  [CapabilityName.ToolEnd]: NOT_IMPLEMENTED,
 };
 
 describe("claude capabilities", () => {
