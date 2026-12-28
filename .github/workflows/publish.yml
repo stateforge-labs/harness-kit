@@ -69,7 +69,12 @@ jobs:
       - if: steps.seen.outputs.published != 'true'
         run: bun run build
       - if: steps.seen.outputs.published != 'true'
-        run: bun run test
+        # the two published packages; GitLab runs the whole suite for the same tag, with the private hook server
+        env:
+          BUN_OPTIONS: --conditions=stateforge-source
+        run: |
+          bun tools/check-boundaries.ts
+          bun test --timeout 30000 ./packages/hooks/ ./packages/adapters/
       - name: Publish with OIDC and provenance
         if: steps.seen.outputs.published != 'true'
         run: npm publish
