@@ -35,9 +35,10 @@ describe("ci/lib/release-tag.sh", () => {
   );
 
   test("reads the minimum of a caret range from a package's dependencies", () => {
+    const dep = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dependencies["@stateforge-labs/harness-hooks"] as string;
     expect(run(`dependency_min_version packages/adapters @stateforge-labs/harness-hooks`)).toMatchObject({
       status: 0,
-      stdout: "0.5.0",
+      stdout: dep.replace(/^[\^~]/, ""),
     });
   });
 

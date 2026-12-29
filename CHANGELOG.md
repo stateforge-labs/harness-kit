@@ -18,6 +18,19 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added the install bundle (`HOOK_INSTALL_DIR`, `GET`/`HEAD /install/<path>`), `scripts/build-install.ts` and `install/install.sh` (install, `--check`, `--refresh`, `--rollback`). The bundle is **not signed**: the gateway's Authentik check covers every download, and the manifest's sha256 and size values catch a corrupt one. A lower `serial` is refused unless `--allow-downgrade`. There is no `manifest.json.sig`, no `allowed_signers`, no `not_after` and no signing job in CI (ADR 0006).
 - Changed: the calls to the policy service forward the person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) and name the service with `x-eng-internal-caller`; hooks-server has no login of its own and sends no `authorization` header and no `x-eng-internal-token`. `HOOK_POLICY_TOKEN` is removed: a set value stops the server at start (exit 2). `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` also stops it. See ADR 0006.
 
+## harness-adapters 0.9.0 - 2026-12-29
+
+### `@stateforge-labs/harness-adapters`
+
+- Added full Antigravity (`agy` v1.6.5) runtime and hook bridge support under `./antigravity`, registered in `builtinDrivers()` and `./declaration`.
+- Needs `@stateforge-labs/harness-hooks` 0.6.0.
+
+## harness-hooks 0.6.0 - 2026-12-29
+
+### `@stateforge-labs/harness-hooks`
+
+- Added the Antigravity (`agy` v1.6.5) hook adapter (`SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`) with strict camelCase protojson I/O, optional `rootConversationId`, `call_mcp_tool` name constant, generated schemas, and symlink-refusing `hooks.json` installer/merger.
+
 ## harness-adapters 0.8.1 - 2026-12-28
 
 ### `@stateforge-labs/harness-adapters`

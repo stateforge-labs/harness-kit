@@ -551,7 +551,7 @@ describe("e2e: the bundle carries the binaries", () => {
       await Bun.write(exe, unpacked);
       chmodSync(exe, 0o755);
       const version = await run(["version"], {}, "", [exe]);
-      expect(version.stdout).toBe("harness-hooks 0.5.0+5\n");
+      expect(version.stdout).toBe(`harness-hooks ${packageVersion()}+5\n`);
     } finally {
       rmSync(a.root, { recursive: true, force: true });
       rmSync(b.root, { recursive: true, force: true });

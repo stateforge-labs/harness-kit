@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { packageVersion } from "@stateforge-labs/harness-hooks";
 import {
   BOOTSTRAP_SH,
   REAL_BUILD,
@@ -44,7 +45,7 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     const { front, m } = await fresh();
     const r = await install(front, m, []);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain("checked: harness-hooks 0.5.0 serial 1");
+    expect(r.stdout).toContain(`checked: harness-hooks ${packageVersion()} serial 1`);
     expect(r.stdout).toContain("re-run with --apply");
     nothingWritten(m);
   });
