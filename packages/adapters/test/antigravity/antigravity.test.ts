@@ -23,9 +23,11 @@ import { fakeClock } from "../../src/testing/fake-clock.ts";
 import { fakeFs } from "../../src/testing/fake-fs.ts";
 
 class FakeChild extends EventEmitter implements AntigravityChildProcess {
+  readonly pid?: number | undefined;
   readonly writes: string[] = [];
   stdinEnded = false;
   killedSignals: Array<NodeJS.Signals | undefined> = [];
+  killReturn = true;
   readonly stdout = new EventEmitter();
   readonly stderr = new EventEmitter();
   readonly stdin = {
@@ -37,9 +39,13 @@ class FakeChild extends EventEmitter implements AntigravityChildProcess {
     },
     on: () => {},
   };
+  constructor(pid?: number) {
+    super();
+    this.pid = pid;
+  }
   kill(signal?: NodeJS.Signals): boolean {
     this.killedSignals.push(signal);
-    return true;
+    return this.killReturn;
   }
 }
 
@@ -188,6 +194,7 @@ describe("antigravity cli and agent NDJSON streaming", () => {
   const TOOL_ACTIVE = '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo ok"}}}}';
   const TOOL_DONE = '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":3,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo ok"},"output":"ok\\n"}}}';
   const TOOL_ERR = '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":4,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"false"},"error":{"type":"exit","message":"exit status 1"}}}}';
+  const TOOL_ERR_STR = '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":5,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"exit 2"},"error":"exit status 2"}}}';
   const RESULT_OK = '{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"Hello","duration_seconds":1.2,"num_turns":1,"structured_output":{"ok":true},"usage":{"input_tokens":10,"output_tokens":2,"thinking_tokens":0,"cache_read_tokens":4,"total_tokens":12}}}';
 
   test("cliEngine builds stream-json argv with stdin NDJSON user message", () => {
@@ -226,6 +233,7 @@ describe("antigravity cli and agent NDJSON streaming", () => {
       { kind: "tool-result", id: "step-3", result: "ok\n", error: null },
     ]);
     expect(parseAntigravityLine(TOOL_ERR)[1]).toEqual({ kind: "tool-result", id: "step-4", result: null, error: "exit status 1" });
+    expect(parseAntigravityLine(TOOL_ERR_STR)[1]).toEqual({ kind: "tool-result", id: "step-5", result: null, error: "exit status 2" });
     expect(parseAntigravityLine(RESULT_OK).map((e) => e.kind)).toEqual(["session", "final", "output", "usage", "cost"]);
   });
 
@@ -268,7 +276,7 @@ describe("antigravity cli and agent NDJSON streaming", () => {
       for await (const event of run.events) collected.push(event);
     })();
 
-    child.stdout.emit("data", `${INIT}\n${DELTA_1}\n${DELTA_2}\n${TOOL_ACTIVE}\n${TOOL_DONE}\n${TOOL_ERR}\n${RESULT_OK}\n`);
+    child.stdout.emit("data", `${INIT}\n${DELTA_1}\n${DELTA_2}\n${TOOL_ACTIVE}\n${TOOL_DONE}\n${TOOL_ERR}\n${TOOL_ERR_STR}\n${RESULT_OK}\n`);
     child.stdout.emit("data", '{"event":"step_update","step_update":{"step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"gem-secret"}}\n');
     child.emit("close", 0, null);
 
@@ -291,11 +299,57 @@ describe("antigravity cli and agent NDJSON streaming", () => {
     expect(collected.filter((e) => e.kind === "tool-end")).toEqual([
       { kind: "tool-end", id: "step-3", outcome: "done" },
       { kind: "tool-end", id: "step-4", outcome: "failed" },
+      { kind: "tool-end", id: "step-5", outcome: "failed" },
     ]);
     expect(JSON.stringify(collected)).not.toContain("gem-secret");
   });
 
-  test("agent engine cancels deterministically with SIGTERM", async () => {
+  test("agent engine cancels detached process group with negative pid and falls back on failure", async () => {
+    const groupSignals: Array<[number, NodeJS.Signals]> = [];
+    const child = new FakeChild(4242);
+    const engine = antigravityAgentEngine({
+      spawn: () => child,
+      platform: "linux",
+      killGroup: (pgid, signal) => {
+        groupSignals.push([pgid, signal]);
+        return Promise.resolve(true);
+      },
+    });
+    const run = engine.start(baseAgentInput());
+    const drain = (async () => {
+      for await (const _event of run.events) {
+      }
+    })();
+    run.cancel();
+    child.emit("close", null, "SIGTERM");
+    await drain;
+    const ended = await run.done;
+    expect(groupSignals).toEqual([[-4242, "SIGTERM"]]);
+    expect(child.killedSignals).toEqual([]);
+    expect(run.tree?.()).toBe("gone");
+    expect(!ended.ok && ended.failure.kind).toBe("cancelled");
+
+    const fallbackChild = new FakeChild(5151);
+    fallbackChild.killReturn = false;
+    const fallbackEngine = antigravityAgentEngine({
+      spawn: () => fallbackChild,
+      platform: "linux",
+      killGroup: () => Promise.resolve(false),
+    });
+    const fallbackRun = fallbackEngine.start(baseAgentInput());
+    const fallbackDrain = (async () => {
+      for await (const _event of fallbackRun.events) {
+      }
+    })();
+    fallbackRun.cancel();
+    fallbackChild.emit("close", null, "SIGTERM");
+    await fallbackDrain;
+    await fallbackRun.done;
+    expect(fallbackChild.killedSignals).toEqual(["SIGTERM"]);
+    expect(fallbackRun.tree?.()).toBe("unconfirmed");
+  });
+
+  test("agent engine cancels deterministically with SIGTERM when pid is absent", async () => {
     const child = new FakeChild();
     const engine = antigravityAgentEngine({ spawn: () => child });
     const run = engine.start(baseAgentInput());

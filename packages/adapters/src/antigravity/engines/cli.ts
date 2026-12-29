@@ -42,6 +42,14 @@ function antigravityArgs(input: EngineInput<"antigravity">, policy: PolicyApplie
   ];
 }
 
+export function toolErrorMessage(raw: unknown): string | null {
+  if (typeof raw === "string") {
+    return raw === "" ? null : raw;
+  }
+  const row = obj(raw);
+  return str(row[AntigravityJson.Message]) ?? str(row[AntigravityJson.Type]);
+}
+
 function stepToolEvents(step: Row): readonly EngineEvent[] {
   if (str(step[AntigravityJson.State]) !== AntigravityStepStateName.Done) {
     return [];
@@ -55,8 +63,7 @@ function stepToolEvents(step: Row): readonly EngineEvent[] {
   const id = `step-${stepIndex ?? 0}`;
   const params = obj(info[AntigravityJson.Parameters]);
   const args = isJsonValue(params) ? params : null;
-  const errObj = obj(info[AntigravityJson.Error]);
-  const errMsg = str(errObj[AntigravityJson.Message]);
+  const errMsg = toolErrorMessage(info[AntigravityJson.Error]);
   const output = str(info[AntigravityJson.Output]);
   return [
     {

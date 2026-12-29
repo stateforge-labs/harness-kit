@@ -24,7 +24,7 @@ import {
 import { ANTIGRAVITY_BINARY, ANTIGRAVITY_ID } from "../id.ts";
 import { antigravityToolClass, antigravityToolTarget } from "../tools.ts";
 import { turnUsageFromAntigravity } from "../usage.ts";
-import { antigravityUserMessage } from "./cli.ts";
+import { antigravityUserMessage, toolErrorMessage } from "./cli.ts";
 
 export interface AntigravityAgentHarnessOptions {
   readonly dangerouslySkipPermissions?: boolean;
@@ -33,6 +33,7 @@ export interface AntigravityAgentHarnessOptions {
 }
 
 export interface AntigravityChildProcess {
+  readonly pid?: number | undefined;
   readonly stdin: { write(chunk: string): unknown; end(): unknown; on(event: "error", cb: () => void): unknown } | null;
   readonly stdout: { on(event: "data", cb: (chunk: Uint8Array | string) => void): unknown; on(event: "error", cb: () => void): unknown } | null;
   readonly stderr: { on(event: "data", cb: (chunk: Uint8Array | string) => void): unknown; on(event: "error", cb: () => void): unknown } | null;
@@ -47,10 +48,24 @@ export type AntigravitySpawnFn = (
   options: { readonly cwd: string; readonly env: Readonly<Record<string, string>>; readonly detached: true; readonly stdio: readonly ["pipe", "pipe", "pipe"] },
 ) => AntigravityChildProcess;
 
+export type AntigravityKillGroupFn = (pgid: number, signal: NodeJS.Signals) => Promise<boolean>;
+
 export interface AntigravityAgentEngineOptions {
   readonly spawn?: AntigravitySpawnFn;
+  readonly killGroup?: AntigravityKillGroupFn;
+  readonly platform?: string;
   readonly binary?: string;
 }
+
+const defaultKillGroup: AntigravityKillGroupFn = (pgid, signal) =>
+  Promise.resolve()
+    .then(() => {
+      process.kill(pgid, signal);
+    })
+    .then(
+      () => true,
+      () => false,
+    );
 
 const defaultSpawn: AntigravitySpawnFn = (program, args, options): AntigravityChildProcess =>
   nodeSpawn(program, [...args], {
@@ -149,7 +164,7 @@ function handleToolStep(step: Row, state: StreamState, push: (event: AgentEvent)
     });
   }
   if (stepState === AntigravityStepStateName.Done) {
-    const hasError = str(obj(info[AntigravityJson.Error])[AntigravityJson.Message]) !== null;
+    const hasError = toolErrorMessage(info[AntigravityJson.Error]) !== null;
     push({
       kind: "tool-end",
       id,
@@ -315,6 +330,8 @@ function endResult(code: number | null, signal: string | null, stderrTail: strin
 
 export function antigravityAgentEngine(engineOptions: AntigravityAgentEngineOptions = {}): AgentEngineImpl<"antigravity"> {
   const spawnFn = engineOptions.spawn ?? defaultSpawn;
+  const killGroupFn = engineOptions.killGroup ?? defaultKillGroup;
+  const platform = engineOptions.platform ?? process.platform;
   const binary = engineOptions.binary ?? ANTIGRAVITY_BINARY;
 
   return {
@@ -353,6 +370,7 @@ export function antigravityAgentEngine(engineOptions: AntigravityAgentEngineOpti
       let cancelled = false;
       let settled = false;
       let tree: AgentTree = AgentTree.Gone;
+      let pendingKill: Promise<void> = Promise.resolve();
       let resolveDone: (result: Result<AgentEnd, RunFailure>) => void = () => {};
       const done = new Promise<Result<AgentEnd, RunFailure>>((resolve) => {
         resolveDone = resolve;
@@ -363,8 +381,10 @@ export function antigravityAgentEngine(engineOptions: AntigravityAgentEngineOpti
           return;
         }
         settled = true;
-        queue.close();
-        resolveDone(result);
+        void pendingKill.then(() => {
+          queue.close();
+          resolveDone(result);
+        });
       };
 
       const child = spawnFn(binary, args, {
@@ -386,8 +406,16 @@ export function antigravityAgentEngine(engineOptions: AntigravityAgentEngineOpti
           return;
         }
         cancelled = true;
-        const sent = child.kill("SIGTERM");
-        if (!sent) {
+        const pid = child.pid;
+        if (typeof pid === "number" && pid > 0 && platform !== "win32") {
+          pendingKill = killGroupFn(-pid, "SIGTERM").then((okSignal) => {
+            if (!okSignal && !child.kill("SIGTERM")) {
+              tree = AgentTree.Unconfirmed;
+            }
+          });
+          return;
+        }
+        if (!child.kill("SIGTERM")) {
           tree = AgentTree.Unconfirmed;
         }
       };
