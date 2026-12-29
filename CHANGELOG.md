@@ -18,6 +18,13 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added the install bundle (`HOOK_INSTALL_DIR`, `GET`/`HEAD /install/<path>`), `scripts/build-install.ts` and `install/install.sh` (install, `--check`, `--refresh`, `--rollback`). The bundle is **not signed**: the gateway's Authentik check covers every download, and the manifest's sha256 and size values catch a corrupt one. A lower `serial` is refused unless `--allow-downgrade`. There is no `manifest.json.sig`, no `allowed_signers`, no `not_after` and no signing job in CI (ADR 0006).
 - Changed: the calls to the policy service forward the person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) and name the service with `x-eng-internal-caller`; hooks-server has no login of its own and sends no `authorization` header and no `x-eng-internal-token`. `HOOK_POLICY_TOKEN` is removed: a set value stops the server at start (exit 2). `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` also stops it. See ADR 0006.
 
+## harness-adapters 0.9.2 - 2026-12-29
+
+### `@stateforge-labs/harness-adapters`
+
+- Changed: `OPENCODE_DRIVER.run.agent` now attaches `openCodeSdkEngine()` by default so `createRuntime().agent("opencode", options)` uses OpenCode's agent engine without requiring `agentEngines` injection (passing `agentEngines: { opencode: openCodeSdkEngine({ installDir }) }` continues to override it).
+- Needs `@stateforge-labs/harness-hooks` 0.6.1.
+
 ## harness-adapters 0.9.1 - 2026-12-29
 
 ### `@stateforge-labs/harness-adapters`

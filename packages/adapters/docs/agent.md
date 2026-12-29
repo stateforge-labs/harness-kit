@@ -4,7 +4,7 @@
 events and one settled result. An agent run goes through the vendor SDK engine of the harness. The CLI engine is never used for an agent run:
 an options object that asks for it (`engine: "cli"`, which the type does not allow) returns `unsupported` with `why: "agent-runs-use-the-sdk-engine"` before anything starts.
 
-The built-in SDK engine is Claude's; the one for [OpenCode](#opencode) is injected. Claude runs through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.358. The SDK is an optional peer
+The built-in SDK engines are Claude's, OpenCode's and Antigravity's. Claude runs through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.358. The SDK is an optional peer
 dependency: the package does not install it, so a consumer that starts agent runs adds it with
 `bun add --exact @anthropic-ai/claude-agent-sdk@0.3.358` or `npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.358`. The package
 loads it with a dynamic import inside the first `start`, so importing the package, or using the one-shot `headless` facet, never loads it.
@@ -327,8 +327,8 @@ word make the whole runtime refuse every call with `invalid-config` on `drivers`
 
 ## OpenCode
 
-The engine for OpenCode 2.5.1 comes from `@stateforge-labs/harness-adapters/opencode/agent` and is passed in:
-`createRuntime({ agentEngines: { opencode: openCodeSdkEngine({ installDir }) } })`. OpenCode is not a dependency of this package: install
+The engine for OpenCode 2.5.1 is attached to `OPENCODE_DRIVER.run.agent` by default and is also exported from `@stateforge-labs/harness-adapters/opencode/agent`
+for custom wiring: `createRuntime({ agentEngines: { opencode: openCodeSdkEngine({ installDir }) } })`. OpenCode is not a dependency of this package: install
 `@opencode/sdk` at exactly 2.5.1 (`npm install @opencode/sdk@2.5.1` in a folder of your own) and give that folder as `installDir`; without it the
 engine looks in the `node_modules` above this package. It runs in
 a Node child (24.15 or later, up to 26) while the MCP client, the bearers and the hooks stay in your process. The start takes about 8

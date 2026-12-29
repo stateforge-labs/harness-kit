@@ -9,6 +9,8 @@ import { builtinDrivers } from "../../../src/drivers.ts";
 import { openCodeSdkEngine } from "../../../src/opencode/agent.ts";
 import { OPENCODE_DRIVER } from "../../../src/opencode/driver.ts";
 import { createRuntime } from "../../../src/runtime/index.ts";
+import { fakeClock } from "../../../src/testing/fake-clock.ts";
+import { fakeFs } from "../../../src/testing/fake-fs.ts";
 import { fakeChild } from "./fake-child.ts";
 import { KEY } from "./run-input.ts";
 import type { ChildMessage } from "../../../src/opencode/engines/sdk/protocol.ts";
@@ -68,10 +70,31 @@ describe("OpenCode through the runtime, with a child in memory", () => {
       expect(child.requests).toEqual([]);
     }
   });
+
+  test("the built-in runtime wires openCodeSdkEngine() without agentEngines injection", async () => {
+    const dirs = { cwd: "/w/cwd", home: "/w/home", configDir: "/w/config", tmpDir: "/w/tmp" };
+    await using runtime = createRuntime({ source: {}, clock: fakeClock(), fs: fakeFs({ dirs: Object.values(dirs) }) });
+    const agent = runtime.agent("opencode", {
+      credential: { mode: "api-key", key: secret(KEY), baseUrl: "http://127.0.0.1:9" },
+      dirs,
+      tools: { builtins: "off", mcp: [], settings: "none" },
+      env: { kind: "closed", set: { PATH: "/usr/bin:/bin" } },
+      binary: { path: "/opt/node", runtime: "node" },
+    });
+    expect(agent.ok).toBe(true);
+    if (!agent.ok) return;
+    const run = agent.value.start({ instructions: "be brief", prompt: "count", model: "stand-in-model", maxTurns: 3 });
+    const events: string[] = [];
+    for await (const event of run.events) events.push(event.kind);
+    const result = await run.settled;
+    expect(result).toMatchObject({ ok: false, failure: { kind: "unavailable", message: expect.stringContaining("@opencode/sdk") } });
+    expect(events).toEqual(["started", "finished"]);
+  });
 });
 
 describe("what the driver declares", () => {
   test("is the key account of one maker, its protocol, its tool names and what a broken hook does", () => {
+    expect(OPENCODE_DRIVER.run.agent?.harness).toBe("opencode");
     expect(OPENCODE_DRIVER.agentFacts).toMatchObject({
       program: "2.5.1",
       accounts: [{ provider: "anthropic", kind: "key" }],

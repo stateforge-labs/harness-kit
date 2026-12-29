@@ -106,8 +106,9 @@ events and a `settled` result that never rejects. This release has the Claude Ag
 exactly 0.3.358, an optional peer dependency you add yourself, see Install). The SDK is loaded by a dynamic import at the first run, so
 importing the package never loads it; a run without it ends `unavailable` with a message that names the package and the version to add.
 A CLI agent run is refused as
-`unsupported` before anything starts. An engine for OpenCode 2.5.1 comes from `@stateforge-labs/harness-adapters/opencode/agent` and is passed
-to the runtime; [docs/agent.md](docs/agent.md#opencode) says how to install OpenCode, which Node it needs, what differs and what is refused. The program below reads `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_BASE_URL`) from its own environment
+`unsupported` before anything starts. The OpenCode 2.5.1 engine is attached to the built-in `opencode` driver by default; pass
+`agentEngines: { opencode: openCodeSdkEngine({ installDir }) }` from `@stateforge-labs/harness-adapters/opencode/agent` to override
+the install directory or inject test seams. [docs/agent.md](docs/agent.md#opencode) says how to install OpenCode, which Node it needs, what differs and what is refused. The program below reads `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_BASE_URL`) from its own environment
 and prints the answer; the library never reads a credential from the environment on its own.
 
 ```ts

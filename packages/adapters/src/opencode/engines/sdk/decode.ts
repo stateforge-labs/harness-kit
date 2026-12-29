@@ -1,9 +1,8 @@
-import { Harness } from "@stateforge-labs/harness-hooks";
 import { isFinishingTool, toolNameOf, type RunTools } from "../../../agent/tool-names.ts";
 import type { AgentEvent, AgentOutput, TurnUsage } from "../../../agent/types.ts";
 import type { JsonObject } from "../../../core/json.ts";
 import { obj, str, type Row } from "../../../core/rows.ts";
-import { toolClass, toolTarget } from "../../../tools.ts";
+import { opencodeToolClass, opencodeToolTarget } from "../../tools.ts";
 import { RefusedReason, StepEvent } from "./parent-constants.ts";
 
 export interface Decoder {
@@ -66,7 +65,7 @@ export function decoder(input: DecoderInput): Decoder {
     }
     const { name, server } = toolNameOf(raw, input.runTools);
     const owner = server === null ? {} : { server };
-    out.push({ kind: "tool", id, name, class: toolClass(Harness.OpenCode, raw), target: toolTarget(Harness.OpenCode, raw, obj(row["input"])), ...owner });
+    out.push({ kind: "tool", id, name, class: opencodeToolClass(raw), target: opencodeToolTarget(obj(row["input"])), ...owner });
     if (!input.own.has(raw)) {
       out.push({ kind: "refused", id, tool: name, source: "unknown-tool", reason: RefusedReason.UnknownTool, text: null, ...owner });
     }
