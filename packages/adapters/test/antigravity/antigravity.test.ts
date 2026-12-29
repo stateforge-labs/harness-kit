@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Harness, Pipeline } from "@stateforge-labs/harness-hooks";
 import { ANTIGRAVITY_CAPABILITIES } from "../../src/antigravity/capabilities.ts";
 import { buildAntigravityMcpServers } from "../../src/antigravity/config.ts";
@@ -9,12 +13,20 @@ import { antigravityAgentEngine, buildAntigravityAgentArgs, type AntigravityChil
 import { antigravityCli, parseAntigravityLine } from "../../src/antigravity/engines/cli.ts";
 import { ANTIGRAVITY_HARNESS_OPTIONS } from "../../src/antigravity/harness-options.ts";
 import { ANTIGRAVITY_HOOK_SUPPORT } from "../../src/antigravity/hook-support.ts";
-import { evaluateAntigravityConfinement } from "../../src/antigravity/hooks/bridge.ts";
+import { evaluateAntigravityConfinement, startAntigravityHookBridge } from "../../src/antigravity/hooks/bridge.ts";
 import { inspectAntigravity } from "../../src/antigravity/inspect.ts";
 import { ANTIGRAVITY_MEASUREMENTS } from "../../src/antigravity/measurements.ts";
 import { antigravityPlanNotes, AntigravityPlanNote } from "../../src/antigravity/plan-notes.ts";
 import { antigravityPolicyNotice } from "../../src/antigravity/policy.ts";
 import { extractAntigravityMcpCall } from "../../src/antigravity/mcp-call.ts";
+import {
+  antigravityBrainDir,
+  antigravityConversationDbPath,
+  hydrateAntigravitySession,
+  isValidAntigravitySessionId,
+  persistAntigravitySession,
+  removeAntigravityBrain,
+} from "../../src/antigravity/session-store.ts";
 import { ANTIGRAVITY_TOOL_NAMING, antigravityRunTools } from "../../src/antigravity/tool-naming.ts";
 import { antigravityToolClass, antigravityToolTarget } from "../../src/antigravity/tools.ts";
 import { ANTIGRAVITY_TRANSCRIPT } from "../../src/antigravity/transcript.ts";
@@ -204,6 +216,120 @@ describe("antigravity MCP config, confinement, tool naming, harness options, and
     expect(ANTIGRAVITY_HARNESS_OPTIONS.safeParse({ dangerouslySkipPermissions: true }).success).toBe(false);
     expect(ANTIGRAVITY_HARNESS_OPTIONS.safeParse({ unknown: 1 }).success).toBe(false);
     expect(antigravityPlanNotes({ mode: "api-key", settings: "none", injected: [] })).toContain(AntigravityPlanNote.WorkspaceCustomizationsLoad);
+  });
+
+  test("rejects traversal sessionIds in session-store path builders and operations", async () => {
+    const home = await mkdtemp(join(tmpdir(), "agy-store-test-"));
+    try {
+      const sentinel = join(home, ".gemini", "antigravity-cli", "keep");
+      await mkdir(sentinel, { recursive: true });
+      await writeFile(join(sentinel, "marker.txt"), "safe", "utf8");
+
+      const store = appendOnlyTranscriptStore();
+      const badIds = ["", ".", "..", "../keep", "a/b", "a\\b", "bad\0id", "foo..bar"];
+      for (const bad of badIds) {
+        expect(isValidAntigravitySessionId(bad)).toBe(false);
+        expect(() => antigravityConversationDbPath(home, bad)).toThrow(RangeError);
+        expect(() => antigravityBrainDir(home, bad)).toThrow(RangeError);
+        const hydrated = await hydrateAntigravitySession(store, "/work", home, bad);
+        expect(!hydrated.ok && hydrated.failure.kind).toBe("invalid-config");
+        const persisted = await persistAntigravitySession(store, "/work", home, bad, "u1");
+        expect(!persisted.ok && persisted.failure.kind).toBe("invalid-config");
+        await expect(removeAntigravityBrain(home, bad)).rejects.toThrow(RangeError);
+      }
+
+      expect((await stat(join(sentinel, "marker.txt"))).isFile()).toBe(true);
+      expect(isValidAntigravitySessionId("conv-1")).toBe(true);
+      expect(isValidAntigravitySessionId("00000000-0000-4000-8000-deadbeef0000")).toBe(true);
+      expect(antigravityConversationDbPath(home, "conv-1")).toBe(join(home, ".gemini", "antigravity-cli", "conversations", "conv-1.db"));
+      expect(antigravityBrainDir(home, "conv-1")).toBe(join(home, ".gemini", "antigravity-cli", "brain", "conv-1"));
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("hook bridge handles handler rejections per event and closes keep-alive connections cleanly", async () => {
+    const home = await mkdtemp(join(tmpdir(), "agy-bridge-test-"));
+    const agent = new HttpAgent({ keepAlive: true });
+    const bridge = await startAntigravityHookBridge({
+      homeDir: home,
+      tools: { builtins: "off", mcp: [], settings: "harness-default" },
+      target: {
+        get pipeline(): Pipeline {
+          throw new Error("boom-pipeline");
+        },
+      },
+      observer: {
+        refused() {},
+        ended() {},
+        context() {},
+        stopCheck() {
+          throw new Error("boom-stop");
+        },
+      },
+      onConfinementRefused() {
+        throw new Error("boom-confinement");
+      },
+    });
+    try {
+      const tokenLine = (await readFile(join(home, ".gemini", "config", "hook.token"), "utf8")).trim();
+      const token = tokenLine.slice(tokenLine.indexOf(":") + 1).trim();
+      const post = (event: string, body: Record<string, unknown>): Promise<{ status: number; connection: string | undefined; json: Record<string, unknown> }> =>
+        new Promise((resolve, reject) => {
+          const payload = JSON.stringify(body);
+          const req = httpRequest(
+            {
+              host: "127.0.0.1",
+              port: bridge.port,
+              path: `/?event=${encodeURIComponent(event)}`,
+              method: "POST",
+              agent,
+              headers: {
+                "content-type": "application/json",
+                "content-length": String(Buffer.byteLength(payload)),
+                "x-agy-hook-token": token,
+                connection: "keep-alive",
+              },
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on("data", (chunk: Buffer) => chunks.push(chunk));
+              res.on("end", () => {
+                resolve({
+                  status: res.statusCode ?? 0,
+                  connection: res.headers.connection,
+                  json: JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>,
+                });
+              });
+            },
+          );
+          req.on("error", reject);
+          req.end(payload);
+        });
+
+      const pre = await post("PreToolUse", { hookEventName: "PreToolUse", toolCall: { id: "c1", name: "run_command", args: {} } });
+      expect(pre.status).toBe(200);
+      expect(pre.connection).toBe("close");
+      expect(pre.json).toEqual({ decision: "deny", reason: "hook-broken" });
+      expect(bridge.brokenStop()).toBe(false);
+
+      const postTool = await post("PostToolUse", { hookEventName: "PostToolUse", toolCall: { id: "c1", name: "run_command", args: {} } });
+      expect(postTool.status).toBe(200);
+      expect(postTool.connection).toBe("close");
+      expect(postTool.json).toEqual({});
+      expect(bridge.brokenStop()).toBe(false);
+
+      const stop = await post("Stop", { hookEventName: "Stop" });
+      expect(stop.status).toBe(200);
+      expect(stop.connection).toBe("close");
+      expect(stop.json).toEqual({});
+      expect(bridge.brokenStop()).toBe(true);
+
+      await bridge.close();
+    } finally {
+      agent.destroy();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 

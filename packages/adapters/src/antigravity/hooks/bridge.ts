@@ -162,9 +162,22 @@ function matchesToken(given: string | undefined, expected: Buffer): boolean {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+function eventOfRequest(req: IncomingMessage): string {
+  const raw = req.url ?? "/";
+  const queryIndex = raw.indexOf("?");
+  if (queryIndex < 0) {
+    return "";
+  }
+  return new URLSearchParams(raw.slice(queryIndex + 1)).get("event") ?? "";
+}
+
 function writeJson(res: ServerResponse, status: number, body: Record<string, unknown>): void {
   const payload = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) });
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": String(Buffer.byteLength(payload)),
+    connection: "close",
+  });
   res.end(payload);
 }
 
@@ -237,8 +250,7 @@ export async function startAntigravityHookBridge(options: AntigravityHookBridgeO
       writeJson(res, 403, {});
       return;
     }
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const event = url.searchParams.get("event") ?? "";
+    const event = eventOfRequest(req);
     const text = await readBody(req);
     const payload = parseRow(text);
     if (payload === null) {
@@ -292,9 +304,18 @@ export async function startAntigravityHookBridge(options: AntigravityHookBridgeO
 
   const server: Server = createServer((req, res) => {
     void handleRequest(req, res).then(undefined, () => {
-      if (!res.headersSent) {
-        writeJson(res, 200, encodeAntigravityOutput({ deny: { reason: HOOK_BROKEN } }, AntigravityHook.PreToolUse));
+      if (res.headersSent) {
+        return;
       }
+      const event = eventOfRequest(req);
+      if (event === AntigravityHook.PreToolUse) {
+        writeJson(res, 200, encodeAntigravityOutput({ deny: { reason: HOOK_BROKEN } }, AntigravityHook.PreToolUse));
+        return;
+      }
+      if (event === AntigravityHook.Stop) {
+        stopBroken = true;
+      }
+      writeJson(res, 200, {});
     });
   });
 
@@ -320,6 +341,7 @@ export async function startAntigravityHookBridge(options: AntigravityHookBridgeO
   const close = async (): Promise<void> => {
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
+      server.closeAllConnections?.();
     });
     await Promise.all([
       rm(hooksPath, { force: true }),

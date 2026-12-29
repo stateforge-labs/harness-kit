@@ -188,6 +188,7 @@ export const AntigravityMessage = {
   UnknownTool: "MCP tool is not allowed for this run",
   BearerMissing: "the closed environment carries no value for an endpoint bearer",
   StoreFailed: "the transcript store rejected a write",
+  InvalidSessionId: "the session identifier is invalid",
   SessionNotFound: "the session to resume was not found",
   StopHookBroken: "the last Stop hook check of the agent run broke, so the run does not count as done",
   MaxTurns: "the agent run stopped at the turn limit",
