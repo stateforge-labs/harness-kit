@@ -14,7 +14,7 @@ async function run(script: string, args: string[]) {
 
 beforeAll(async () => {
   copy = await mkdtemp(join(tmpdir(), "harness-hooks-gen-"));
-  for (const h of ["claude", "codex", "opencode"]) {
+  for (const h of ["claude", "codex", "opencode", "antigravity"]) {
     for (const d of [`src/adapters/${h}/handlers`, `src/adapters/${h}/events`, `schemas/${h}`]) await cp(join(repo, d), join(copy, d), { recursive: true });
     await cp(join(repo, `src/adapters/${h}/schemas.ts`), join(copy, `src/adapters/${h}/schemas.ts`));
   }

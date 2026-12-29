@@ -4,7 +4,7 @@ import { Harness } from "../src/core/event.ts";
 import { emit, parseArgs } from "./lib/emit.ts";
 
 export const HARNESSES: readonly string[] = Object.values(Harness);
-const CONSTANTS: Record<string, string> = { [Harness.Claude]: "ClaudeHook", [Harness.Codex]: "CodexHook", [Harness.OpenCode]: "OpenCodeHook" };
+const CONSTANTS: Record<string, string> = { [Harness.Claude]: "ClaudeHook", [Harness.Codex]: "CodexHook", [Harness.OpenCode]: "OpenCodeHook", [Harness.Antigravity]: "AntigravityHook" };
 
 const { check, root } = parseArgs();
 const files = new Map<string, string>();

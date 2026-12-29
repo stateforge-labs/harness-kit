@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "artifactDirectoryPath": {
+      "type": "string"
+    },
+    "conversationId": {
+      "type": "string"
+    },
+    "cwd": {
+      "type": "string"
+    },
+    "hookEventName": {
+      "type": "string"
+    },
+    "lastUserInput": {
+      "type": "string"
+    },
+    "modelName": {
+      "type": "string"
+    },
+    "transcriptPath": {
+      "type": "string"
+    },
+    "workspacePaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "continuationActive": {
+      "type": "boolean"
+    },
+    "error": {
+      "type": "string"
+    },
+    "executionNum": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "fullyIdle": {
+      "type": "boolean"
+    },
+    "terminationReason": {
+      "type": "string",
+      "enum": [
+        "NO_TOOL_CALL",
+        "MAX_INVOCATIONS",
+        "MAX_FORCED_INVOCATIONS",
+        "MAX_TOKEN_BUDGET_EXCEEDED",
+        "ERROR",
+        "USER_CANCELED",
+        "TERMINAL_STEP_TYPE",
+        "TERMINAL_CUSTOM_HOOK",
+        "INJECTED_RESPONSE"
+      ]
+    }
+  },
+  "required": [
+    "artifactDirectoryPath",
+    "conversationId",
+    "modelName",
+    "transcriptPath",
+    "workspacePaths",
+    "continuationActive",
+    "executionNum",
+    "fullyIdle",
+    "terminationReason"
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "artifactDirectoryPath": {
+      "type": "string"
+    },
+    "conversationId": {
+      "type": "string"
+    },
+    "cwd": {
+      "type": "string"
+    },
+    "hookEventName": {
+      "type": "string"
+    },
+    "lastUserInput": {
+      "type": "string"
+    },
+    "modelName": {
+      "type": "string"
+    },
+    "transcriptPath": {
+      "type": "string"
+    },
+    "workspacePaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "stepIdx": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "toolCall": {
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "args",
+        "id",
+        "name"
+      ]
+    }
+  },
+  "required": [
+    "artifactDirectoryPath",
+    "conversationId",
+    "modelName",
+    "transcriptPath",
+    "workspacePaths",
+    "stepIdx",
+    "toolCall"
+  ]
+}

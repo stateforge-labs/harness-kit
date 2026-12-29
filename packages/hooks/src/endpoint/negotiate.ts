@@ -71,7 +71,8 @@ function pathsFor(bundle: InstallBundle, platform: string | null, chosen: Record
   const claude = transports(HarnessName.Claude);
   const codex = transports(HarnessName.Codex);
   const opencode = transports(HarnessName.OpenCode);
-  const usesShim = claude.has(Transport.Shim) || codex.has(Transport.Shim);
+  const antigravity = transports(HarnessName.Antigravity);
+  const usesShim = claude.has(Transport.Shim) || codex.has(Transport.Shim) || antigravity.has(Transport.Shim);
   const paths: string[] = [INSTALL_SH];
   if (platform !== null) paths.push(binaryPath(platform));
   else {

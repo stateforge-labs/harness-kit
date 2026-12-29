@@ -19,7 +19,7 @@ const FIXTURES = join(import.meta.dir, "..", "..", "..", "hooks", "fixtures");
 function provenanceOf(harness: string): (event: string, name: string) => string {
   const file = join(FIXTURES, harness, "provenance.json");
   const p = JSON.parse(readFileSync(file, "utf8")) as { default: string; overrides: Record<string, string> };
-  return (event, name) => p.overrides[`${event}/${name}`] ?? p.default;
+  return (event, name) => p.overrides?.[`${event}/${name}`] ?? p.default;
 }
 
 export function fixtures(harness: string, event?: string): Fixture[] {
@@ -49,8 +49,10 @@ export function fixture(harness: string, event: string, nameFragment = ""): Fixt
 }
 
 export function variant(from: Fixture | Payload, patch: Record<string, unknown> = {}, sessionId?: string): Payload {
-  const base = "payload" in from && "expected" in from ? (from as Fixture).payload : (from as Payload);
-  const out: Record<string, unknown> = { ...base, session_id: sessionId ?? `t-${crypto.randomUUID()}` };
+  const isFixture = "payload" in from && "expected" in from;
+  const base = isFixture ? (from as Fixture).payload : (from as Payload);
+  const key = isFixture && (from as Fixture).harness === "antigravity" ? "conversationId" : "session_id";
+  const out: Record<string, unknown> = { ...base, [key]: sessionId ?? `t-${crypto.randomUUID()}` };
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) delete out[k];
     else out[k] = v;

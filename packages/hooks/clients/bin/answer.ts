@@ -1,3 +1,4 @@
+import { encodeAntigravityOutput } from "../../src/adapters/antigravity/output.ts";
 import { encodeHookOutput, type HookOutputRules } from "../../src/adapters/hook-output.ts";
 import { output as claudeOutput } from "../../src/adapters/claude/output.ts";
 import { output as codexOutput } from "../../src/adapters/codex/output.ts";
@@ -13,6 +14,14 @@ export function failClosedAnswer(harness: string, body: string, denyReason: stri
     payload = JSON.parse(body);
   } catch {
     return EMPTY_ANSWER;
+  }
+  if (harness === FAIL_CLOSED_HARNESSES.antigravity) {
+    const name = typeof payload === "object" && payload !== null && typeof (payload as { hookEventName?: unknown }).hookEventName === "string"
+      ? (payload as { hookEventName: string }).hookEventName
+      : typeof payload === "object" && payload !== null && typeof (payload as { hook_event_name?: unknown }).hook_event_name === "string"
+        ? (payload as { hook_event_name: string }).hook_event_name
+        : undefined;
+    return JSON.stringify(encodeAntigravityOutput({ deny: { reason: denyReason } }, name));
   }
   if (!rules) return EMPTY_ANSWER;
   const name = typeof payload === "object" && payload !== null && typeof (payload as { hook_event_name?: unknown }).hook_event_name === "string" ? (payload as { hook_event_name: string }).hook_event_name : undefined;

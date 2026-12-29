@@ -36,6 +36,6 @@ describe("the ./runtime value surface", () => {
   });
 
   test("Harness is the hooks harness list", () => {
-    expect(runtime.Harness).toEqual({ Claude: "claude", Codex: "codex", OpenCode: "opencode" });
+    expect(runtime.Harness).toEqual({ Claude: "claude", Codex: "codex", OpenCode: "opencode", Antigravity: "antigravity" });
   });
 });

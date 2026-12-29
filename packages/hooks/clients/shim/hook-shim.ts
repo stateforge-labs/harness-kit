@@ -95,8 +95,7 @@ async function ask(harness: string, env: ShimEnv, agent: AgentSettings, body: st
 /** Adds the notice to the fallback answer, once per harness session. Claude shows `systemMessage`; Codex gets a stderr line on SessionStart. */
 function announce(harness: string, body: string, out: string, agent: AgentSettings, notice: string): string {
   const { session, event } = payloadIdentity(body);
-  if (harness === Harness.Codex) {
-    // Codex shows a stderr line only at SessionStart: the stamp is taken there, so a first hook of another event does not spend it.
+  if (harness === Harness.Codex || harness === Harness.Antigravity) {
     if (event === "SessionStart" && noticeOnce(agent, harness, session)) process.stderr.write(`${notice}\n`);
     return out;
   }

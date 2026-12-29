@@ -1,0 +1,18 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001",
+  "conversationId": "00000000-0000-4000-8000-000000000001",
+  "cwd": "/home/user/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Run tests",
+  "modelName": "gemini-4-neon-high",
+  "stepIdx": 19,
+  "toolCall": {
+    "args": {
+      "CommandLine": "npm test"
+    },
+    "id": "toolu_01",
+    "name": "run_command"
+  },
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/.system_generated/logs/transcript.jsonl",
+  "workspacePaths": ["/home/user/project"]
+}

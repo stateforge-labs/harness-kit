@@ -21,7 +21,8 @@ describe("harnessBinary", () => {
     expect(harnessBinary(Harness.Claude)).toBe("claude");
     expect(harnessBinary(Harness.Codex)).toBe("codex");
     expect(harnessBinary(Harness.OpenCode)).toBe("opencode");
-    expect(HARNESS_BINARY).toEqual({ claude: "claude", codex: "codex", opencode: "opencode" });
+    expect(harnessBinary(Harness.Antigravity)).toBe("agy");
+    expect(HARNESS_BINARY).toEqual({ claude: "claude", codex: "codex", opencode: "opencode", antigravity: "agy" });
   });
 });
 
@@ -30,6 +31,7 @@ describe("transcriptLocatorKey", () => {
     expect(transcriptLocatorKey(Harness.Claude)).toBe("session");
     expect(transcriptLocatorKey(Harness.Codex)).toBe("cwd");
     expect(transcriptLocatorKey(Harness.OpenCode)).toBe("cwd");
+    expect(transcriptLocatorKey(Harness.Antigravity)).toBe("cwd");
   });
 });
 
@@ -39,6 +41,7 @@ describe("harnessOfTranscriptPath", () => {
     expect(harnessOfTranscriptPath(codexRollout)).toBe(Harness.Codex);
     expect(harnessOfTranscriptPath("/data/opencode/opencode.db")).toBe(Harness.OpenCode);
     expect(harnessOfTranscriptPath("/data/opencode/opencode.db#ses_1")).toBe(Harness.OpenCode);
+    expect(harnessOfTranscriptPath("/home/user/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/.system_generated/logs/transcript.jsonl")).toBe(Harness.Antigravity);
   });
 
   test("null for paths of no known harness", () => {
@@ -63,6 +66,11 @@ describe("sessionIdOfTranscriptPath", () => {
     expect(sessionIdOfTranscriptPath(Harness.OpenCode, "/d/opencode.db")).toBeNull();
     expect(sessionIdOfTranscriptPath(Harness.OpenCode, "/d/opencode.db#")).toBeNull();
   });
+
+  test("antigravity is the brain conversation id", () => {
+    expect(sessionIdOfTranscriptPath(Harness.Antigravity, "/home/user/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/.system_generated/logs/transcript.jsonl")).toBe("00000000-0000-4000-8000-000000000001");
+    expect(sessionIdOfTranscriptPath(Harness.Antigravity, "/tmp/notes.jsonl")).toBeNull();
+  });
 });
 
 describe("compactCommand", () => {
@@ -72,5 +80,6 @@ describe("compactCommand", () => {
     expect(compactCommand(Harness.Claude, "   ")).toBe("/compact");
     expect(compactCommand(Harness.Codex)).toBe("/compact");
     expect(compactCommand(Harness.OpenCode)).toBe("/compact");
+    expect(compactCommand(Harness.Antigravity)).toBe("/compact");
   });
 });

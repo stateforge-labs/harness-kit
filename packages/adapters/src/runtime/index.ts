@@ -30,6 +30,7 @@ export {
 export { EvidenceKind, type EvidenceRef, type Measured, type Suggested } from "../core/evidence.ts";
 export { ok, fail, type Result } from "../core/result.ts";
 export {
+  type AntigravityCredential,
   type ClaudeCredential,
   type CodexCredential,
   type CredentialByHarness,

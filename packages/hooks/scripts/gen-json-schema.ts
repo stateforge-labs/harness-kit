@@ -31,6 +31,14 @@ const HARNESSES: Record<string, { title: string; common: string[]; always: strin
       "Bodies come from `clients/opencode/plugin.ts`: OpenCode's own hook arguments or event data, plus the plugin's `hook_event_name`\n" +
       "and `session_id` (a copy of OpenCode's `sessionID`). The file name is the event name; the table lists only the keys specific to each event.",
   },
+  antigravity: {
+    title: "Antigravity",
+    common: ["conversationId", "workspacePaths", "transcriptPath", "artifactDirectoryPath", "modelName", "lastUserInput", "hookEventName", "cwd"],
+    always: [],
+    intro:
+      "Every event uses camelCase protojson keys and carries `conversationId`, `workspacePaths`, `transcriptPath`, `artifactDirectoryPath` and `modelName`,\n" +
+      "and may carry `lastUserInput`, `hookEventName` and `cwd`; the table lists only the keys specific to each event.",
+  },
 };
 
 type Js = { required?: string[]; properties?: Record<string, unknown> };

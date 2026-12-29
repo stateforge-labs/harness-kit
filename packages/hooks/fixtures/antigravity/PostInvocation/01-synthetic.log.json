@@ -1,0 +1,21 @@
+{
+  "harness": "antigravity",
+  "event": "PostInvocation",
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "keys": [
+    "artifactDirectoryPath",
+    "conversationId",
+    "cwd",
+    "hookEventName",
+    "initialNumSteps",
+    "invocationNum",
+    "lastUserInput",
+    "modelName",
+    "transcriptPath",
+    "workspacePaths"
+  ],
+  "known": true,
+  "missing": [],
+  "wrong_type": [],
+  "model": "gemini-4-neon-high"
+}

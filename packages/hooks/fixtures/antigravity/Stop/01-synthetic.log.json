@@ -1,0 +1,24 @@
+{
+  "harness": "antigravity",
+  "event": "Stop",
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "keys": [
+    "artifactDirectoryPath",
+    "continuationActive",
+    "conversationId",
+    "cwd",
+    "executionNum",
+    "fullyIdle",
+    "hookEventName",
+    "lastUserInput",
+    "modelName",
+    "terminationReason",
+    "transcriptPath",
+    "workspacePaths"
+  ],
+  "known": true,
+  "missing": [],
+  "wrong_type": [],
+  "model": "gemini-4-neon-high",
+  "reason": "NO_TOOL_CALL"
+}

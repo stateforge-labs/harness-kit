@@ -14,6 +14,7 @@ const MAY_LOG = new Set([
   "effect", "delivery", "source_type",
   "agent", "type", "tool",
   "status",
+  "modelName", "terminationReason",
 ]);
 
 
@@ -21,9 +22,12 @@ for (const [harness, adapter] of adapters) {
   const all = fixtures(harness);
   if (all.length === 0) continue;
   const hook = hookServer(harness);
+  const eventKey = harness === "antigravity" ? "hookEventName" : "hook_event_name";
+  const sessionKey = harness === "antigravity" ? "conversationId" : "session_id";
+  const sessionOf = (body: Record<string, unknown>): string => String(body[sessionKey]);
   const events = [...new Set(all.map((f) => f.event))];
   const requiredKeys = (event: string): string[] =>
-    ((adapter.jsonSchemas()[event] as { required?: string[] }).required ?? []).filter((k) => k !== "hook_event_name");
+    ((adapter.jsonSchemas()[event] as { required?: string[] }).required ?? []).filter((k) => k !== eventKey);
 
   describe(`contract[${harness}]: every fixture`, () => {
     test("there is a fixture for every event the adapter has a schema for", () => {
@@ -39,7 +43,7 @@ for (const [harness, adapter] of adapters) {
       const res = await hook.post(body);
       expect(res.status).toBe(f.expected.status);
       expect(await res.json()).toEqual(f.expected.body);
-      const { entry } = await hook.logFor(body.session_id);
+      const { entry } = await hook.logFor(sessionOf(body));
       expect(entry.event).toBe(f.event);
       expect(entry.known).toBe(true);
       expect(entry.missing).toEqual([]);
@@ -63,7 +67,7 @@ for (const [harness, adapter] of adapters) {
   describe(`contract[${harness}]: a bad payload is reported, never rejected`, () => {
     test.each(events.map((e) => [e] as const))("%s: a payload with no session_id is still answered 200 and never blocks", async (event) => {
       const f = fixtures(harness, event)[0]!;
-      const { session_id: _gone, ...rest } = f.payload;
+      const { [sessionKey]: _gone, ...rest } = f.payload;
       const res = await hook.post(rest);
       expect(res.status).toBe(200);
       expectNeverBlocks(await res.json());
@@ -73,11 +77,11 @@ for (const [harness, adapter] of adapters) {
       const f = fixtures(harness, event)[0]!;
       for (const key of requiredKeys(event)) {
         const body = variant(f, { [key]: undefined }, `miss-${event}-${key}`);
-        if (key === "session_id") continue;
+        if (key === sessionKey) continue;
         const res = await hook.post(body);
         expect(res.status).toBe(200);
         expectNeverBlocks(await res.json());
-        const { entry } = await hook.logFor(body.session_id);
+        const { entry } = await hook.logFor(sessionOf(body));
         expect(entry.missing).toEqual([key]);
         expect(entry.wrong_type).toEqual([]);
       }
@@ -86,12 +90,12 @@ for (const [harness, adapter] of adapters) {
     test.each(events.map((e) => [e] as const))("%s: a string key sent as a number is logged as wrong_type with no value", async (event) => {
       const f = fixtures(harness, event)[0]!;
       const props = (adapter.jsonSchemas()[event] as { properties?: Record<string, { enum?: unknown[] }> }).properties ?? {};
-      const key = requiredKeys(event).find((k) => typeof f.payload[k] === "string" && !props[k]?.enum && !["session_id", "hook_event_name", "tool_name"].includes(k));
+      const key = requiredKeys(event).find((k) => typeof f.payload[k] === "string" && !props[k]?.enum && ![sessionKey, eventKey, "tool_name"].includes(k));
       if (!key) return;
       const body = variant(f, { [key]: 987654 }, `type-${event}`);
       const res = await hook.post(body);
       expect(res.status).toBe(200);
-      const { entry, text } = await hook.logFor(body.session_id);
+      const { entry, text } = await hook.logFor(sessionOf(body));
       expect(entry.wrong_type).toEqual([`${key}: expected string`]);
       expect(entry.missing).toEqual([]);
       expect(text).not.toContain("987654");
@@ -113,7 +117,7 @@ for (const [harness, adapter] of adapters) {
           const res = await hook.post(body);
           expect(res.status).toBe(200);
           expectNeverBlocks(await res.json());
-          const { entry } = await hook.logFor(body.session_id);
+          const { entry } = await hook.logFor(sessionOf(body));
           expect(entry.wrong_type).toEqual([`${key}: invalid_value`]);
           expect(entry.missing).toEqual([]);
           const rest = Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== bad));
@@ -132,10 +136,10 @@ for (const [harness, adapter] of adapters) {
         : Array.isArray(v) ? v.map((x) => fill(x, key))
         : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, k)]))
         : v;
-      const body = { ...(fill(f.payload, "") as Record<string, unknown>), hook_event_name: f.event, session_id: `priv-${f.event}-${f.name}` };
+      const body = { ...(fill(f.payload, "") as Record<string, unknown>), [eventKey]: f.event, [sessionKey]: `priv-${f.event}-${f.name}` };
       const res = await hook.post(body);
       expect(res.status).toBe(200);
-      const { text } = await hook.logFor(body.session_id as string);
+      const { text } = await hook.logFor(sessionOf(body));
       const leaked = [...text.matchAll(/SECRET<([^>]*)>/g)].map((m) => m[1]!).filter((k) => !MAY_LOG.has(k));
       expect(leaked).toEqual([]);
     });

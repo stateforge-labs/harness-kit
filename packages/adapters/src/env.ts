@@ -28,6 +28,15 @@ export const EnvVar = {
   OpenCodeApiKey: "OPENCODE_API_KEY",
   AwsBearerTokenBedrock: "AWS_BEARER_TOKEN_BEDROCK",
   OpenCodeConfigContent: "OPENCODE_CONFIG_CONTENT",
+  GeminiApiKey: "GEMINI_API_KEY",
+  GoogleGeminiBaseUrl: "GOOGLE_GEMINI_BASE_URL",
+  AgyAdcAuth: "AGY_ADC_AUTH",
+  GoogleCloudQuotaProject: "GOOGLE_CLOUD_QUOTA_PROJECT",
+  GoogleCloudLocation: "GOOGLE_CLOUD_LOCATION",
+  GoogleApplicationCredentials: "GOOGLE_APPLICATION_CREDENTIALS",
+  AgyCliGraphics: "AGY_CLI_GRAPHICS",
+  AgyCliOsc94: "AGY_CLI_OSC94",
+  AgyCliMacOptionAsAlt: "AGY_CLI_MAC_OPTION_AS_ALT",
   MaxMcpOutputTokens: "MAX_MCP_OUTPUT_TOKENS",
 } as const;
 

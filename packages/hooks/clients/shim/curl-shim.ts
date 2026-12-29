@@ -1,3 +1,4 @@
+import { encodeAntigravityOutput } from "../../src/adapters/antigravity/output.ts";
 import { encodeHookOutput, type HookOutputRules } from "../../src/adapters/hook-output.ts";
 import { adapters } from "../../src/adapters/index.ts";
 import { output as claudeOutput } from "../../src/adapters/claude/output.ts";
@@ -57,6 +58,15 @@ function eventsOf(harness: string, given: readonly string[] | undefined): readon
 }
 
 function closedBodies(harness: string, events: readonly string[], reason: string): [string, string][] {
+  if (harness === Harness.Antigravity) {
+    const bodies: [string, string][] = [];
+    for (const event of events) {
+      if (!SHIM_EVENT_PATTERN.test(event)) throw new TypeError(`renderCurlShim: unsafe event name ${JSON.stringify(event)}`);
+      const body = JSON.stringify(encodeAntigravityOutput({ deny: { reason } }, event));
+      if (body !== SHIM_FALLBACK_OPEN) bodies.push([event, body]);
+    }
+    return bodies;
+  }
   const rules = OUTPUT_RULES[harness];
   if (!rules) return [];
   const bodies: [string, string][] = [];

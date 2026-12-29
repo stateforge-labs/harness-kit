@@ -1,4 +1,4 @@
-export const Harness = { Claude: "claude", Codex: "codex", OpenCode: "opencode" } as const;
+export const Harness = { Claude: "claude", Codex: "codex", OpenCode: "opencode", Antigravity: "antigravity" } as const;
 export type HarnessId = (typeof Harness)[keyof typeof Harness];
 export type MetaValue = string | number | boolean | null;
 

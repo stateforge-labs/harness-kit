@@ -29,6 +29,30 @@ export { adapters } from "./adapters/index.ts";
 export { opencodePluginPath, schemasDir, shimPath } from "./paths.ts";
 export { renderCurlShim, parseCurlVersion, curlSupports, pickCurlTokenSource, renderCurlTokenFile, type CurlShimOptions } from "../clients/shim/curl-shim.ts";
 export { CURL_MIN_VERSION, CurlTokenSource, type CurlTokenSourceName } from "../clients/shim/curl-constants.ts";
+export { AntigravityHook, AntigravityTool, type AntigravityHookName, type AntigravityToolName } from "./adapters/antigravity/names.ts";
+export {
+  antigravityOutputSchemas,
+  encodeAntigravityOutput,
+  ErrorMessageStepSchema,
+  InjectStepSchema,
+  PostInvocationOutputSchema,
+  PostToolUseOutputSchema,
+  PreInvocationOutputSchema,
+  PreToolUseOutputSchema,
+  SessionStartOutputSchema,
+  StopOutputSchema,
+  SystemMessageStepSchema,
+  UserMessageStepSchema,
+  type AntigravityInjectStep,
+} from "./adapters/antigravity/output.ts";
+export {
+  antigravityHooksConfigPaths,
+  mergeAntigravityHooksFile,
+  type AntigravityHookGroup,
+  type AntigravityHookHandler,
+  type AntigravityMergeResult,
+  type AntigravityNamedHookSpec,
+} from "./adapters/antigravity/install.ts";
 export { ClaudeHook, ClaudeTool, type ClaudeHookName } from "./adapters/claude/names.ts";
 export { CodexHook, CodexTool, type CodexHookName } from "./adapters/codex/names.ts";
 export { OpenCodeHook, OpenCodeTool, type OpenCodeHookName } from "./adapters/opencode/names.ts";
@@ -54,9 +78,11 @@ export {
   type PluginEnv,
   type ShimEnv,
 } from "./env.ts";
+export { schemas as antigravitySchemas } from "./adapters/antigravity/schemas.ts";
 export { schemas as claudeSchemas } from "./adapters/claude/schemas.ts";
 export { schemas as codexSchemas } from "./adapters/codex/schemas.ts";
 export { schemas as opencodeSchemas } from "./adapters/opencode/schemas.ts";
+export * as antigravityEnums from "./adapters/antigravity/enums.ts";
 export * as claudeEnums from "./adapters/claude/enums.ts";
 export * as codexEnums from "./adapters/codex/enums.ts";
 export * as opencodeEnums from "./adapters/opencode/enums.ts";

@@ -3,6 +3,7 @@ export const Dir = {
   Cache: ".cache",
   Codex: ".codex",
   Claude: ".claude",
+  Gemini: ".gemini",
 } as const;
 
 export const Unknown = {
@@ -61,4 +62,9 @@ export const TranscriptPath = {
   Jsonl: ".jsonl",
   OpenCodeDb: "opencode.db",
   OpenCodeSeparator: "#",
+  AntigravityCliDir: "/.gemini/antigravity-cli/",
+  AntigravityAppDir: "/.gemini/antigravity/",
+  AntigravityIdeDir: "/.gemini/antigravity-ide/",
+  AntigravityBrainSegment: "/brain/",
+  AntigravityTranscriptFile: "transcript.jsonl",
 } as const;

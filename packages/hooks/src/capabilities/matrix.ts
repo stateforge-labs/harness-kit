@@ -3,6 +3,7 @@ import { ClaudeHook } from "../adapters/claude/names.ts";
 import {
   ACCESSED,
   Activation,
+  ANTIGRAVITY_EVENTS,
   ANY_VERSION,
   binaryPath,
   CheckedVersion,
@@ -150,9 +151,33 @@ export const MATRIX: readonly CapabilityRow[] = [
     failure: "the plugin returns null (fail-open)",
     latency: measured(0.9, 1.6),
   }),
+  row({
+    id: "antigravity-aot",
+    harness: HarnessName.Antigravity,
+    events: ANTIGRAVITY_EVENTS,
+    transport: Transport.Aot,
+    minVersion: CheckedVersion.Antigravity,
+    checkedVersion: CheckedVersion.Antigravity,
+    source: "Antigravity",
+    token: "the agent adds it: the compiled client sends the payload over the agent's socket",
+    failure: aotFailure,
+    latency: derived(15, 21),
+  }),
+  row({
+    id: "antigravity-shim",
+    harness: HarnessName.Antigravity,
+    events: ANTIGRAVITY_EVENTS,
+    transport: Transport.Shim,
+    minVersion: ANY_VERSION,
+    checkedVersion: CheckedVersion.Antigravity,
+    source: "Antigravity",
+    token: shimToken,
+    failure: shimFailure,
+    latency: derived(64, 86),
+  }),
 ];
 
-const EVENTS: Record<HarnessName, readonly string[]> = { claude: CLAUDE_EVENTS, codex: CODEX_EVENTS, opencode: OPENCODE_EVENTS };
+const EVENTS: Record<HarnessName, readonly string[]> = { claude: CLAUDE_EVENTS, codex: CODEX_EVENTS, opencode: OPENCODE_EVENTS, antigravity: ANTIGRAVITY_EVENTS };
 const NEEDS_BINARY: ReadonlySet<Transport> = new Set([Transport.Aot]);
 
 /** The platform of an `os`/`arch` pair as the client names them, or `null` when no binary is built for it. */

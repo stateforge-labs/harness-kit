@@ -12,10 +12,16 @@ export type OpenCodeCredential =
   | { readonly mode: "api-key"; readonly key: Secret; readonly provider: string; readonly baseUrl?: string }
   | { readonly mode: "login-store"; readonly provider?: string };
 
+export type AntigravityCredential =
+  | { readonly mode: "api-key"; readonly key: Secret; readonly baseUrl?: string }
+  | { readonly mode: "login-store" }
+  | { readonly mode: "cloud"; readonly selector: string };
+
 export interface CredentialByHarness {
   readonly claude: ClaudeCredential;
   readonly codex: CodexCredential;
   readonly opencode: OpenCodeCredential;
+  readonly antigravity: AntigravityCredential;
 }
 
 export interface CredentialSpec {

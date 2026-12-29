@@ -179,9 +179,11 @@ async function announce(harness: string, body: string, out: string, agent: Agent
   } catch {
     payload = undefined;
   }
-  const session = isObject(payload) && typeof payload.session_id === "string" ? payload.session_id : undefined;
-  const event = isObject(payload) ? payload.hook_event_name : undefined;
-  if (harness === FAIL_CLOSED_HARNESSES.codex) {
+  const session = isObject(payload)
+    ? (typeof payload.session_id === "string" ? payload.session_id : typeof payload.conversationId === "string" ? payload.conversationId : undefined)
+    : undefined;
+  const event = isObject(payload) ? (payload.hook_event_name ?? payload.hookEventName) : undefined;
+  if (harness === FAIL_CLOSED_HARNESSES.codex || harness === FAIL_CLOSED_HARNESSES.antigravity) {
     if (event === SESSION_START && noticeOnce(agent, harness, session)) await Bun.write(Bun.stderr, `${notice}\n`);
     return out;
   }

@@ -21,7 +21,7 @@ export const EXIT_OK = 0;
 export const USAGE = `usage: ${PRODUCT} hook <harness> [<Event>]`;
 /** Bun marks the files inside a compiled executable with this path prefix. */
 export const COMPILED_PREFIX = "/$bunfs/";
-export const FAIL_CLOSED_HARNESSES = { claude: "claude", codex: "codex" } as const;
+export const FAIL_CLOSED_HARNESSES = { claude: "claude", codex: "codex", antigravity: "antigravity" } as const;
 export const SESSION_START = "SessionStart";
 export const HTTP_OK = 200;
 export const HTTP_UNAUTHORIZED = 401;

@@ -4,6 +4,7 @@ import { chmodSync, closeSync, cpSync, fchmodSync, fsyncSync, existsSync, lstatS
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
+import { mergeAntigravityHooksFile, type AntigravityNamedHookSpec } from "../../src/adapters/antigravity/install.ts";
 import { EnvDefault } from "../../src/env.ts";
 import { emitter } from "../agent/emitter.ts";
 
@@ -16,7 +17,7 @@ const PLUGIN_DIR = "harness-hooks";
 const SEGMENT = /^[A-Za-z0-9._@+-]+$/;
 const TOKEN_CHARS = /^[A-Za-z0-9._~+/=-]+$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const HARNESSES = ["claude", "codex", "opencode"];
+const HARNESSES = ["claude", "codex", "opencode", "antigravity"];
 const HARNESS_NAME = /^[a-z0-9-]{1,32}$/;
 const EVENT_NAME = /^[A-Za-z]{1,40}$/;
 const SAFE_PATH = /^[A-Za-z0-9._@+/-]+$/;
@@ -793,6 +794,18 @@ function claudeServeOld(rendered: string, old: string): void {
   out(changed ? "synced" : "unchanged");
 }
 
+function antigravityMerge(file: string, hookName: string, specJson: string): void {
+  if (!file || !hookName || !specJson) fail("antigravity-merge needs 3 arguments");
+  let spec: unknown;
+  try {
+    spec = JSON.parse(specJson);
+  } catch {
+    return fail("antigravity-merge: spec is not JSON");
+  }
+  if (!isObject(spec)) return fail("antigravity-merge: spec must be a JSON object");
+  out(mergeAntigravityHooksFile(file, hookName, spec as AntigravityNamedHookSpec));
+}
+
 export async function runInstallHelper(argv: string[]): Promise<number> {
   const [cmd, ...a] = argv;
   try {
@@ -803,6 +816,7 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "agent-stop": await agentStop(a[0] ?? ""); break;
       case "claude-block": out(JSON.stringify(desired(a[0] ?? ""), null, 2)); break;
       case "claude-merge": claudeMerge(a[0] ?? "", a[1] ?? "", a[2]); break;
+      case "antigravity-merge": antigravityMerge(a[0] ?? "", a[1] ?? "", a[2] ?? ""); break;
       case "plugin-versions": return pluginVersions(a[0] ?? "");
       case "claude-render": claudeRender(a); break;
       case "codex-render": codexRender(a); break;
