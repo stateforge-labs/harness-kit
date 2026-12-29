@@ -9,22 +9,22 @@ const options: AgentOptions = {
 };
 
 describe("Runtime.agent before any engine is registered", () => {
-  for (const id of ["codex", "opencode"] as const) {
-    test(`${id} is refused as unsupported on the engine`, () => {
-      const result = createRuntime().agent(id, options);
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.failure.kind).toBe("unsupported");
-        if (result.failure.kind === "unsupported") {
-          expect(result.failure.capability).toBe("engine");
-          expect(result.failure.engine).toBe("sdk");
-        }
+  test("codex is refused as unsupported on the engine", () => {
+    const result = createRuntime().agent("codex", options);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.failure.kind).toBe("unsupported");
+      if (result.failure.kind === "unsupported") {
+        expect(result.failure.capability).toBe("engine");
+        expect(result.failure.engine).toBe("sdk");
       }
+    }
+  });
+
+  for (const id of ["claude", "opencode"] as const) {
+    test(`${id} has its engine built in and is not refused for lack of one`, () => {
+      const result = createRuntime().agent(id, options);
+      expect(result.ok).toBe(true);
     });
   }
-
-  test("claude has its engine built in and is not refused for lack of one", () => {
-    const result = createRuntime().agent("claude", options);
-    expect(result.ok).toBe(true);
-  });
 });
