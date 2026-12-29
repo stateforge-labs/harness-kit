@@ -149,7 +149,7 @@ export { Engine, UnsupportedReason, CapabilityName, evidenceOf, isUsable, suppor
 export { ConfinementAxis, EnvKind, McpWhy, ToolSetting, TOOLS_DEFAULT, TOOLS_OFF, type ConfinementCell, type EnvPolicy, type McpEndpoint, type McpStdioEndpoint, type McpUrlEndpoint, type ToolPolicy, } from "../core/policy.ts";
 export { EvidenceKind, type EvidenceRef, type Measured, type Suggested } from "../core/evidence.ts";
 export { ok, fail, type Result } from "../core/result.ts";
-export { type ClaudeCredential, type CodexCredential, type CredentialByHarness, type CredentialEvidence, type CredentialOf, type CredentialSpec, type OpenCodeCredential, type PolicyNotice, type PolicyQuote, } from "../core/credential.ts";
+export { type AntigravityCredential, type ClaudeCredential, type CodexCredential, type CredentialByHarness, type CredentialEvidence, type CredentialOf, type CredentialSpec, type OpenCodeCredential, type PolicyNotice, type PolicyQuote, } from "../core/credential.ts";
 export { isSecret, secret, type Secret } from "../core/secret.ts";
 export { type SessionId } from "../core/session.ts";
 export { CredentialReason, CredentialUnsupportedReason, RUN_FAILURE_KINDS, UnavailableReason, type RunFailure, } from "../core/failure.ts";
@@ -610,10 +610,21 @@ export type OpenCodeCredential = {
     readonly mode: "login-store";
     readonly provider?: string;
 };
+export type AntigravityCredential = {
+    readonly mode: "api-key";
+    readonly key: Secret;
+    readonly baseUrl?: string;
+} | {
+    readonly mode: "login-store";
+} | {
+    readonly mode: "cloud";
+    readonly selector: string;
+};
 export interface CredentialByHarness {
     readonly claude: ClaudeCredential;
     readonly codex: CodexCredential;
     readonly opencode: OpenCodeCredential;
+    readonly antigravity: AntigravityCredential;
 }
 export interface CredentialSpec {
     readonly mode: string;

@@ -27,7 +27,12 @@ export {
   AntigravityStreamEvent,
 } from "./enums.ts";
 export { ANTIGRAVITY_CAPABILITIES } from "./capabilities.ts";
+export { ANTIGRAVITY_HARNESS_OPTIONS, type AntigravityHarnessOptions } from "./harness-options.ts";
+export { ANTIGRAVITY_HOOK_SUPPORT } from "./hook-support.ts";
+export { ANTIGRAVITY_MEASUREMENTS } from "./measurements.ts";
 export { ANTIGRAVITY_PROFILE } from "./profile.ts";
+export { ANTIGRAVITY_TOOL_NAMING, antigravityRunTools, antigravityToolWord } from "./tool-naming.ts";
+export { extractAntigravityMcpCall, type AntigravityMcpCall } from "./mcp-call.ts";
 export { ANTIGRAVITY_TOOLS, antigravityToolClass, antigravityToolTarget } from "./tools.ts";
 export { ANTIGRAVITY_TRANSCRIPT } from "./transcript.ts";
 export { ANTIGRAVITY_TUI_CHROME } from "./tui.ts";

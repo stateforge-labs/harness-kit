@@ -11,6 +11,7 @@ export type AntigravityHookName = (typeof AntigravityHook)[keyof typeof Antigrav
 
 export const AntigravityTool = {
   AskPermission: "ask_permission",
+  CallMcpTool: "call_mcp_tool",
   EditFile: "edit_file",
   ReadFile: "read_file",
   RunCommand: "run_command",

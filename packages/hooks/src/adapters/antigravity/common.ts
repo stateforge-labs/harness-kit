@@ -7,6 +7,7 @@ export const common = {
   hookEventName: z.string().optional(),
   lastUserInput: z.string().optional(),
   modelName: z.string(),
+  rootConversationId: z.string().optional(),
   transcriptPath: z.string(),
   workspacePaths: z.array(z.string()),
 };

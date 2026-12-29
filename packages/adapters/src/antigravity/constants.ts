@@ -13,6 +13,9 @@ export const AntigravityCli = {
   NoServer: "--no-server",
   Server: "--server",
   Conversation: "--conversation",
+  Conversations: "conversations",
+  Clean: "clean",
+  Yes: "--yes",
   Continue: "--continue",
   Settings: "--settings",
   AddDir: "--add-dir",
@@ -37,11 +40,14 @@ export const AntigravityStepTypeName = {
   AgentResponse: "agent_response",
   Tool: "tool",
   Checkpoint: "checkpoint",
+  SystemMessage: "system_message",
+  Finish: "finish",
 } as const;
 
 export const AntigravityStepStateName = {
   Active: "ACTIVE",
   Done: "DONE",
+  Error: "ERROR",
 } as const;
 
 export const AntigravityResultStatusName = {
@@ -108,15 +114,39 @@ export const AntigravityJson = {
   TotalTokens: "total_tokens",
 } as const;
 
+export const AntigravityMcpKey = {
+  Servers: "mcpServers",
+  ServerUrl: "serverUrl",
+  Headers: "headers",
+  Authorization: "Authorization",
+  BearerPrefix: "Bearer ",
+  Command: "command",
+  Args: "args",
+  Env: "env",
+  Disabled: "disabled",
+} as const;
+
+export const AntigravityMcpCallArg = {
+  ServerName: "ServerName",
+  ToolName: "ToolName",
+  Arguments: "Arguments",
+} as const;
+
+export const AntigravityFinishingTool = "finish";
+
 export const AntigravityDir = {
   Cli: "antigravity-cli",
   Config: "config",
   Brain: "brain",
+  Conversations: "conversations",
 } as const;
 
 export const AntigravityFile = {
   Settings: "settings.json",
   Hooks: "hooks.json",
+  McpConfig: "mcp_config.json",
+  HookScript: "hook-fwd.sh",
+  ConversationExt: ".db",
 } as const;
 
 export const AntigravityProvider = {
@@ -137,6 +167,30 @@ export const AntigravityTargetField = {
   AbsolutePath: "AbsolutePath",
   TargetFile: "TargetFile",
   Query: "query",
+} as const;
+
+export const AntigravityMatch = {
+  NoSession: /conversation "[^"]*" not found/i,
+} as const;
+
+export const AntigravityRefusal = {
+  BuiltinsOff: "builtin-tools-off",
+  McpOff: "mcp-disabled",
+  UnknownTool: "unknown-tool",
+  NotAllowed: "tool-not-allowed",
+  HookBroken: "hook-broken",
+} as const;
+
+export const AntigravityMessage = {
+  BuiltinsOff: "built-in tools are disabled for this run",
+  McpOff: "MCP tools are disabled for this run",
+  UnknownServer: "MCP server is not configured for this run",
+  UnknownTool: "MCP tool is not allowed for this run",
+  BearerMissing: "the closed environment carries no value for an endpoint bearer",
+  StoreFailed: "the transcript store rejected a write",
+  SessionNotFound: "the session to resume was not found",
+  StopHookBroken: "the last Stop hook check of the agent run broke, so the run does not count as done",
+  MaxTurns: "the agent run stopped at the turn limit",
 } as const;
 
 export const AntigravityPolicy = {

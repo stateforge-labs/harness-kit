@@ -6,7 +6,7 @@ import { CostBasis, EngineMessage, PromptText } from "../../core/engine-constant
 import { budgetOf, checkArgv, gatesFor, modelFlag, neutralOrNative, unparsable } from "../../core/kit.ts";
 import { isJsonValue, num, obj, parseRow, str, type Row } from "../../core/rows.ts";
 import { cliEngine } from "../../engine/cli.ts";
-import type { EngineEvent, EngineInput, Invocation, PolicyApplied } from "../../driver/port.ts";
+import type { CleanupContext, EngineEvent, EngineInput, Invocation, PolicyApplied } from "../../driver/port.ts";
 import { ANTIGRAVITY_CAPABILITIES } from "../capabilities.ts";
 import {
   AntigravityCli,
@@ -20,11 +20,20 @@ import { ANTIGRAVITY_BINARY } from "../id.ts";
 import { antigravityPolicy } from "../policy.ts";
 import { ANTIGRAVITY_PROFILE } from "../profile.ts";
 import { antigravityToolClass, antigravityToolTarget } from "../tools.ts";
+import { extractAntigravityMcpCall } from "../mcp-call.ts";
 import { tokenUsageFromAntigravity } from "../usage.ts";
 
 export function antigravityUserMessage(instructions: string, input: string): string {
   const content = instructions === PromptText.Empty ? input : `${instructions}${PromptText.Separator}${input}`;
   return `${JSON.stringify({ [AntigravityJson.Event]: AntigravityStreamEventName.User, [AntigravityJson.Message]: { [AntigravityJson.Content]: content } })}\n`;
+}
+
+export function toolErrorMessage(raw: unknown): string | null {
+  if (typeof raw === "string") {
+    return raw === "" ? null : raw;
+  }
+  const row = obj(raw);
+  return str(row[AntigravityJson.Message]) ?? str(row[AntigravityJson.Type]);
 }
 
 function antigravityArgs(input: EngineInput<"antigravity">, policy: PolicyApplied, effort: string | null): string[] {
@@ -42,35 +51,31 @@ function antigravityArgs(input: EngineInput<"antigravity">, policy: PolicyApplie
   ];
 }
 
-export function toolErrorMessage(raw: unknown): string | null {
-  if (typeof raw === "string") {
-    return raw === "" ? null : raw;
-  }
-  const row = obj(raw);
-  return str(row[AntigravityJson.Message]) ?? str(row[AntigravityJson.Type]);
-}
-
 function stepToolEvents(step: Row): readonly EngineEvent[] {
-  if (str(step[AntigravityJson.State]) !== AntigravityStepStateName.Done) {
+  const state = str(step[AntigravityJson.State]);
+  if (state !== AntigravityStepStateName.Done && state !== AntigravityStepStateName.Error) {
     return [];
   }
   const info = obj(step[AntigravityJson.ToolInfo]);
-  const name = str(info[AntigravityJson.Name]) ?? str(step[AntigravityJson.ToolName]);
-  if (name === null) {
+  const rawName = str(info[AntigravityJson.Name]) ?? str(step[AntigravityJson.ToolName]);
+  if (rawName === null) {
     return [];
   }
   const stepIndex = num(step[AntigravityJson.StepIndex]);
   const id = `step-${stepIndex ?? 0}`;
-  const params = obj(info[AntigravityJson.Parameters]);
+  const rawParams = obj(info[AntigravityJson.Parameters]);
+  const mcp = extractAntigravityMcpCall(rawName, rawParams);
+  const name = mcp === null ? rawName : mcp.tool;
+  const params = mcp === null ? rawParams : mcp.args;
   const args = isJsonValue(params) ? params : null;
-  const errMsg = toolErrorMessage(info[AntigravityJson.Error]);
+  const errMsg = toolErrorMessage(info[AntigravityJson.Error]) ?? (state === AntigravityStepStateName.Error ? AntigravityStepStateName.Error : null);
   const output = str(info[AntigravityJson.Output]);
   return [
     {
       kind: "tool-call",
       id,
       name,
-      class: antigravityToolClass(name),
+      class: antigravityToolClass(rawName),
       target: antigravityToolTarget(params),
       args,
     },
@@ -143,6 +148,40 @@ export function parseAntigravityLine(line: string): readonly EngineEvent[] {
   return [];
 }
 
+function conversationIdFromStdout(stdout: string): string | null {
+  for (const line of stdout.split("\n")) {
+    const row = parseRow(line);
+    if (row === null) {
+      continue;
+    }
+    const id = str(row[AntigravityJson.ConversationId]) ?? str(obj(row[AntigravityJson.Result])[AntigravityJson.ConversationId]);
+    if (id !== null) {
+      return id;
+    }
+  }
+  return null;
+}
+
+async function cleanupConversation(ctx: CleanupContext): Promise<void> {
+  if (ctx.input.options.persist) {
+    return;
+  }
+  const id = conversationIdFromStdout(ctx.stdoutTail);
+  if (id === null) {
+    return;
+  }
+  const spawned = await ctx.io.runner({
+    program: ctx.input.program,
+    args: [AntigravityCli.Conversations, AntigravityCli.Clean, AntigravityCli.Yes, id],
+    env: ctx.input.env,
+    cwd: ctx.input.cwd,
+    stdin: null,
+  });
+  if (spawned.ok) {
+    await spawned.value.exited;
+  }
+}
+
 export const antigravityCli = cliEngine<"antigravity">({
   invocation(input): Result<Invocation, RunFailure> {
     const gate = gatesFor(ANTIGRAVITY_CAPABILITIES, input.options);
@@ -173,4 +212,5 @@ export const antigravityCli = cliEngine<"antigravity">({
   },
 
   parseLine: parseAntigravityLine,
+  cleanup: cleanupConversation,
 });

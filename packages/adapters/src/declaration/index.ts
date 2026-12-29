@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_FACTS } from "../antigravity/facts.ts";
 import { CLAUDE_FACTS } from "../claude/facts.ts";
 import { OPENCODE_FACTS } from "../opencode/facts.ts";
 import { deepFreeze } from "../core/profile.ts";
@@ -9,7 +10,7 @@ export { DECLARATION_VERSION, type HarnessDeclaration } from "./build.ts";
 export { AccountKind, type Account } from "../core/declared.ts";
 export type { ClaudeHarnessOptions } from "../claude/harness-options.ts";
 
-const BUILTIN: readonly DriverFacts<string>[] = [CLAUDE_FACTS, OPENCODE_FACTS];
+const BUILTIN: readonly DriverFacts<string>[] = [CLAUDE_FACTS, OPENCODE_FACTS, ANTIGRAVITY_FACTS];
 
 const DECLARATIONS: readonly HarnessDeclaration[] = deepFreeze(BUILTIN.map(declarationFrom).filter((declaration) => declaration !== null));
 

@@ -7,6 +7,7 @@ import { antigravityAgentEngine } from "./engines/agent.ts";
 import { antigravityCli } from "./engines/cli.ts";
 import { ANTIGRAVITY_FACTS } from "./facts.ts";
 import { inspectAntigravity } from "./inspect.ts";
+import { antigravityPlanNotes } from "./plan-notes.ts";
 import { antigravityPolicyNotice } from "./policy.ts";
 
 export const ANTIGRAVITY_DRIVER: HarnessDriver<"antigravity"> = Object.freeze({
@@ -25,5 +26,6 @@ export const ANTIGRAVITY_DRIVER: HarnessDriver<"antigravity"> = Object.freeze({
       cli: antigravityCli,
       agent: antigravityAgentEngine(),
     },
+    planNotes: antigravityPlanNotes,
   }),
 });

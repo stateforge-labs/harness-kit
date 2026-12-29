@@ -21,12 +21,15 @@ export const AntigravityStepType = z.enum([
   AntigravityStepTypeName.AgentResponse,
   AntigravityStepTypeName.Tool,
   AntigravityStepTypeName.Checkpoint,
+  AntigravityStepTypeName.SystemMessage,
+  AntigravityStepTypeName.Finish,
 ]);
 export type AntigravityStepType = z.infer<typeof AntigravityStepType>;
 
 export const AntigravityStepState = z.enum([
   AntigravityStepStateName.Active,
   AntigravityStepStateName.Done,
+  AntigravityStepStateName.Error,
 ]);
 export type AntigravityStepState = z.infer<typeof AntigravityStepState>;
 

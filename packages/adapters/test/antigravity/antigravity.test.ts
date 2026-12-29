@@ -1,19 +1,30 @@
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { Harness } from "@stateforge-labs/harness-hooks";
+import { Harness, Pipeline } from "@stateforge-labs/harness-hooks";
 import { ANTIGRAVITY_CAPABILITIES } from "../../src/antigravity/capabilities.ts";
+import { buildAntigravityMcpServers } from "../../src/antigravity/config.ts";
 import { ANTIGRAVITY_DRIVER } from "../../src/antigravity/driver.ts";
 import { ANTIGRAVITY_CREDENTIAL_VARS, antigravityCredentialPlan, credentialFromAntigravity } from "../../src/antigravity/credentials.ts";
 import { antigravityAgentEngine, buildAntigravityAgentArgs, type AntigravityChildProcess, type AntigravitySpawnFn } from "../../src/antigravity/engines/agent.ts";
 import { antigravityCli, parseAntigravityLine } from "../../src/antigravity/engines/cli.ts";
+import { ANTIGRAVITY_HARNESS_OPTIONS } from "../../src/antigravity/harness-options.ts";
+import { ANTIGRAVITY_HOOK_SUPPORT } from "../../src/antigravity/hook-support.ts";
+import { evaluateAntigravityConfinement } from "../../src/antigravity/hooks/bridge.ts";
 import { inspectAntigravity } from "../../src/antigravity/inspect.ts";
+import { ANTIGRAVITY_MEASUREMENTS } from "../../src/antigravity/measurements.ts";
+import { antigravityPlanNotes, AntigravityPlanNote } from "../../src/antigravity/plan-notes.ts";
 import { antigravityPolicyNotice } from "../../src/antigravity/policy.ts";
+import { extractAntigravityMcpCall } from "../../src/antigravity/mcp-call.ts";
+import { ANTIGRAVITY_TOOL_NAMING, antigravityRunTools } from "../../src/antigravity/tool-naming.ts";
 import { antigravityToolClass, antigravityToolTarget } from "../../src/antigravity/tools.ts";
 import { ANTIGRAVITY_TRANSCRIPT } from "../../src/antigravity/transcript.ts";
 import { tokenUsageFromAntigravity } from "../../src/antigravity/usage.ts";
+import { BEARER_SLOT, HookPoint } from "../../src/agent/constants.ts";
+import { prepareAgent } from "../../src/agent/prepare.ts";
 import type { AgentEvent, AgentOptions, AgentStart } from "../../src/agent/types.ts";
 import type { AgentRunInput } from "../../src/agent/engine.ts";
-import { CapabilityName, Engine, UnsupportedReason } from "../../src/core/capability.ts";
+import { CapabilityName, Engine, evidenceOf, isUsable, UnsupportedReason } from "../../src/core/capability.ts";
+import { measurementOf, MeasurementResult } from "../../src/core/measurement.ts";
 import { resolveTools, TOOLS_DEFAULT } from "../../src/core/policy.ts";
 import { secret } from "../../src/core/secret.ts";
 import { asSessionId } from "../../src/core/session.ts";
@@ -21,6 +32,7 @@ import { driverContract } from "../../src/driver/contract.ts";
 import { builtinDrivers } from "../../src/drivers.ts";
 import { fakeClock } from "../../src/testing/fake-clock.ts";
 import { fakeFs } from "../../src/testing/fake-fs.ts";
+import { appendOnlyTranscriptStore } from "../../src/testing/fake-transcript-store.ts";
 
 class FakeChild extends EventEmitter implements AntigravityChildProcess {
   readonly pid?: number | undefined;
@@ -49,28 +61,28 @@ class FakeChild extends EventEmitter implements AntigravityChildProcess {
   }
 }
 
-const baseAgentInput = (start: Partial<AgentStart> = {}, credentialMode: "api-key" | "login-store" = "api-key"): AgentRunInput => {
+const baseAgentInput = (start: Partial<AgentStart> = {}, overOptions: Partial<AgentOptions> = {}): AgentRunInput => {
   const options: AgentOptions = {
     credential: { mode: "api-key", key: secret("gem-secret"), baseUrl: "https://gemini.example.test" },
     dirs: { cwd: "/work", home: "/home/u", configDir: "/home/u/.gemini", tmpDir: "/tmp" },
     tools: { builtins: "harness-default", mcp: [], settings: "harness-default" },
-    env: { kind: "closed", set: { PATH: "/usr/bin" } },
+    env: { kind: "closed", set: { PATH: "/usr/bin" }, quiet: true },
+    ...overOptions,
   };
-  const resolved = credentialMode === "api-key" ? options : { ...options, credential: { ...options.credential, mode: "api-key" as const } };
   return {
-    options: resolved,
+    options,
     start: { instructions: "SYS", prompt: "say hi", maxTurns: 4, ...start },
-    env: { HOME: "/home/u", PATH: "/usr/bin" },
-    secrets: ["gem-secret"],
+    env: { HOME: "/home/u", PATH: "/usr/bin", [`${BEARER_SLOT}0`]: "sf-bearer-secret" },
+    secrets: ["gem-secret", "sf-bearer-secret"],
     confinement: [],
     runId: "run-1",
     signal: new AbortController().signal,
     clock: fakeClock(),
-    redact: (text) => text.replaceAll("gem-secret", "[REDACTED]"),
+    redact: (text) => text.replaceAll("gem-secret", "[REDACTED]").replaceAll("sf-bearer-secret", "[REDACTED]"),
   };
 };
 
-describe("antigravity driver contract and registration", () => {
+describe("antigravity driver contract, measurements, and registration", () => {
   test("is registered in builtinDrivers()", () => {
     expect(builtinDrivers()[Harness.Antigravity]).toBe(ANTIGRAVITY_DRIVER);
   });
@@ -88,15 +100,110 @@ describe("antigravity driver contract and registration", () => {
     expect(checks.filter((c) => !c.ok)).toEqual([]);
   });
 
-  test("declares honest capability cells", () => {
-    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.Effort][Engine.Cli]).toEqual({ state: "supported" });
-    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.StructuredOutput][Engine.Cli]).toEqual({ state: "supported" });
-    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.BaseUrl][Engine.Cli]).toEqual({ state: "supported" });
-    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.ClosedEnv][Engine.Cli].state).toBe("unmeasured");
-    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.ClosedEnv][Engine.Sdk].state).toBe("unmeasured");
-    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.BuiltinToolsOff][Engine.Cli]).toEqual({ state: "unsupported", reason: UnsupportedReason.NotImplemented });
-    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.TextDelta][Engine.Sdk]).toEqual({ state: "supported" });
-    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.ToolEnd][Engine.Sdk]).toEqual({ state: "supported" });
+  test("capability and hook cells match real agy v1.6.5 measurements honestly", () => {
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.ClosedEnv][Engine.Sdk].state).toBe("supported");
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.BaseUrl][Engine.Sdk].state).toBe("supported");
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.BuiltinToolsOff][Engine.Sdk].state).toBe("emulated");
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.McpNone][Engine.Sdk].state).toBe("emulated");
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.McpAllowlist][Engine.Sdk].state).toBe("emulated");
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.Ephemeral][Engine.Sdk].state).toBe("emulated");
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.SettingsSources][Engine.Sdk]).toEqual({ state: "unsupported", reason: UnsupportedReason.HarnessLimit });
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.MaxBudget][Engine.Sdk]).toEqual({ state: "unsupported", reason: UnsupportedReason.HarnessLimit });
+    expect(ANTIGRAVITY_CAPABILITIES[CapabilityName.ResumeCheckpoint][Engine.Sdk]).toEqual({ state: "unsupported", reason: UnsupportedReason.NotImplemented });
+
+    for (const point of Object.values(HookPoint)) {
+      const row = measurementOf(ANTIGRAVITY_MEASUREMENTS, point);
+      expect(row?.result).toBe(MeasurementResult.Passed);
+      expect(isUsable(ANTIGRAVITY_HOOK_SUPPORT[point])).toBe(true);
+      expect(evidenceOf(ANTIGRAVITY_HOOK_SUPPORT[point])?.version).toBe("1.6.5");
+    }
+    expect(measurementOf(ANTIGRAVITY_MEASUREMENTS, "settings-sources")?.result).toBe(MeasurementResult.Failed);
+  });
+
+  test("prepareAgent admits Saxby exact AgentOptions shape with closed env, quiet, builtins off, and HTTP MCP bearer", () => {
+    const prepared = prepareAgent({
+      driver: ANTIGRAVITY_DRIVER,
+      engine: ANTIGRAVITY_DRIVER.run.agent,
+      allowedModes: ["api-key"],
+      options: {
+        credential: { mode: "api-key", key: secret("gem-saxby"), baseUrl: "http://127.0.0.1:9000" },
+        dirs: { cwd: "/work", home: "/home/u", configDir: "/home/u/.gemini", tmpDir: "/tmp" },
+        tools: {
+          builtins: "off",
+          mcp: [{ name: "sf", url: "http://127.0.0.1:9001/mcp", bearer: secret("sf-tok"), allow: ["submit", "read"] }],
+          settings: "harness-default",
+        },
+        env: { kind: "closed", set: { PATH: "/usr/bin" }, quiet: true },
+        binary: { path: "/home/coder/.local/bin/agy", runtime: null },
+      },
+    });
+    expect(prepared.ok).toBe(true);
+    if (prepared.ok) {
+      expect(prepared.value.env["GEMINI_API_KEY"]).toBe("gem-saxby");
+      expect(prepared.value.env["GOOGLE_GEMINI_BASE_URL"]).toBe("http://127.0.0.1:9000");
+      expect(prepared.value.env[`${BEARER_SLOT}0`]).toBe("sf-tok");
+      expect(prepared.value.env["HOME"]).toBe("/home/u");
+      expect(prepared.value.env["TMPDIR"]).toBe("/tmp");
+      expect(Object.values(prepared.value.hooks).every(isUsable)).toBe(true);
+    }
+  });
+});
+
+describe("antigravity MCP config, confinement, tool naming, harness options, and plan notes", () => {
+  test("builds MCP servers config from env bearer slots and fails when bearer missing", () => {
+    const built = buildAntigravityMcpServers(
+      [
+        { name: "sf", url: "http://127.0.0.1:9001/mcp", bearer: secret("tok"), allow: ["ping"] },
+        { kind: "stdio", name: "local", command: "node", args: ["srv.js"], env: { A: "1" }, allow: [] },
+      ],
+      { [`${BEARER_SLOT}0`]: "resolved-tok" },
+    );
+    expect(built.ok).toBe(true);
+    if (built.ok) {
+      expect(built.value).toEqual({
+        sf: { serverUrl: "http://127.0.0.1:9001/mcp", disabled: false, headers: { Authorization: "Bearer resolved-tok" } },
+        local: { command: "node", args: ["srv.js"], env: { A: "1" }, disabled: false },
+      });
+    }
+
+    const missing = buildAntigravityMcpServers([{ name: "sf", url: "http://127.0.0.1:9001/mcp", bearer: secret("tok"), allow: [] }], {});
+    expect(!missing.ok && missing.failure.kind).toBe("invalid-config");
+  });
+
+  test("enforces builtins-off, mcp-none, mcp-allowlist, unknown-tool, and finishing tool", () => {
+    const toolsOff = { builtins: "off" as const, mcp: [{ name: "sf", url: "http://x", bearer: null, allow: ["submit"] }], settings: "harness-default" as const };
+    expect(evaluateAntigravityConfinement(toolsOff, "run_command", { CommandLine: "ls" }, "c1")?.reason).toBe("builtin-tools-off");
+    expect(evaluateAntigravityConfinement(toolsOff, "finish", { ans: "ok" }, "c2", true)).toBeNull();
+    expect(evaluateAntigravityConfinement(toolsOff, "finish", { ans: "ok" }, "c2", false)?.reason).toBe("builtin-tools-off");
+    expect(evaluateAntigravityConfinement(toolsOff, "call_mcp_tool", { ServerName: "sf", ToolName: "submit", Arguments: {} }, "c3")).toBeNull();
+    expect(evaluateAntigravityConfinement(toolsOff, "call_mcp_tool", { ServerName: "sf", ToolName: "delete", Arguments: {} }, "c4")).toMatchObject({
+      source: "unknown-tool",
+      reason: "tool-not-allowed",
+      server: "sf",
+      tool: "delete",
+    });
+    expect(evaluateAntigravityConfinement(toolsOff, "call_mcp_tool", { ServerName: "other", ToolName: "x", Arguments: {} }, "c5")).toMatchObject({
+      source: "unknown-tool",
+      server: "other",
+    });
+    expect(evaluateAntigravityConfinement({ builtins: "off", mcp: [], settings: "harness-default" }, "call_mcp_tool", { ServerName: "sf", ToolName: "x", Arguments: {} }, "c6")).toMatchObject({
+      source: "permission",
+      reason: "mcp-disabled",
+    });
+  });
+
+  test("exposes verified tool naming, harness options schema, and plan notes", () => {
+    expect(ANTIGRAVITY_TOOL_NAMING.finishingTool).toBe("finish");
+    expect(antigravityRunTools(["sf"]).finishingTool).toBe("finish");
+    expect(extractAntigravityMcpCall("call_mcp_tool", { ServerName: "sf", ToolName: "ping", Arguments: { a: 1 } })).toEqual({
+      server: "sf",
+      tool: "ping",
+      args: { a: 1 },
+    });
+    expect(ANTIGRAVITY_HARNESS_OPTIONS.safeParse({ agent: "reviewer", disable_slash_commands: true }).success).toBe(true);
+    expect(ANTIGRAVITY_HARNESS_OPTIONS.safeParse({ dangerouslySkipPermissions: true }).success).toBe(false);
+    expect(ANTIGRAVITY_HARNESS_OPTIONS.safeParse({ unknown: 1 }).success).toBe(false);
+    expect(antigravityPlanNotes({ mode: "api-key", settings: "none", injected: [] })).toContain(AntigravityPlanNote.WorkspaceCustomizationsLoad);
   });
 });
 
@@ -195,6 +302,7 @@ describe("antigravity cli and agent NDJSON streaming", () => {
   const TOOL_DONE = '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":3,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo ok"},"output":"ok\\n"}}}';
   const TOOL_ERR = '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":4,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"false"},"error":{"type":"exit","message":"exit status 1"}}}}';
   const TOOL_ERR_STR = '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":5,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"exit 2"},"error":"exit status 2"}}}';
+  const TOOL_STATE_ERR = '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":6,"state":"ERROR","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"sf","ToolName":"ping","Arguments":{}},"error":{"type":"TOOL_ERROR","message":"denied"}}}}';
   const RESULT_OK = '{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"Hello","duration_seconds":1.2,"num_turns":1,"structured_output":{"ok":true},"usage":{"input_tokens":10,"output_tokens":2,"thinking_tokens":0,"cache_read_tokens":4,"total_tokens":12}}}';
 
   test("cliEngine builds stream-json argv with stdin NDJSON user message", () => {
@@ -222,7 +330,7 @@ describe("antigravity cli and agent NDJSON streaming", () => {
     }
   });
 
-  test("parseAntigravityLine parses init, step_update, tool steps, and result", () => {
+  test("parseAntigravityLine parses init, step_update, tool steps, ERROR state, and result", () => {
     expect(parseAntigravityLine(INIT)).toEqual([
       { kind: "session", id: asSessionId("conv-1")! },
       { kind: "model", model: "gemini-4-neon-high" },
@@ -234,34 +342,48 @@ describe("antigravity cli and agent NDJSON streaming", () => {
     ]);
     expect(parseAntigravityLine(TOOL_ERR)[1]).toEqual({ kind: "tool-result", id: "step-4", result: null, error: "exit status 1" });
     expect(parseAntigravityLine(TOOL_ERR_STR)[1]).toEqual({ kind: "tool-result", id: "step-5", result: null, error: "exit status 2" });
+    expect(parseAntigravityLine(TOOL_STATE_ERR)).toEqual([
+      { kind: "tool-call", id: "step-6", name: "ping", class: "other", target: null, args: {} },
+      { kind: "tool-result", id: "step-6", result: null, error: "denied" },
+    ]);
     expect(parseAntigravityLine(RESULT_OK).map((e) => e.kind)).toEqual(["session", "final", "output", "usage", "cost"]);
   });
 
-  test("buildAntigravityAgentArgs respects model, effort, json-schema, dangerously-skip-permissions, no-server, conversation, and settings", () => {
+  test("buildAntigravityAgentArgs honors binary path, model, effort, json-schema, disable_slash_commands, conversation, and auto-approve under hook bridge", () => {
     const args = buildAntigravityAgentArgs(
-      baseAgentInput({
-        model: "gemini-4-neon-high",
-        effort: "high",
-        outputSchema: { type: "object" },
-        resume: { sessionId: asSessionId("conv-prev")! },
-        harnessOptions: { dangerouslySkipPermissions: true, settings: { disableSlashCommands: true }, agent: "reviewer" },
-      }),
+      baseAgentInput(
+        {
+          model: "gemini-4-neon-high",
+          effort: "high",
+          outputSchema: { type: "object" },
+          resume: { sessionId: asSessionId("conv-prev")! },
+          harnessOptions: { disable_slash_commands: true, agent: "reviewer" },
+        },
+        { tools: { builtins: "off", mcp: [], settings: "harness-default" } },
+      ),
     );
     expect(args).toEqual([
       "--input-format", "stream-json",
       "--output-format", "stream-json",
       "--no-server",
-      "--settings", '{"disableSlashCommands":true,"modelProvider":"gemini"}',
+      "--settings", '{"modelProvider":"gemini"}',
       "--model", "gemini-4-neon-high",
       "--effort", "high",
       "--agent", "reviewer",
+      "--disable-slash-commands",
       "--json-schema", '{"type":"object"}',
       "--conversation", "conv-prev",
       "--dangerously-skip-permissions",
     ]);
+
+    const plain = buildAntigravityAgentArgs(baseAgentInput({}, { tools: { builtins: "harness-default", mcp: "harness-default", settings: "harness-default" } }));
+    expect(plain).not.toContain("--dangerously-skip-permissions");
+
+    const described = antigravityAgentEngine().describe(baseAgentInput({}, { binary: { path: "/opt/bin/agy", runtime: null } }));
+    expect(described.ok && described.value.engine === "sdk" && described.value.entry).toBe("/opt/bin/agy");
   });
 
-  test("agent engine streams live text-delta, tool, tool-end, usage, output, and redacts secrets deterministically", async () => {
+  test("agent engine streams live text-delta, unwrapped MCP tool, tool-end, usage, output, and redacts secrets", async () => {
     const child = new FakeChild();
     const spawnCalls: Array<{ program: string; args: readonly string[] }> = [];
     const spawn: AntigravitySpawnFn = (program, args) => {
@@ -269,14 +391,14 @@ describe("antigravity cli and agent NDJSON streaming", () => {
       return child;
     };
     const engine = antigravityAgentEngine({ spawn });
-    const run = engine.start(baseAgentInput());
+    const run = engine.start(baseAgentInput({ store: appendOnlyTranscriptStore(), hooks: { pipeline: new Pipeline() } }));
 
     const collected: AgentEvent[] = [];
     const drain = (async () => {
       for await (const event of run.events) collected.push(event);
     })();
 
-    child.stdout.emit("data", `${INIT}\n${DELTA_1}\n${DELTA_2}\n${TOOL_ACTIVE}\n${TOOL_DONE}\n${TOOL_ERR}\n${TOOL_ERR_STR}\n${RESULT_OK}\n`);
+    child.stdout.emit("data", `${INIT}\n${DELTA_1}\n${DELTA_2}\n${TOOL_ACTIVE}\n${TOOL_DONE}\n${TOOL_ERR}\n${TOOL_ERR_STR}\n${TOOL_STATE_ERR}\n${RESULT_OK}\n`);
     child.stdout.emit("data", '{"event":"step_update","step_update":{"step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"gem-secret"}}\n');
     child.emit("close", 0, null);
 
@@ -296,12 +418,60 @@ describe("antigravity cli and agent NDJSON streaming", () => {
       { kind: "text-delta", block: 2, text: "lo" },
       { kind: "text-delta", block: 9, text: "[REDACTED]" },
     ]);
+    expect(collected.filter((e) => e.kind === "tool" && e.id === "step-6")).toEqual([
+      { kind: "tool", id: "step-6", name: "ping", class: "other", target: null, server: "sf" },
+    ]);
     expect(collected.filter((e) => e.kind === "tool-end")).toEqual([
       { kind: "tool-end", id: "step-3", outcome: "done" },
       { kind: "tool-end", id: "step-4", outcome: "failed" },
       { kind: "tool-end", id: "step-5", outcome: "failed" },
+      { kind: "tool-end", id: "step-6", outcome: "failed" },
     ]);
     expect(JSON.stringify(collected)).not.toContain("gem-secret");
+  });
+
+  test("agent engine enforces maxTurns deterministically", async () => {
+    const child = new FakeChild(3131);
+    const groupSignals: Array<[number, NodeJS.Signals]> = [];
+    const engine = antigravityAgentEngine({
+      spawn: () => child,
+      platform: "linux",
+      killGroup: (pgid, signal) => {
+        groupSignals.push([pgid, signal]);
+        return Promise.resolve(true);
+      },
+    });
+    const run = engine.start(baseAgentInput({ maxTurns: 1 }));
+    const drain = (async () => {
+      for await (const _event of run.events) {
+      }
+    })();
+    child.stdout.emit("data", '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":1,"output_tokens":1}}}\n');
+    child.stdout.emit("data", '{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":1,"output_tokens":1}}}\n');
+    child.emit("close", null, "SIGTERM");
+    await drain;
+    const ended = await run.done;
+    expect(groupSignals).toEqual([[-3131, "SIGTERM"]]);
+    expect(!ended.ok && ended.failure.kind).toBe("max-turns");
+  });
+
+  test("agent engine maps missing conversation to session-not-found for recovery", async () => {
+    const child = new FakeChild();
+    const engine = antigravityAgentEngine({ spawn: () => child });
+    const run = engine.start(baseAgentInput({ resume: { sessionId: asSessionId("00000000-0000-4000-8000-deadbeef0000")! } }));
+    const drain = (async () => {
+      for await (const _event of run.events) {
+      }
+    })();
+    child.stdout.emit("data", '{"event":"result","result":{"conversation_id":"00000000-0000-4000-8000-deadbeef0000","status":"ERROR","response":"","error":"conversation \\"00000000-0000-4000-8000-deadbeef0000\\" not found"}}\n');
+    child.emit("close", 1, null);
+    await drain;
+    const ended = await run.done;
+    expect(!ended.ok && ended.failure).toEqual({
+      kind: "session-not-found",
+      message: "the session to resume was not found",
+      sessionId: "00000000-0000-4000-8000-deadbeef0000",
+    });
   });
 
   test("agent engine cancels detached process group with negative pid and falls back on failure", async () => {

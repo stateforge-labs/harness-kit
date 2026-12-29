@@ -50,9 +50,30 @@ const OPENCODE = {
   abilities: { hooks: { before_tool: "refuses", stop: "run-fails" }, resume: true, usage: true, structured_output: true },
 };
 
+const ANTIGRAVITY = {
+  version: 1,
+  harness: { word: "antigravity", also: [], program: "1.6.5" },
+  options: { effort: ["low", "medium", "high", "xhigh"], max_turns: true, output_schema: true, resume: true, max_budget: false },
+  harness_options: {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties: {
+      agent: { type: "string", minLength: 1 },
+      disable_slash_commands: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+  accounts: [
+    { provider: "google", kind: "key" },
+    { provider: "google", kind: "plan" },
+  ],
+  protocols: ["google-gemini"],
+  abilities: { hooks: { before_tool: "refuses", stop: "run-fails" }, resume: true, usage: true, structured_output: true },
+};
+
 describe("the declaration", () => {
-  test("lists the two harnesses with an agent engine", () => {
-    expect(harnessDeclarations()).toEqual([CLAUDE, OPENCODE] as never);
+  test("lists the three harnesses with an agent engine", () => {
+    expect(harnessDeclarations()).toEqual([CLAUDE, OPENCODE, ANTIGRAVITY] as never);
   });
 
   test("names the version of the maker's package that the manifest pins", () => {
@@ -86,7 +107,7 @@ describe("the declaration", () => {
     const written = '[{"a":1,"b":[{"c":2,"d":3}]}]';
     expect(canonicalDigest([{ b: [{ d: 3, c: 2 }], a: 1 }])).toBe(createHash("sha256").update(written).digest("hex"));
     expect(declarationDigest()).toBe(canonicalDigest(harnessDeclarations()));
-    expect(harnessDeclarations().map((one) => one.harness.word)).toEqual(["claude-agent-sdk", "opencode"]);
+    expect(harnessDeclarations().map((one) => one.harness.word)).toEqual(["claude-agent-sdk", "opencode", "antigravity"]);
     expect(declarationDigest()).not.toBe(canonicalDigest([{ ...CLAUDE, protocols: [] }]));
   });
 
@@ -135,7 +156,7 @@ describe("an ability is there only with a dated measurement", () => {
 });
 
 const LOADABLE = new Set(["zod", "node:buffer", "node:crypto", "node:os", "node:path"]);
-const RUNS_SOMETHING = ["engine/", "driver/", "runtime/", "claude/engines/", "claude/hooks/", "codex/engines/", "opencode/engines/", "drivers.ts"];
+const RUNS_SOMETHING = ["engine/", "driver/", "runtime/", "claude/engines/", "claude/hooks/", "codex/engines/", "opencode/engines/", "antigravity/engines/", "antigravity/hooks/", "drivers.ts"];
 
 describe("loading the declaration loads nothing that runs", () => {
   const { files, bare } = reachable(["declaration/index.ts"], { loadedOnly: true });

@@ -7,6 +7,7 @@ import {
   AntigravityHook,
   antigravityHooksConfigPaths,
   antigravityOutputSchemas,
+  AntigravityTool,
   defaultPipeline,
   encodeAntigravityOutput,
   handle,
@@ -80,14 +81,17 @@ describe("antigravity hook adapter", () => {
 
   test("extracts tool ref from camelCase toolCall and sets common fields", () => {
     const raw = basePayload(AntigravityHook.PreToolUse, {
+      rootConversationId: "conv-root",
       stepIdx: 3,
-      toolCall: { id: "toolu_42", name: "run_command", args: { CommandLine: "echo hi" } },
+      toolCall: { id: "toolu_42", name: AntigravityTool.CallMcpTool, args: { ServerName: "sf", ToolName: "ping", Arguments: { ok: true } } },
     });
     const decoded = adapter.decode(raw);
+    expect(decoded.missing).toEqual([]);
+    expect(decoded.wrong_type).toEqual([]);
     expect(decoded.event?.tool).toEqual({
-      name: "run_command",
+      name: AntigravityTool.CallMcpTool,
       callId: "toolu_42",
-      input: { CommandLine: "echo hi" },
+      input: { ServerName: "sf", ToolName: "ping", Arguments: { ok: true } },
       server: null,
     });
     expect(adapter.common(raw)).toEqual({
@@ -95,7 +99,7 @@ describe("antigravity hook adapter", () => {
       session_id: "conv-123",
       agent_id: undefined,
       agent_type: undefined,
-      tool_name: "run_command",
+      tool_name: AntigravityTool.CallMcpTool,
     });
   });
 

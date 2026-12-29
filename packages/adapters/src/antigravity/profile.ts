@@ -1,4 +1,4 @@
-import { EvidenceKind, measured, unmeasured, type EvidenceRef } from "../core/evidence.ts";
+import { EvidenceKind, measured, type EvidenceRef } from "../core/evidence.ts";
 import { deepFreeze, type Profile } from "../core/profile.ts";
 import { LINUX_ARGV_EVIDENCE, LINUX_MAX_ARG_BYTES, LINUX_MAX_ARGV_BYTES } from "../core/limits.ts";
 import { ANTIGRAVITY_BINARY, ANTIGRAVITY_ID, ANTIGRAVITY_VERSION } from "./id.ts";
@@ -38,12 +38,10 @@ export const ANTIGRAVITY_PROFILE: Profile = deepFreeze({
   effort: {
     accepted: measured(
       [
-        AntigravityEffortName.None,
         AntigravityEffortName.Low,
         AntigravityEffortName.Medium,
         AntigravityEffortName.High,
         AntigravityEffortName.XHigh,
-        AntigravityEffortName.Max,
       ],
       CLI_HELP,
     ),
@@ -54,10 +52,20 @@ export const ANTIGRAVITY_PROFILE: Profile = deepFreeze({
     maxArgBytes: measured(LINUX_MAX_ARG_BYTES, LINUX_ARGV_EVIDENCE),
   },
   isolation: {
-    homeVar: unmeasured("does agy support an isolated config directory variable separate from HOME?"),
-    worksHeadless: unmeasured("does a headless agy run work with an isolated HOME and GEMINI_API_KEY?"),
+    homeVar: measured("HOME", INSTALL_DOC),
+    worksHeadless: measured(true, {
+      kind: EvidenceKind.Capture,
+      ref: "scripts/measure/antigravity-cases.ts#closed-env",
+      harnessVersion: ANTIGRAVITY_VERSION,
+      capturedAt: CAPTURED_AT,
+    }),
   },
-  quiet: unmeasured("which environment variables keep a closed-environment agy run offline and non-interactive?"),
+  quiet: measured({}, {
+    kind: EvidenceKind.Capture,
+    ref: "scripts/measure/antigravity-cases.ts#closed-env",
+    harnessVersion: ANTIGRAVITY_VERSION,
+    capturedAt: CAPTURED_AT,
+  }),
   cli: {
     flags: measured(
       [

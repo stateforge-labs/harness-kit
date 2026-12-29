@@ -20,6 +20,9 @@
     "modelName": {
       "type": "string"
     },
+    "rootConversationId": {
+      "type": "string"
+    },
     "transcriptPath": {
       "type": "string"
     },
