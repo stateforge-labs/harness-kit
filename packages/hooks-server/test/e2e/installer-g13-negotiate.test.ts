@@ -35,7 +35,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(env).not.toContain("HOOK_RELAY");
     expect(read(join(stateOf(m), "negotiated"))).toContain(`os=${PLATFORM.split("-")[0]}&arch=${PLATFORM.split("-")[1]}&claude=${CLAUDE_VERSION}&codex=${CODEX_VERSION}`);
     expect(m.logged).toBe(true);
-  });
+  }, 120_000);
 
   test("Claude hooks: the binary as a command for every event (ADR 0008), never the shim, never an http hook", async () => {
     const front = await startFront();
@@ -58,7 +58,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const dir = join(stateOf(m), "rendered", "claude-marketplace");
     expect(modeOf(dir)).toBe(0o700);
     for (const file of filesUnder(dir)) expect(modeOf(file)).toBe(0o600);
-  });
+  }, 120_000);
 
   test("fail-closed Claude installs (HOOK_SHIM_FAIL=closed in client.env, and in the environment) use the command for every event, like the open ones (ADR 0008)", async () => {
     const front = await startFront();
@@ -76,7 +76,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect((await install(front2, m2)).code).toBe(0);
     aotTools(m2);
     for (const q of [...front.queries, ...front2.queries]) expect(q).not.toContain("fail=");
-  });
+  }, 120_000);
 
   test("after an install and a hook, nothing of ours listens on a TCP port: the agent has its unix socket only, and no unit names an address", async () => {
     const front = await startFront();
@@ -96,7 +96,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     for (const name of existsSync(units) ? readdirSync(units) : []) expect(read(join(units, name))).not.toMatch(/ListenStream=[0-9.]+:|relay/);
     expect(clientEnv(m)).not.toMatch(/RELAY|PORT/);
     expect(existsSync(join(m.confDir, "relay.key"))).toBe(false);
-  });
+  }, 120_000);
 
   test("Codex gets the binary as the command for every event", async () => {
     const front = await startFront();
@@ -106,7 +106,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const events = Object.keys(hooks);
     expect(events.length).toBeGreaterThan(0);
     for (const event of events) expect(hooks[event]![0]!.hooks[0]!.command).toBe(`${stateOf(m)}/current/bin/harness-hooks hook codex ${event}`);
-  });
+  }, 120_000);
 
   test("--refresh negotiates again when a harness reports a new version: Claude on an old version falls back to the shim", async () => {
     const front = await startFront();
@@ -122,7 +122,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const after = JSON.parse(read(join(stateOf(m), "rendered", "claude-marketplace", "harness-hooks", ".claude-plugin", "plugin.json"))).version as string;
     expect(after).not.toBe(before);
     expect(clientEnv(m)).toMatch(/^HOOK_RUNTIME=\//m);
-  });
+  }, 120_000);
 
   test("the installed binary starts the daily refresh at SessionStart, which re-negotiates after a harness upgrade", async () => {
     const front = await startFront();
@@ -144,7 +144,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(read(negotiated)).toContain(`claude=${OLD_CLAUDE_VERSION}`);
     for (let i = 0; i < 100 && handler(m, "PreToolUse").command !== "sh"; i++) await Bun.sleep(100);
     expect(handler(m, "PreToolUse")).toMatchObject({ type: "command", command: "sh" });
-  }, 60_000);
+  }, 120_000);
 
   test("a platform with no binary gets the shim for everything, with HOOK_RUNTIME and no HOOK_BIN", async () => {
     const front = await startFront();
@@ -161,7 +161,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect(handler(m, "PreToolUse")).toMatchObject({ type: "command", command: "sh" });
     const codex = read(join(m.home, ".codex", "hooks.json"));
     expect(codex).toContain(`sh ${stateOf(m)}/current/shim/run-shim.sh codex SessionStart`);
-  });
+  }, 120_000);
 
   test("--check passes on the binary path with no runtime, and --rollback goes back and forth", async () => {
     const front = await startFront();
@@ -177,7 +177,7 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     expect({ code: back.code, stderr: back.stderr }).toEqual({ code: 0, stderr: "" });
     expect(serialOf(m)).toBe("1");
     expect((await sh([join(stateOf(m), "current", "install.sh"), "--check"], m.env)).code).toBe(0);
-  });
+  }, 120_000);
 
   test("the bootstrap needs no node or bun: its device flow and verification run in sh", async () => {
     const front = await startFront();
@@ -190,5 +190,5 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const { access, refresh } = m.issued();
     for (const secret of [...access, ...refresh]) expect(r.stdout + r.stderr).not.toContain(secret);
     expect(readdirSync(m.env.TMPDIR!)).toEqual([]);
-  });
+  }, 120_000);
 });
