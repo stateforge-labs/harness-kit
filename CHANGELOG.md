@@ -18,6 +18,15 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Added the install bundle (`HOOK_INSTALL_DIR`, `GET`/`HEAD /install/<path>`), `scripts/build-install.ts` and `install/install.sh` (install, `--check`, `--refresh`, `--rollback`). The bundle is **not signed**: the gateway's Authentik check covers every download, and the manifest's sha256 and size values catch a corrupt one. A lower `serial` is refused unless `--allow-downgrade`. There is no `manifest.json.sig`, no `allowed_signers`, no `not_after` and no signing job in CI (ADR 0006).
 - Changed: the calls to the policy service forward the person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) and name the service with `x-eng-internal-caller`; hooks-server has no login of its own and sends no `authorization` header and no `x-eng-internal-token`. `HOOK_POLICY_TOKEN` is removed: a set value stops the server at start (exit 2). `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` also stops it. See ADR 0006.
 
+## harness-adapters 0.10.0 - 2026-12-30
+
+### `@stateforge-labs/harness-adapters`
+
+- Added the Antigravity transcript reader under `./antigravity`: root/path discovery (`antigravityRoots`, `antigravityBrainRoots`, `locateAntigravityTranscript`, `listAntigravityTranscripts`), transcript enums and record parsing (`parseAntigravityRecord`, `readAntigravityRecords`, `antigravityHumanPrompt`, `antigravityToolUses`, `isAntigravityTruncated`), in-flight/background task tracking (`scanAntigravityInFlight`), context usage (`antigravityContextUse`), and documented Gemini family context windows (`antigravityContextWindow`, returning `null` for unverified model slugs).
+- Added the read-only SQLite `conversation_summaries.db` reader exported solely from `./antigravity/store` (`antigravityStorePaths`, `openAntigravityStore`, `findConversationByCwd`, `getConversation`, `listConversations`), keeping `node:sqlite` out of `./antigravity`, `.`, and `./runtime` and querying only base columns shared by desktop and CLI schemas.
+- Added a masked Antigravity transcript fixture and `provenance.json` under `packages/adapters/fixtures/antigravity/` (with structural task-prefix support in `tools/mask-captures.ts`).
+- Needs `@stateforge-labs/harness-hooks` 0.6.1.
+
 ## harness-adapters 0.9.2 - 2026-12-29
 
 ### `@stateforge-labs/harness-adapters`

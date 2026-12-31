@@ -76,16 +76,26 @@ describe("module graph from the public entries", () => {
     });
   }
 
-  test("opencode/store.ts and antigravity/store.ts are reached only from their own entries", () => {
-    for (const storeEntry of ["opencode/store.ts", "antigravity/store.ts"]) {
-      for (const entry of ENTRIES) expect(reachable([entry]).files.has(storeEntry)).toBe(false);
-      expect(reachable([storeEntry]).files.has(storeEntry)).toBe(true);
+  test("every */store.ts is isolated to its own export and is the sole importer of node:sqlite", () => {
+    const storeFiles = sorted(sourceFiles().filter((rel) => /^[^/]+\/store\.ts$/.test(rel)));
+    expect(storeFiles.length).toBeGreaterThan(0);
+    const exportTargets = new Map(Object.entries(manifest.exports).map(([key, target]) => [key, target["stateforge-source"].replace("./src/", "")]));
+    const storeSubpaths = new Set(storeFiles.map((f) => `./${f.replace(/\.ts$/, "")}`));
+    for (const storeFile of storeFiles) {
+      const storeSubpath = `./${storeFile.replace(/\.ts$/, "")}`;
+      expect(exportTargets.get(storeSubpath)).toBe(storeFile);
+      expect(reachable([storeFile]).files.has(storeFile)).toBe(true);
+      for (const [subpath, target] of exportTargets) {
+        if (subpath === storeSubpath) continue;
+        expect(reachable([target]).files.has(storeFile)).toBe(false);
+        if (!storeSubpaths.has(subpath)) expect(reachable([target]).bare.has("node:sqlite")).toBe(false);
+      }
     }
     const sqliteImporters = sourceFiles()
       .flatMap(edgesOf)
       .filter((e) => e.spec === "node:sqlite")
       .map((e) => e.from);
-    expect(sorted(sqliteImporters)).toEqual(["antigravity/store.ts", "opencode/store.ts"]);
+    expect(sorted(sqliteImporters)).toEqual(storeFiles);
   });
 
   test("testing does not reach driver/node-defaults.ts", () => {
