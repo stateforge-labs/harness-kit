@@ -143,5 +143,20 @@ for (const [harness, adapter] of adapters) {
       const leaked = [...text.matchAll(/SECRET<([^>]*)>/g)].map((m) => m[1]!).filter((k) => !MAY_LOG.has(k));
       expect(leaked).toEqual([]);
     });
+
+    const passive = all.filter((f) => f.expected.status === 200 && JSON.stringify(f.expected.body) === "{}");
+    if (passive.length > 0) {
+      test.each(passive.map((f) => [`${f.event}/${f.name}`, f] as const))("%s: stays passive even with extra decision/continue/hookSpecificOutput keys", async (_n, f: Fixture) => {
+        const body = variant(f, {
+          decision: "block",
+          continue: false,
+          stopReason: "stop",
+          hookSpecificOutput: { [eventKey]: f.event, additionalContext: "x" },
+        }, `passive-${f.event}-${f.name}`);
+        const res = await hook.post(body);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({});
+      });
+    }
   });
 }
