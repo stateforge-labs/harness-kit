@@ -38,6 +38,7 @@ const SCREEN = "tui";
 const OFF_LIMITS = new Set([...HARNESSES, SCREEN]);
 const ENTRIES = ["index.ts", "claude/index.ts", "codex/index.ts", "opencode/index.ts", "antigravity/index.ts", "tui/index.ts", "jsonl/index.ts", "text/index.ts", "telemetry/index.ts"];
 const CATCH_FILES = [
+  "antigravity/store.ts",
   "claude/locate.ts",
   "claude/sessions.ts",
   "codex/exec.ts",
@@ -75,9 +76,16 @@ describe("module graph from the public entries", () => {
     });
   }
 
-  test("opencode/store.ts is reached only from its own entry", () => {
-    for (const entry of ENTRIES) expect(reachable([entry]).files.has("opencode/store.ts")).toBe(false);
-    expect(reachable(["opencode/store.ts"]).files.has("opencode/store.ts")).toBe(true);
+  test("opencode/store.ts and antigravity/store.ts are reached only from their own entries", () => {
+    for (const storeEntry of ["opencode/store.ts", "antigravity/store.ts"]) {
+      for (const entry of ENTRIES) expect(reachable([entry]).files.has(storeEntry)).toBe(false);
+      expect(reachable([storeEntry]).files.has(storeEntry)).toBe(true);
+    }
+    const sqliteImporters = sourceFiles()
+      .flatMap(edgesOf)
+      .filter((e) => e.spec === "node:sqlite")
+      .map((e) => e.from);
+    expect(sorted(sqliteImporters)).toEqual(["antigravity/store.ts", "opencode/store.ts"]);
   });
 
   test("testing does not reach driver/node-defaults.ts", () => {

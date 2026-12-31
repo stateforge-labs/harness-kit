@@ -1,0 +1,8 @@
+{
+ "transcript.jsonl": {
+  "source": "local-capture",
+  "harnessVersion": "antigravity-desktop",
+  "capturedAt": "2026-12-30",
+  "maskedBy": "tools/mask-captures.ts@4dabc15"
+ }
+}

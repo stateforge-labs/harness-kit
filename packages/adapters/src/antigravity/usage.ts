@@ -1,5 +1,6 @@
 import { num, obj, type Row } from "../core/rows.ts";
 import { AntigravityJson } from "./constants.ts";
+import type { AntigravityRecord } from "./records.ts";
 
 export interface AntigravityTokenUsage {
   readonly inputTokens: number | null;
@@ -17,6 +18,33 @@ export interface AntigravityTurnUsage {
   readonly cacheWrite: number;
   readonly cacheRead: number;
   readonly output: number;
+}
+
+export interface AntigravityContextUse {
+  readonly tokens: number;
+  readonly peakTokens: number;
+  readonly model: string | null;
+}
+
+export function antigravityContextUse(records: readonly AntigravityRecord[]): AntigravityContextUse | null {
+  let tokens: number | null = null;
+  let peak = 0;
+  let model: string | null = null;
+  for (const record of records) {
+    if (record.kind !== "planner-response") {
+      continue;
+    }
+    if (record.inputTokens === null && record.cacheReadTokens === null && record.outputTokens === null) {
+      continue;
+    }
+    const context = (record.inputTokens ?? 0) + (record.cacheReadTokens ?? 0);
+    tokens = context;
+    peak = Math.max(peak, context);
+    if (record.model !== null) {
+      model = record.model;
+    }
+  }
+  return tokens === null ? null : { tokens, peakTokens: peak, model };
 }
 
 export function tokenUsageFromAntigravity(raw: unknown): AntigravityTokenUsage {

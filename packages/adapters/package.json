@@ -52,6 +52,11 @@
       "types": "./dist/src/antigravity/index.d.ts",
       "default": "./dist/src/antigravity/index.js"
     },
+    "./antigravity/store": {
+      "stateforge-source": "./src/antigravity/store.ts",
+      "types": "./dist/src/antigravity/store.d.ts",
+      "default": "./dist/src/antigravity/store.js"
+    },
     "./opencode/agent": {
       "stateforge-source": "./src/opencode/agent.ts",
       "types": "./dist/src/opencode/agent.d.ts",

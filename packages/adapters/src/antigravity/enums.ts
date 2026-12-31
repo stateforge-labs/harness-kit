@@ -7,6 +7,9 @@ import {
   AntigravityStepStateName,
   AntigravityStepTypeName,
   AntigravityStreamEventName,
+  AntigravityTranscriptSourceName,
+  AntigravityTranscriptStatusName,
+  AntigravityTranscriptTypeName,
 } from "./constants.ts";
 
 export const AntigravityStreamEvent = z.enum([
@@ -73,3 +76,26 @@ export const AntigravityInputFormat = z.enum([
   AntigravityCli.FormatStreamJson,
 ]);
 export type AntigravityInputFormat = z.infer<typeof AntigravityInputFormat>;
+
+export const AntigravityTranscriptSource = z.enum([
+  AntigravityTranscriptSourceName.UserExplicit,
+  AntigravityTranscriptSourceName.Model,
+  AntigravityTranscriptSourceName.System,
+]);
+export type AntigravityTranscriptSource = z.infer<typeof AntigravityTranscriptSource>;
+
+export const AntigravityTranscriptType = z.enum([
+  AntigravityTranscriptTypeName.UserInput,
+  AntigravityTranscriptTypeName.PlannerResponse,
+  AntigravityTranscriptTypeName.Generic,
+  AntigravityTranscriptTypeName.SystemMessage,
+]);
+export type AntigravityTranscriptType = z.infer<typeof AntigravityTranscriptType>;
+
+export const AntigravityTranscriptStatus = z.enum([
+  AntigravityTranscriptStatusName.Done,
+  AntigravityTranscriptStatusName.Running,
+  AntigravityTranscriptStatusName.Active,
+  AntigravityTranscriptStatusName.Error,
+]);
+export type AntigravityTranscriptStatus = z.infer<typeof AntigravityTranscriptStatus>;

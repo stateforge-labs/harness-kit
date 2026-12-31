@@ -6,23 +6,13 @@ import type { RunFailure } from "../core/failure.ts";
 import { fail, ok, type Result } from "../core/result.ts";
 import { parseRow, str } from "../core/rows.ts";
 import { AntigravityDir, AntigravityFile, AntigravityMessage } from "./constants.ts";
+import { isValidAntigravitySessionId } from "./locate.ts";
+
+export { isValidAntigravitySessionId };
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const DB_FIELD = "snapshot";
-const SAFE_SESSION_ID = /^[A-Za-z0-9._-]+$/;
-
-export function isValidAntigravitySessionId(sessionId: string): boolean {
-  return (
-    sessionId.length > 0 &&
-    sessionId !== "." &&
-    !sessionId.includes("..") &&
-    !sessionId.includes("/") &&
-    !sessionId.includes("\\") &&
-    !sessionId.includes("\0") &&
-    SAFE_SESSION_ID.test(sessionId)
-  );
-}
 
 function containedChildPath(parentDir: string, entry: string): string {
   const base = resolve(parentDir);

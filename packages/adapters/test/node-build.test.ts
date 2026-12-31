@@ -7,7 +7,7 @@ import { declarationDigest } from "../src/declaration/index.ts";
 
 const pkg = join(import.meta.dir, "..");
 const NAME = "@stateforge-labs/harness-adapters";
-const SUBPATHS = ["", "/claude", "/codex", "/opencode", "/opencode/store", "/antigravity", "/tui", "/runtime", "/declaration", "/engine", "/testing", "/jsonl", "/text", "/telemetry"];
+const SUBPATHS = ["", "/claude", "/codex", "/opencode", "/opencode/store", "/antigravity", "/antigravity/store", "/tui", "/runtime", "/declaration", "/engine", "/testing", "/jsonl", "/text", "/telemetry"];
 const SDK_PACKAGES = ["@anthropic-ai", "@openai/codex", "@opencode-ai"];
 const SCRIPT = `
 const out = { resolved: {}, loaded: {}, env: null, digest: null };

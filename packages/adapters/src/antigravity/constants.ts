@@ -135,10 +135,14 @@ export const AntigravityMcpCallArg = {
 export const AntigravityFinishingTool = "finish";
 
 export const AntigravityDir = {
+  App: "antigravity",
   Cli: "antigravity-cli",
+  Ide: "antigravity-ide",
   Config: "config",
   Brain: "brain",
   Conversations: "conversations",
+  SystemGenerated: ".system_generated",
+  Logs: "logs",
 } as const;
 
 export const AntigravityFile = {
@@ -147,6 +151,109 @@ export const AntigravityFile = {
   McpConfig: "mcp_config.json",
   HookScript: "hook-fwd.sh",
   ConversationExt: ".db",
+  Transcript: "transcript.jsonl",
+  TranscriptFull: "transcript_full.jsonl",
+  ConversationSummariesDb: "conversation_summaries.db",
+} as const;
+
+export const AntigravityTranscriptSourceName = {
+  UserExplicit: "USER_EXPLICIT",
+  Model: "MODEL",
+  System: "SYSTEM",
+} as const;
+
+export const AntigravityTranscriptTypeName = {
+  UserInput: "USER_INPUT",
+  PlannerResponse: "PLANNER_RESPONSE",
+  Generic: "GENERIC",
+  SystemMessage: "SYSTEM_MESSAGE",
+} as const;
+
+export const AntigravityTranscriptStatusName = {
+  Done: "DONE",
+  Running: "RUNNING",
+  Active: "ACTIVE",
+  Error: "ERROR",
+} as const;
+
+export const AntigravityTranscriptField = {
+  StepIndex: "step_index",
+  Source: "source",
+  Type: "type",
+  Status: "status",
+  CreatedAt: "created_at",
+  Content: "content",
+  Thinking: "thinking",
+  ToolCalls: "tool_calls",
+  Name: "name",
+  Args: "args",
+  Model: "model",
+  InputTokens: "input_tokens",
+  OutputTokens: "output_tokens",
+  CacheReadTokens: "cache_read_tokens",
+  ExitCode: "exit_code",
+  TruncatedFields: "truncated_fields",
+} as const;
+
+export const AntigravityTag = {
+  UserRequestOpen: "<USER_REQUEST>",
+  UserRequestClose: "</USER_REQUEST>",
+  SystemMessageOpen: "<SYSTEM_MESSAGE>",
+  TaskIdLabel: "task id:",
+  SenderLabel: "sender=",
+  FileUriPrefix: "file://",
+} as const;
+
+export const AntigravityWindow = {
+  OneMillion: 1_048_576,
+  TwoMillion: 2_097_152,
+  Family2x: /^gemini-2\.(?:0|5)(?:-|$)/,
+  Family15Pro: /^gemini-1\.5-pro(?:-|$)/,
+  Family15Flash: /^gemini-1\.5-flash(?:-|$)/,
+} as const;
+
+export const AntigravityWindowBasis = {
+  Family: "family",
+} as const;
+
+export type AntigravityWindowBasis = (typeof AntigravityWindowBasis)[keyof typeof AntigravityWindowBasis];
+
+export const AntigravityStoreField = {
+  ConversationId: "conversation_id",
+  Title: "title",
+  Preview: "preview",
+  StepCount: "step_count",
+  LastModifiedTime: "last_modified_time",
+  WorkspaceUris: "workspace_uris",
+  Status: "status",
+  Source: "source",
+  ParentConversationId: "parent_conversation_id",
+  AgentName: "agent_name",
+  NotFullyIdle: "not_fully_idle",
+  Killed: "killed",
+} as const;
+
+const SUMMARY_COLUMNS = [
+  AntigravityStoreField.ConversationId,
+  AntigravityStoreField.Title,
+  AntigravityStoreField.Preview,
+  AntigravityStoreField.StepCount,
+  AntigravityStoreField.LastModifiedTime,
+  AntigravityStoreField.WorkspaceUris,
+  AntigravityStoreField.Status,
+  AntigravityStoreField.Source,
+  AntigravityStoreField.ParentConversationId,
+  AntigravityStoreField.AgentName,
+  AntigravityStoreField.NotFullyIdle,
+  AntigravityStoreField.Killed,
+].join(", ");
+
+export const AntigravityStoreSql = {
+  ById: `SELECT ${SUMMARY_COLUMNS} FROM conversation_summaries WHERE conversation_id = ? LIMIT 1`,
+  ListAll: `SELECT ${SUMMARY_COLUMNS} FROM conversation_summaries ORDER BY last_modified_time DESC`,
+  ListTopLevel: `SELECT ${SUMMARY_COLUMNS} FROM conversation_summaries WHERE parent_conversation_id = '' ORDER BY last_modified_time DESC`,
+  ListLive: `SELECT ${SUMMARY_COLUMNS} FROM conversation_summaries WHERE killed = 0 ORDER BY last_modified_time DESC`,
+  ListTopLevelLive: `SELECT ${SUMMARY_COLUMNS} FROM conversation_summaries WHERE parent_conversation_id = '' AND killed = 0 ORDER BY last_modified_time DESC`,
 } as const;
 
 export const AntigravityProvider = {
@@ -171,6 +278,10 @@ export const AntigravityTargetField = {
 
 export const AntigravityMatch = {
   NoSession: /conversation "[^"]*" not found/i,
+  UserRequest: /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/,
+  TaskId: /\btask id:\s*"?([^\s"]+)"?/i,
+  CompletedTaskId: /\btask id\s+"?([^\s"]+)"?/i,
+  SenderTaskId: /\bsender=([^\s\]]+\/task-\d+)\b/i,
 } as const;
 
 export const AntigravityRefusal = {

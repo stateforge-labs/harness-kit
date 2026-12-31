@@ -13,8 +13,16 @@ export {
   AntigravitySettingKey,
   AntigravityStepStateName,
   AntigravityStepTypeName,
+  AntigravityStoreField,
   AntigravityStreamEventName,
+  AntigravityTag,
   AntigravityTargetField,
+  AntigravityTranscriptField,
+  AntigravityTranscriptSourceName,
+  AntigravityTranscriptStatusName,
+  AntigravityTranscriptTypeName,
+  AntigravityWindow,
+  AntigravityWindowBasis,
 } from "./constants.ts";
 export {
   AntigravityEffort,
@@ -25,6 +33,9 @@ export {
   AntigravityStepState,
   AntigravityStepType,
   AntigravityStreamEvent,
+  AntigravityTranscriptSource,
+  AntigravityTranscriptStatus,
+  AntigravityTranscriptType,
 } from "./enums.ts";
 export { ANTIGRAVITY_CAPABILITIES } from "./capabilities.ts";
 export { ANTIGRAVITY_HARNESS_OPTIONS, type AntigravityHarnessOptions } from "./harness-options.ts";
@@ -36,4 +47,30 @@ export { extractAntigravityMcpCall, type AntigravityMcpCall } from "./mcp-call.t
 export { ANTIGRAVITY_TOOLS, antigravityToolClass, antigravityToolTarget } from "./tools.ts";
 export { ANTIGRAVITY_TRANSCRIPT } from "./transcript.ts";
 export { ANTIGRAVITY_TUI_CHROME } from "./tui.ts";
-export { tokenUsageFromAntigravity, turnUsageFromAntigravity, type AntigravityTokenUsage, type AntigravityTurnUsage } from "./usage.ts";
+export {
+  antigravityBrainRoots,
+  antigravityRoots,
+  listAntigravityTranscripts,
+  locateAntigravityTranscript,
+  type LocatedAntigravityTranscript,
+} from "./locate.ts";
+export {
+  antigravityHumanPrompt,
+  antigravityToolUses,
+  isAntigravityTruncated,
+  parseAntigravityRecord,
+  readAntigravityRecords,
+  type AntigravityBase,
+  type AntigravityRecord,
+  type AntigravityToolUse,
+} from "./records.ts";
+export { scanAntigravityInFlight, type AntigravityActiveTask, type AntigravityInFlightScan } from "./in-flight.ts";
+export {
+  antigravityContextUse,
+  tokenUsageFromAntigravity,
+  turnUsageFromAntigravity,
+  type AntigravityContextUse,
+  type AntigravityTokenUsage,
+  type AntigravityTurnUsage,
+} from "./usage.ts";
+export { antigravityContextWindow, type AntigravityContextWindow } from "./windows.ts";

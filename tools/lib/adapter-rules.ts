@@ -17,6 +17,7 @@ const CATCH_ALLOWED = new Set([
   "src/opencode/catalogue.ts",
   "src/opencode/launch.ts",
   "src/opencode/store.ts",
+  "src/antigravity/store.ts",
 ]);
 const CATCH_USE = /\bcatch\b|\.catch\(/;
 const CONSUMER_NAME = /\b(tab-recap|herdr|hc)\b/i;

@@ -47,6 +47,8 @@ const STRUCT_PREFIXES: RegExp[] = [
   /^Error during compaction/,
   /^Script running with cell ID \S+/,
   /^Script completed/,
+  /^Tool is running as a background task with task id: \S+/,
+  /^\[Message\] timestamp=\S+ sender=\S+/,
   /^\*\*\* (?:Add|Update|Delete) File: /,
   /^\*\*\* Move to: /,
   /^exec_command\(\{cmd:/,
@@ -282,7 +284,8 @@ export const createMasker = (options: MaskOptions): Masker => {
         if (prefix) {
           const head = prefix[0];
           const rest = line.slice(head.length);
-          return generic(PATH_HEAD.test(head) ? line : head + lorem(rest.length, rest), offset);
+          const pad = rest.match(/^\s*/)?.[0] ?? "";
+          return generic(PATH_HEAD.test(head) ? line : head + pad + lorem(rest.length - pad.length, rest), offset);
         }
         const lead = line.match(/^\s*(?:[-+*>#]\s+|@@)?/)![0];
         const rest = line.slice(lead.length);
