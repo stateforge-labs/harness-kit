@@ -1783,13 +1783,22 @@ install_pass() {
         sync_tree "$TMP/stage" "$target" || die "cannot update $target"
         if [ "$SYNC_BIN" = 1 ]; then SWAPPED=1; fi
       else
-        STAGE_DIR=$STATE/versions/.stage-$$
-        cp -R "$TMP/stage" "$STAGE_DIR"
-        mv "$STAGE_DIR" "$target"
-        NEW_TARGET=1
+        # Give the staged directory its final basename and move it to the parent.
+        # A competing publish then collides at the exact path, even on systems without mv -T.
+        STAGE_DIR=$(mktemp -d "$STATE/versions/.stage-XXXXXXXX")
+        cp -R "$TMP/stage" "$STAGE_DIR/$M_SERIAL"
+        if mv "$STAGE_DIR/$M_SERIAL" "$STATE/versions/" 2>/dev/null; then
+          NEW_TARGET=1
+        elif [ -d "$target" ] && [ ! -L "$target" ] && [ ! -L "$target/manifest.txt" ] &&
+          tree_matches "$target" "$TMP/tree.txt" "$TMP/manifest.txt"; then
+          rm -rf "${STAGE_DIR:?}/$M_SERIAL"
+        else
+          die "cannot publish a verified version at $target"
+        fi
+        rmdir "$STAGE_DIR"
         STAGE_DIR=
       fi
-      say "version $M_SERIAL: wrote $target"
+      say "version $M_SERIAL: ready at $target"
     fi
     kill_point version-written
     if [ -n "$CUR" ] && [ "$CUR" != "$M_SERIAL" ]; then

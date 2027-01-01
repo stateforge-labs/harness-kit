@@ -360,6 +360,35 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     expect((await sh([join(m.stateDir, "current", "install.sh"), "--check"], m.env)).code).toBe(0);
   });
 
+  test("another installer publishing at the rename boundary never receives a nested stage", async () => {
+    for (const conflict of [false, true]) {
+      const { front, m } = await fresh();
+      // Reproduce the race deterministically at the last rename, after the target check.
+      writeFileSync(join(m.bin, "mv"), `#!/bin/sh
+set -eu
+case "$1" in
+  */versions/.stage-*)
+    cp -R "$1" "$WINNER"
+    if [ "$CONFLICT" = 1 ]; then printf 'other manifest' > "$WINNER/manifest.txt"; fi
+    touch "$WINNER/marker"
+    ;;
+esac
+exec /bin/mv "$@"
+`, { mode: 0o755 });
+      const winner = join(m.stateDir, "versions", "1");
+      m.env.WINNER = winner;
+      m.env.CONFLICT = conflict ? "1" : "0";
+      const result = await install(front, m);
+      expect(result.code).toBe(conflict ? 1 : 0);
+      if (conflict) expect(readdirSync(m.stateDir)).not.toContain("current");
+      else expect(serialOf(m)).toBe("1");
+      expect(existsSync(join(winner, "marker"))).toBe(true);
+      expect(readdirSync(join(m.stateDir, "versions"))).toEqual(["1"]);
+      expect(filesUnder(m.stateDir).filter(f => f.includes("/.stage-"))).toEqual([]);
+      if (conflict) expect(readFileSync(join(winner, "manifest.txt"), "utf8")).toBe("other manifest");
+    }
+  });
+
   test("--check fails when an installed file changed, and reports a missing runtime marker", async () => {
     const { front, m } = await fresh();
     await install(front, m);
