@@ -3,13 +3,13 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { packageVersion, shimPath } from "@stateforge-labs/harness-hooks";
+import { AntigravityHook, encodeAntigravityOutput, packageVersion, shimPath } from "@stateforge-labs/harness-hooks";
 import { makeSandbox, type Sandbox } from "./agent-kit.ts";
 import { startFakeAuthentik, type FakeAuthentik } from "./fake-authentik.ts";
 import { startFakeHookAgent, type FakeHookAgent } from "./fake-hook-agent.ts";
 import { startServer, type RunningServer } from "./harness.ts";
-import { buildBundle } from "./install-kit.ts";
-import { fixture, variant } from "./kit.ts";
+import { buildBundle, installKit, type InstallKit } from "./install-kit.ts";
+import { fixture, fixtures, variant } from "./kit.ts";
 import { BINARY_ENTRY, compileBinary } from "../../scripts/lib/compile-binary.ts";
 import { rcodesignPath, verifyAdHoc } from "../../scripts/lib/sign-darwin.ts";
 import { reapAfterAll } from "../reap-children.ts";
@@ -164,6 +164,59 @@ describe("e2e: the AOT binary, hook through the agent socket", () => {
     expect(claims(seen[1]!.headers)["x-hook-role"]).toBeUndefined();
     expect(seen[1]!.authorization).toBe("Bearer static-token");
   });
+});
+
+describe("e2e: Antigravity command hooks through the compiled binary and packaged shim", () => {
+  let kit: InstallKit;
+  let shim: string[];
+  beforeAll(async () => {
+    kit = await installKit();
+    shim = ["sh", join(kit.dir, "shim", "run-shim.sh")];
+  }, 60_000);
+  afterAll(() => kit?.cleanup());
+
+  const compiled = [binary, "hook"];
+
+  test("all six native events reach /hook/antigravity through the login agent and return the server's answer", async () => {
+    const { fake, box, env } = await machine();
+    await loginByBinary(fake, box, env);
+    const cases = fixtures("antigravity");
+    for (const f of cases) {
+      for (const program of [compiled, shim]) {
+        const r = await run(["antigravity", f.event], { ...env, HOOK_RUNTIME: process.execPath }, JSON.stringify(variant(f)), program);
+        expect(r.code).toBe(0);
+        expect(JSON.parse(r.stdout)).toEqual(f.expected.body);
+      }
+    }
+    expect(seen).toHaveLength(cases.length * 2);
+    for (const request of seen) {
+      expect(request.path).toBe("/hook/antigravity");
+      expect(fake.issued.access).toContain(request.authorization!.slice("Bearer ".length));
+    }
+  }, 30_000);
+
+  test("closed clients deny only the three blocking events, even without a runtime or before reading stdin", async () => {
+    const { env } = await machine();
+    const reason = 'offline "test" \\ retry';
+    const down = { ...env, HOOK_AUTH_ISSUER: undefined, HOOK_URL: closedUrl(), HOOK_SHIM_FAIL: "closed", HOOK_SHIM_DENY_REASON: reason };
+    for (const event of Object.values(AntigravityHook)) {
+      const input = JSON.stringify(fixture("antigravity", event).payload);
+      const expected = encodeAntigravityOutput({ deny: { reason } }, event);
+      for (const program of [compiled, shim]) {
+        const r = await run(["antigravity", event], { ...down, HOOK_RUNTIME: process.execPath }, input, program);
+        expect(r.code).toBe(0);
+        expect(JSON.parse(r.stdout)).toEqual(expected);
+      }
+      const missing = await run(["antigravity", event], down, input, shim);
+      expect(missing.code).toBe(0);
+      expect(JSON.parse(missing.stdout)).toEqual(expected);
+    }
+    for (const program of [compiled, shim]) {
+      const early = await run(["antigravity", "PreToolUse"], { ...down, HOOK_RUNTIME: process.execPath, HOOK_TEST_AGENT_SETTINGS_THROW: "1" }, "", program);
+      expect(early.code).toBe(0);
+      expect(JSON.parse(early.stdout)).toEqual({ decision: "deny", reason });
+    }
+  }, 30_000);
 });
 
 /** The p-th percentile of the samples (nearest rank), in ms. */

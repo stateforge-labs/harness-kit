@@ -9,11 +9,12 @@ metadata and answers with the harness's own response format. The core knows no h
 
 ## Interactive sessions
 
-Starting a terminal and handling a hook have separate entry points. The [interactive API](../packages/adapters/README.md#interactive-terminal-sessions) is a pure argument builder. It works without a hook endpoint.
+A host obtains a [single client](../packages/adapters/README.md#one-api-for-all-harnesses) from `createRuntime().harness(id)`. It gets the supported actions, credential modes and engines from the registered driver. The common planner validates the action and options. Each provider declares its own command forms. The same planner powers the lightweight `interactiveArgv` helper. Starting a terminal works without a hook endpoint.
 
 | Responsibility | Owner |
 | --- | --- |
-| Map the four harness IDs to executable names and interactive arguments | `packages/adapters/src/harness.ts` |
+| Validate requests and produce typed command plans | `packages/adapters/src/core/commands.ts` and each driver's `commands.ts` |
+| Bind command plans, tool names, credentials, agents and headless handles | `packages/adapters/src/driver/client.ts` |
 | Select a machine, resolve the executable on its trusted path, supply local configuration and open the terminal | The terminal host, for example [Herdr MCP](https://github.com/stateforge-labs/herdr-mcp) |
 | Report readiness and manage the terminal address | The host and its terminal backend |
 | Bind one conversation to an inbox and process receipts | [Herdr SDK Core](https://github.com/stateforge-labs/herdr-sdk/blob/main/docs/api/core.md#agent-addressing-and-mailboxes) when the host opts in |
@@ -286,6 +287,8 @@ maintainers have not picked an OpenCode subagent model.
 
 ### Antigravity notes
 
+`install.sh --harness antigravity` probes `agy --version` and negotiates the six events. The installer owns one named entry in the global hooks file. The compiled client, portable shim and missing-runtime path all use native replies for the applicable events when the offline policy is closed. A preview may stage verified files in a temporary directory.
+
 The `antigravity` adapter maps six events. `SessionStart` and `Stop` cover session boundaries. `PreInvocation` and `PostInvocation` bracket an invocation, while `PreToolUse` and `PostToolUse` bracket a tool call. Consult the [generated schemas](../packages/hooks/schemas/antigravity/) and `packages/hooks/src/adapters/antigravity/output.ts` before interpreting a response.
 
 ### Validation never rejects
@@ -458,7 +461,7 @@ into another's files, imports an undeclared package, or (hooks, adapters) uses a
 **Developer installer** (`packages/hooks-server/scripts/install.ts`, `service` only, run from a checkout):
 - Nothing changes without `--apply`.
 - It writes the local hooks-server user unit and never replaces a different existing file.
-- `claude`, `codex` and `opencode` exit 1 and name `install.sh --harness <harness>` (ADR 0008): the prebuilt `harness-hooks` command handles every Claude and Codex event, from the install endpoint or from a bundle built with `scripts/build-install.ts`. No `http` hook is rendered anywhere.
+- `claude`, `codex`, `antigravity` and `opencode` exit 1 and name `install.sh --harness <harness>` (ADR 0008): the prebuilt `harness-hooks` command handles negotiated Claude, Codex and Antigravity events, from the install endpoint or from a bundle built with `scripts/build-install.ts`. No `http` hook is rendered anywhere.
 
 ### Agent and login
 

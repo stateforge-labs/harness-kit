@@ -4,8 +4,8 @@
 #   sh install.sh --url https://<gateway>/hooks --issuer https://<authentik>/application/o/mcp-gateway/ [--login-file <f>] [--apply]
 #
 # What it does, in order: gets the access token (from --login-file, else from the login agent), detects the platform (uname) and the
-# versions of the harnesses it finds (`claude --version`, `codex --version`, `opencode --version`), asks the server which transport
-# each hook event should use (GET /install/manifest.txt?os=&arch=&claude=&codex=&opencode=, a text manifest this script parses in sh),
+# versions of the harnesses it finds (`claude`, `codex`, `opencode` and `agy` with --version), asks the server which transport
+# each hook event should use (GET /install/manifest.txt?os=&arch=&claude=&codex=&opencode=&antigravity=, parsed in sh),
 # refuses a lower serial, downloads only the files listed and checks their sha256 and size, then writes versions/<serial>/, swaps the
 # `current` link, renders the hook files per transport and wires the harnesses it finds. The gateway authenticates every request
 # (Authentik JWT); the sha256 values in the manifest only guard against a corrupt or truncated download. The bundle is not signed.
@@ -25,6 +25,7 @@ set -eu
 umask 022
 
 PROG=install.sh
+SUPPORTED_HARNESSES='claude codex opencode antigravity'
 PLUGIN_KEY=harness-hooks@harness-hooks
 DEFAULT_CLIENT_ID=mcp-gateway
 # macOS keeps the on-demand start: there is no Mac to test a launchd agent on. The renderer exists (helper launchd-render) and is untested end to end.
@@ -94,7 +95,7 @@ trap 'exit 143' TERM HUP
 usage() {
   cat <<'EOF'
 usage: install.sh --url <https base> --issuer <OIDC issuer url> [--client-id <id>] [--login-file <file>]
-                  [--harness claude,codex,opencode] [--claude-config-dir <dir>] [--apply] [--allow-downgrade] [--fail-open] [--quiet]
+                  [--harness claude,codex,opencode,antigravity] [--claude-config-dir <dir>] [--apply] [--allow-downgrade] [--fail-open] [--quiet]
        install.sh --check [--harness ...] [--claude-config-dir <dir>]
        install.sh --rollback [--apply]
        install.sh --refresh [--apply] [--quiet]     (reads HOOK_URL from client.env; the token comes from the login agent)
@@ -104,6 +105,9 @@ usage: install.sh --url <https base> --issuer <OIDC issuer url> [--client-id <id
 script asks the login agent for the token (run 'harness-hooks login' first).
 
 Without --apply the script checks the manifest and prints what it would do. It writes nothing.
+
+Antigravity uses the local agy CLI and the harness-hooks entry in ~/.gemini/config/hooks.json.
+Install agy on this machine first. Project hooks in .agents/hooks.json are left alone.
 
 --uninstall logs out, stops and removes the socket units, removes the harness wiring this script wrote (other entries are left and
 named), then the state directory and client.env. It runs as you and never needs root.
@@ -139,6 +143,8 @@ done
 
 case ${HOME:-} in /*) ;; *) die "HOME must be an absolute path" ;; esac
 STATE=${XDG_DATA_HOME:-$HOME/.local/share}/harness-hooks
+ANTIGRAVITY_CONFIG=$HOME/.gemini/config/hooks.json
+ANTIGRAVITY_KEPT=$STATE/rendered/antigravity-hooks.json
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/harness-hooks
 CLIENT_ENV=${HOOK_CLIENT_ENV:-$CONF/client.env}
 # Test seam: other unit names, so a live test never touches the units of the machine it runs on.
@@ -299,7 +305,8 @@ is_binary() { # a compiled file, not the sh wrapper of the shim path
 }
 
 js() {
-  if [ -n "$HBIN" ]; then "$HBIN" install-helper "$@"; else "$RT" "$HJS" "$@"; fi
+  # Running the helper for a preview must not create Bun's transpiler cache in the user's home.
+  if [ -n "$HBIN" ]; then "$HBIN" install-helper "$@"; else BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 "$RT" "$HJS" "$@"; fi
 }
 
 have_helper() { [ -n "$HBIN" ] || [ -n "$HJS" ]; }
@@ -434,7 +441,7 @@ load_manifest() { # <manifest.txt>
         case $2 in systemd | none) M_ACTIVATION=$2 ;; *) warn "the manifest activation is not accepted"; return 1 ;; esac ;;
       choice)
         [ "$#" = 5 ] || { warn "the manifest has a malformed choice line"; return 1; }
-        case $2 in claude | codex | opencode) ;; *) warn "the manifest names an unknown harness: $2"; return 1 ;; esac
+        case $2 in claude | codex | opencode | antigravity) ;; *) warn "the manifest names an unknown harness: $2"; return 1 ;; esac
         case $3 in '' | .* | *. | *..* | *[!A-Za-z.]*) warn "the manifest has an event name this script does not accept"; return 1 ;; esac
         case $4 in aot | plugin | shim) ;; *) warn "the manifest names an unknown transport: $4"; return 1 ;; esac
         case $5 in '' | *[!A-Za-z0-9._-]*) warn "the manifest has a row id this script does not accept"; return 1 ;; esac
@@ -530,6 +537,9 @@ version_ok() {
   return 0
 }
 
+# The executable on PATH and the harness name used by the manifest and /hook route can differ.
+harness_command() { case $1 in antigravity) printf 'agy' ;; *) printf '%s' "$1" ;; esac; }
+
 # Prints the version a harness reports, or nothing: the first word of the first lines of `<harness> --version` that is a version.
 harness_version() {
   command -v "$1" >/dev/null 2>&1 || return 0
@@ -583,9 +593,11 @@ detect_manager() {
 build_query() {
   fail_closed_note
   QUERY="os=$P_OS&arch=$P_ARCH"
-  for bq_h in claude codex opencode; do
+  for bq_h in $SUPPORTED_HARNESSES; do
     wants "$bq_h" || continue
-    bq_v=$(harness_version "$bq_h")
+    bq_v=$(harness_version "$(harness_command "$bq_h")")
+    # A literal + in build metadata would decode to a space in a query string.
+    case $bq_v in *+*) bq_v=${bq_v%+*}%2B${bq_v#*+} ;; esac
     QUERY="$QUERY&$bq_h=${bq_v:-0}"
   done
   detect_manager
@@ -919,8 +931,8 @@ select_harnesses() {
     sh_list=$(cat "$STATE/harnesses")
   fi
   if [ -z "$sh_list" ]; then
-    for sh_h in claude codex opencode; do
-      if command -v "$sh_h" >/dev/null 2>&1; then sh_list=${sh_list:+$sh_list,}$sh_h; fi
+    for sh_h in $SUPPORTED_HARNESSES; do
+      if command -v "$(harness_command "$sh_h")" >/dev/null 2>&1; then sh_list=${sh_list:+$sh_list,}$sh_h; fi
     done
   fi
   SEL=
@@ -928,15 +940,15 @@ select_harnesses() {
   IFS=,
   for sh_h in $sh_list; do
     case $sh_h in
-      claude | codex | opencode) SEL=$SEL,$sh_h ;;
-      *) IFS=$OLDIFS; die "unknown harness: $sh_h (use claude, codex, opencode)" ;;
+      claude | codex | opencode | antigravity) SEL=$SEL,$sh_h ;;
+      *) IFS=$OLDIFS; die "unknown harness: $sh_h (use claude, codex, opencode, antigravity)" ;;
     esac
   done
   IFS=$OLDIFS
   SEL=${SEL#,}
   # A refresh updates every wired harness, not only the last selected one (a run with --harness codex leaves the others wired and carried).
   if [ "$REFRESH" = 1 ] && [ -z "$HARNESSES" ]; then
-    for sh_h in claude codex opencode; do
+    for sh_h in $SUPPORTED_HARNESSES; do
       if ! wants "$sh_h" && harness_wired "$sh_h"; then SEL=${SEL:+$SEL,}$sh_h; fi
     done
   fi
@@ -977,16 +989,18 @@ claude_template() {
   if [ -d "$STATE/current/claude-template" ]; then printf '%s' "$STATE/current/claude-template"; else printf '%s' "$STATE/current/claude-marketplace"; fi
 }
 
-# ---- wired harnesses: one rule for Claude, Codex and OpenCode
+# ---- wired harnesses
 # A harness is WIRED when something really installed points at this state directory (the install record is not consulted; a link is followed, because a
 # dotfile manager makes these files links):
 #   opencode: the loader file at the OpenCode plugin path, a regular file that names our loader;
 #   codex:    the Codex hooks.json, a file that names a command under $STATE/current/;
+#   antigravity: a named entry installed in the user's hooks.json that still points at $STATE/current/;
 #   claude:   a settings.json (the --claude-config-dir given, the recorded one, or CLAUDE_CONFIG_DIR / ~/.claude) that names a path under $STATE/.
 harness_wired() { # <harness>
   case $1 in
     opencode) hw_f=$(opencode_target); [ -f "$hw_f" ] && grep -q 'harness-hooks-loader' "$hw_f" 2>/dev/null ;;
     codex) hw_f=$(codex_target); [ -f "$hw_f" ] && grep -qF "$STATE/current/" "$hw_f" 2>/dev/null ;;
+    antigravity) [ -f "$ANTIGRAVITY_KEPT" ] && [ -f "$ANTIGRAVITY_CONFIG" ] && grep -qF "$STATE/current/" "$ANTIGRAVITY_CONFIG" 2>/dev/null ;;
     claude)
       hw_rec=
       [ -f "$STATE/claude-config-dir" ] && hw_rec=$(cat "$STATE/claude-config-dir")
@@ -1008,6 +1022,7 @@ harness_dirs() { case $1 in claude) printf 'claude-marketplace claude-template' 
 # and this run does not select it; <all> as a 4th argument: whatever the run selects), 2 (a copy failed)
 carry_wired() {
   cw_list=
+  # Antigravity uses only the shared binary or shim. It has no template directory to carry.
   for cw_h in claude codex opencode; do
     # a rollback stages nothing, so no harness is "brought" by it: every harness needs its files in the target directory
     if [ "${4:-}" != all ] && wants "$cw_h"; then continue; fi
@@ -1168,6 +1183,58 @@ wire_codex() {
   fi
   mkdir -p "$(rendered_dir)" && chmod 700 "$(rendered_dir)"
   cmp -s "$TMP/codex-hooks.json" "$wc_kept" || put_file "$TMP/codex-hooks.json" "$wc_kept" 600
+}
+
+# Only the named entry belongs to this install. Keep the last successful render so that a transport
+# change can replace it without claiming a user's edits or overwriting the rest of hooks.json.
+antigravity_record_safe() {
+  ar_dir=$(rendered_dir)
+  [ ! -L "$ar_dir" ] && { [ ! -e "$ar_dir" ] || [ -d "$ar_dir" ]; } &&
+    [ ! -L "$ANTIGRAVITY_KEPT" ] && { [ ! -e "$ANTIGRAVITY_KEPT" ] || [ -f "$ANTIGRAVITY_KEPT" ]; }
+}
+
+antigravity_install() {
+  antigravity_record_safe || return 1
+  ai_previous=-
+  if [ -f "$ANTIGRAVITY_KEPT" ]; then ai_previous=$ANTIGRAVITY_KEPT; fi
+  js antigravity-install "$ANTIGRAVITY_CONFIG" "$TMP/antigravity-hooks.json" "$STATE" "$ai_previous" "$@"
+}
+
+# Preview with the verified target version's helper before any swap. An older helper or manifest
+# cannot silently leave Antigravity pointing at a transport that the target version does not have.
+preview_antigravity() { # <version dir> <manifest>
+  use_helper_of "$1" || return 1
+  js antigravity-render "$TMP/antigravity-hooks.json" "$STATE" "$2" || return 1
+  antigravity_install check
+}
+
+prepare_antigravity() {
+  pa_result=$(preview_antigravity "$1" "$2") || die "antigravity: cannot prepare hooks with this bundle. Check the manifest, install helper and $ANTIGRAVITY_CONFIG. Nothing was changed."
+  case $pa_result in
+    wrote) if [ "$APPLY" != 1 ]; then say "antigravity: would write the harness-hooks entry in $ANTIGRAVITY_CONFIG"; fi ;;
+    unchanged) if [ "$APPLY" != 1 ]; then say "antigravity: unchanged $ANTIGRAVITY_CONFIG"; fi ;;
+    *) die "antigravity: $ANTIGRAVITY_CONFIG is unsafe, invalid or has a conflicting harness-hooks entry. Review it and try again. Nothing was changed." ;;
+  esac
+}
+
+antigravity_backup() {
+  case $1 in backup\ *) say "antigravity: kept a backup of $ANTIGRAVITY_CONFIG at $(printf '%s\n' "$1" | sed -n '1s/^backup //p')" ;; esac
+}
+
+wire_antigravity() {
+  wa_out=$(antigravity_install) || die "antigravity: cannot update $ANTIGRAVITY_CONFIG"
+  antigravity_backup "$wa_out"
+  wa_status=$(printf '%s\n' "$wa_out" | tail -n 1)
+  case $wa_status in
+    wrote) say "antigravity: wrote the harness-hooks entry in $ANTIGRAVITY_CONFIG" ;;
+    unchanged) say "antigravity: unchanged $ANTIGRAVITY_CONFIG" ;;
+    *) die "antigravity: $ANTIGRAVITY_CONFIG changed since the check. Its contents were left alone." ;;
+  esac
+  # A matching entry that was already there on a first install stays user-owned.
+  if [ "$wa_status" = wrote ]; then
+    mkdir -p "$(rendered_dir)" && chmod 700 "$(rendered_dir)"
+    put_file "$TMP/antigravity-hooks.json" "$ANTIGRAVITY_KEPT" 600
+  fi
 }
 
 wire_opencode() {
@@ -1546,6 +1613,17 @@ negotiate() {
   if wants claude; then need="$need claude-marketplace/.claude-plugin/marketplace.json claude-marketplace/harness-hooks/.claude-plugin/plugin.json claude-marketplace/harness-hooks/hooks/hooks.json"; fi
   if wants codex; then need="$need codex/hooks.json.tmpl"; fi
   if wants opencode; then need="$need opencode/loader.js opencode/harness-hooks.js"; fi
+  if wants antigravity; then
+    if ! has_choice antigravity shim && ! has_choice antigravity aot; then
+      die "antigravity: this server did not negotiate Antigravity hooks. Nothing was written."
+    fi
+    if [ "$M_PLATFORM" = none ]; then
+      if has_choice antigravity aot; then die "antigravity: the manifest selects a binary without a platform. Nothing was written."; fi
+      need="$need bin/harness-hooks agent/harness-hooks.mjs"
+    fi
+  elif [ "$M_PLATFORM" = none ] && harness_wired antigravity && grep -qF "$STATE/current/bin/harness-hooks hook antigravity " "$ANTIGRAVITY_CONFIG"; then
+    die "antigravity: the new bundle lacks the binary its hooks use. Include antigravity in --harness to move them to the shim. Nothing was written."
+  fi
   for nd in $need; do
     has_manifest_file "$nd" || die "the manifest does not list $nd"
   done
@@ -1637,8 +1715,8 @@ sync_tree() { # <from> <to>
   find "$2" -depth -type d -empty -exec rmdir {} + 2>/dev/null || true
 }
 
-# Stage, swap, render, wire and set up the units for the manifest that was negotiated.
-install_pass() {
+# Verify the negotiated bundle and obtain the helper used to preview any Antigravity changes.
+stage_bundle() {
   # Everything is verified in a private temporary directory first; state is written only after it all checks out.
   st_rc=0
   CUR=$(installed_serial) || CUR=
@@ -1658,7 +1736,14 @@ install_pass() {
     STAGED=1
     stage_files || die "cannot stage the bundle. Nothing was written."
   fi
+  if wants antigravity; then
+    if [ "$STAGED" = 1 ]; then ag_dir=$TMP/stage; else ag_dir=$STATE/versions/$CUR; fi
+    prepare_antigravity "$ag_dir" "$TMP/manifest.txt"
+  fi
+}
 
+# Swap, render, wire and set up the units for the manifest that was negotiated.
+install_pass() {
   CUR=$(installed_serial) || CUR=
   SWAPPED=0
   # Everything that writes is done under the lock, an unchanged version too: an --uninstall takes the same lock, so a refresh that
@@ -1752,6 +1837,7 @@ install_pass() {
   kill_point codex-wired
   if wants opencode; then wire_opencode; fi
   kill_point opencode-wired
+  if wants antigravity; then wire_antigravity; fi
   if wants claude && [ "$REFRESH" != 1 ]; then wire_claude; fi
   if wants claude && [ "$REFRESH" = 1 ]; then refresh_claude_wiring; fi
   lock_release
@@ -1821,6 +1907,9 @@ do_install() {
   private_tmp
   select_harnesses
   [ -n "$SEL" ] || die "no harness found on PATH and none given with --harness"
+  if wants antigravity && ! command -v agy >/dev/null 2>&1; then
+    die "antigravity: install agy on this machine and put it on PATH first. Nothing was written."
+  fi
   detect_platform
 
   get_token
@@ -1830,6 +1919,7 @@ do_install() {
     die "the manifest serial $M_SERIAL is lower than the installed serial $CUR (use --allow-downgrade). Nothing was written."
   fi
 
+  if [ "$APPLY" = 1 ] || wants antigravity; then stage_bundle; fi
   if [ "$APPLY" != 1 ]; then
     say "checked: harness-hooks $M_VERSION serial $M_SERIAL ($M_PLATFORM)"
     say "would install $(wc -l <"$TMP/files.txt" | tr -d ' ') files into $STATE/versions/$M_SERIAL and point $STATE/current at it"
@@ -1867,6 +1957,29 @@ load_installed_manifest() { # <dir>
   fi
 }
 
+# A live session may still run its cached shim command after the swap, even when the
+# target uses only the binary. Carry just the two verified files, as shim=keep does on refresh.
+prepare_rollback_shim() { # <target dir> <running dir>
+  if has_manifest_file shim/run-shim.sh && has_manifest_file shim/hook-shim.mjs; then return 0; fi
+  if [ ! -e "$2/shim" ] && ! grep -q ' shim/run-shim\.sh$' "$2/manifest.txt" 2>/dev/null; then return 0; fi
+  [ ! -L "$2/shim" ] && [ ! -L "$1/shim" ] && [ -n "$(kept_runtime)" ] || return 1
+  # Preserve the target manifest and its parsed choices for the rest of the rollback.
+  mkdir "$TMP/running" || return 1
+  (TMP=$TMP/running load_installed_manifest "$2") || return 1
+  grep -E ' shim/(run-shim\.sh|hook-shim\.mjs)$' "$TMP/running/tree.txt" >"$TMP/shim-tree.txt" || return 1
+  [ "$(wc -l <"$TMP/shim-tree.txt" | tr -d ' ')" = 2 ] && tree_matches "$2" "$TMP/shim-tree.txt" || return 1
+  if [ -e "$1/shim" ]; then tree_matches "$1" "$TMP/shim-tree.txt"; return; fi
+  [ "$APPLY" = 1 ] || return 0
+  STAGE_DIR=$(mktemp -d "$1/.rollback-shim.XXXXXX") || return 1
+  mkdir "$STAGE_DIR/shim" &&
+    cp "$2/shim/run-shim.sh" "$2/shim/hook-shim.mjs" "$STAGE_DIR/shim/" &&
+    tree_matches "$STAGE_DIR" "$TMP/shim-tree.txt" &&
+    mv "$STAGE_DIR/shim" "$1/shim" || return 1
+  CARRIED="$CARRIED $1/shim"
+  rmdir "$STAGE_DIR" || return 1
+  STAGE_DIR=
+}
+
 do_rollback() {
   missing=
   have_sha256 || missing="$missing sha256sum"
@@ -1884,19 +1997,25 @@ do_rollback() {
   if shim_needed "$rb_man" && [ -z "$RT" ] && ! find_runtime; then
     die "the previous version runs its hooks on the shim, which needs node 22+ or bun, and neither is on PATH. Nothing was changed."
   fi
+  select_harnesses
+  if wants antigravity || harness_wired antigravity; then
+    if ! grep -q '^choice antigravity ' "$rb_man"; then die "antigravity: the previous version has no Antigravity choices. Nothing was changed."; fi
+    prepare_antigravity "$STATE/$prev" "$rb_man"
+  fi
+  if [ "$APPLY" = 1 ]; then lock_acquire "$LOCK_WAIT_STEPS" || die "another install holds $STATE/lock"; fi
+  prepare_rollback_shim "$STATE/$prev" "$STATE/versions/$CUR" || die "cannot verify and preserve the current shim and its runtime for open sessions. The installed version is unchanged."
   if [ "$APPLY" != 1 ]; then
     say "would roll back: current serial $CUR -> $prev (serial $M_SERIAL). Re-run with --apply."
     return 0
   fi
-  lock_acquire "$LOCK_WAIT_STEPS" || die "another install holds $STATE/lock"
   # The directory that becomes current is finished first (its old registered path serves the rendered hooks), as in an install.
-  select_harnesses
   carry_wired "$STATE/$prev" "$STATE/versions/$CUR" "$CUR" all || prepare_failed $? "$STATE/$prev" 2 carry
   prepare_old_path "$STATE/$prev" "$rb_man" || prepare_failed $? "$STATE/$prev" 2
   kill_point old-path-prepared
   link_swap previous "versions/$CUR"
   link_swap current "$prev"
   kill_point swapped
+  if [ -f "$TMP/antigravity-hooks.json" ]; then wire_antigravity; fi
   lock_release
   say "rolled back: current is now serial $M_SERIAL; previous is serial $CUR."
   say "the next refresh installs the newer version again unless the server serves this one."
@@ -2001,6 +2120,14 @@ do_check() {
   if wants codex; then
     if render_codex && [ -f "$(codex_target)" ] && cmp -s "$TMP/codex-hooks.json" "$(codex_target)"; then ok "codex hooks.json"; else bad "codex: $(codex_target) is missing or differs from the bundle's template"; fi
   fi
+  if wants antigravity; then
+    if ! command -v agy >/dev/null 2>&1; then bad "antigravity: agy is missing from PATH"; fi
+    if ag_check=$(preview_antigravity "$vdir" "$(current_manifest)") && [ "$ag_check" = unchanged ]; then
+      ok "antigravity hooks.json"
+    else
+      bad "antigravity: $ANTIGRAVITY_CONFIG is unsafe, missing or differs from the negotiated hooks"
+    fi
+  fi
   if wants opencode; then
     if [ -f "$(opencode_target)" ] && cmp -s "$STATE/current/opencode/loader.js" "$(opencode_target)"; then ok "opencode loader"; else bad "opencode: $(opencode_target) is missing or differs from the bundle's loader"; fi
   fi
@@ -2076,6 +2203,20 @@ do_uninstall() {
   fi
 
   # 3. the wiring this script wrote; anything else is left
+  if [ -f "$ANTIGRAVITY_KEPT" ]; then
+    un_mode=
+    [ "$APPLY" = 1 ] || un_mode=check
+    un_out=failed
+    if [ "$un_helper" = 1 ] && antigravity_record_safe; then
+      un_out=$(js antigravity-unmerge "$ANTIGRAVITY_CONFIG" "$ANTIGRAVITY_KEPT" "$STATE" ${un_mode:+"$un_mode"}) || un_out=failed
+    fi
+    antigravity_backup "$un_out"
+    case $(printf '%s\n' "$un_out" | tail -n 1) in
+      removed) un_any=1; if [ "$APPLY" = 1 ]; then say "antigravity: removed the harness-hooks entry from $ANTIGRAVITY_CONFIG"; else say "antigravity: would remove the harness-hooks entry from $ANTIGRAVITY_CONFIG"; fi ;;
+      unchanged) ;;
+      *) say "antigravity: cannot verify the harness-hooks entry in $ANTIGRAVITY_CONFIG. It was left alone." ;;
+    esac
+  fi
   un_codex=$(codex_target)
   if [ -f "$un_codex" ] && [ ! -L "$un_codex" ]; then
     if { [ -f "$(rendered_dir)/codex-hooks.json" ] && cmp -s "$(rendered_dir)/codex-hooks.json" "$un_codex"; } || { legacy_codex_render && cmp -s "$TMP/legacy-codex.json" "$un_codex"; }; then

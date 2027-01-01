@@ -1,4 +1,6 @@
 {
   "default": "synthetic (https://antigravity.google/docs/hooks.md, Antigravity CLI 1.6.5 camelCase protojson contract)",
-  "overrides": {}
+  "overrides": {
+    "PostToolUse/02-captured": "captured"
+  }
 }

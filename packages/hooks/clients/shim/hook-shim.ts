@@ -7,11 +7,12 @@ import { envClaimHeaders, forgetHelperHeaders, helperHeaders } from "./headers.t
 import { BEARER_PREFIX, CLIENT_PRODUCT, HEADER_AUTHORIZATION, HEADER_CLIENT, HEADER_CONTENT_TYPE, HELPER_FAILED, JSON_CONTENT_TYPE, TIMEOUT_ERROR_NAME } from "./headers-constants.ts";
 
 const HARNESS_FLAG = "--harness";
+const EVENT_FLAG = "--event";
 const HARNESS_PATTERN = /^[a-z0-9-]+$/;
 const OK = 200;
 const UNAUTHORIZED = 401;
 const FORBIDDEN = 403;
-const USAGE = `usage: hook-shim.ts ${HARNESS_FLAG} <${Object.values(Harness).join("|")}>`;
+const USAGE = `usage: hook-shim.ts ${HARNESS_FLAG} <${Object.values(Harness).join("|")}> [${EVENT_FLAG} <Event>]`;
 
 class ShimFailure extends Error {}
 /** There is no token to send; `notice` is the one line to show once per session. */
@@ -92,7 +93,7 @@ async function ask(harness: string, env: ShimEnv, agent: AgentSettings, body: st
   return text;
 }
 
-/** Adds the notice to the fallback answer, once per harness session. Claude shows `systemMessage`; Codex gets a stderr line on SessionStart. */
+/** Claude shows `systemMessage`. Codex and Antigravity get a stderr line at SessionStart, once per session. */
 function announce(harness: string, body: string, out: string, agent: AgentSettings, notice: string): string {
   const { session, event } = payloadIdentity(body);
   if (harness === Harness.Codex || harness === Harness.Antigravity) {
@@ -121,7 +122,7 @@ try {
   body = await readStdin();
   out = await ask(harness, env, agent, body, deadline);
 } catch (err) {
-  out = fallbackAnswer(harness, body, env);
+  out = fallbackAnswer(harness, body, env, flag(EVENT_FLAG));
   if (err instanceof NoLogin && agent) out = announce(harness, body, out, agent, err.notice);
   if (env?.debug) console.error(`hook-shim: failing ${env.failClosed ? "closed" : "open"} (${err instanceof ShimFailure ? err.message : "unexpected error"})`);
 }

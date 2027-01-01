@@ -4,7 +4,10 @@ import { chmodSync, closeSync, cpSync, fchmodSync, fsyncSync, existsSync, lstatS
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import { mergeAntigravityHooksFile, type AntigravityNamedHookSpec } from "../../src/adapters/antigravity/install.ts";
+import { isDeepStrictEqual } from "node:util";
+import { mergeAntigravityHooksFile, planAntigravityHooksFile, type AntigravityNamedHookSpec } from "../../src/adapters/antigravity/install.ts";
+import { AntigravityHook } from "../../src/adapters/antigravity/names.ts";
+import { ANTIGRAVITY_EVENTS } from "../../src/capabilities/constants.ts";
 import { EnvDefault } from "../../src/env.ts";
 import { emitter } from "../agent/emitter.ts";
 
@@ -412,12 +415,17 @@ function pluginVersions(file: string): number {
 // ---- C6 rendering
 
 /** The `choice <harness> <Event> <transport> <row>` lines of the text manifest, for one harness: Event -> transport. */
-function choicesFor(file: string, harness: string): Map<string, string> {
+function choicesFor(file: string, harness: string, required?: readonly string[]): Map<string, string> {
   const map = new Map<string, string>();
   for (const line of readFileSync(file, "utf8").split("\n")) {
     const [kind, h, event, transport] = line.split(" ");
-    if (kind === "choice" && h === harness && event && EVENT_NAME.test(event) && transport) map.set(event, transport);
+    if (kind !== "choice" || h !== harness) continue;
+    if (required && (!event || !required.includes(event) || map.has(event) || (transport !== Transport.Aot && transport !== Transport.Shim))) {
+      fail(`the manifest has an invalid or duplicate choice for ${harness}`);
+    }
+    if (event && EVENT_NAME.test(event) && transport) map.set(event, transport);
   }
+  if (required && map.size !== required.length) fail(`the manifest lacks choices for ${harness}`);
   return map;
 }
 
@@ -794,6 +802,71 @@ function claudeServeOld(rendered: string, old: string): void {
   out(changed ? "synced" : "unchanged");
 }
 
+// https://antigravity.google/docs/hooks.md groups only the two tool events. All other events take handlers directly.
+function antigravitySpec(state: string, transports: Map<string, string>): AntigravityNamedHookSpec {
+  return Object.fromEntries(ANTIGRAVITY_EVENTS.map((event) => {
+    const command = transports.get(event) === Transport.Aot
+      ? `${state}/current/bin/${NAME} hook antigravity ${event}`
+      : `sh ${state}/current/shim/run-shim.sh antigravity ${event}`;
+    const hooks = [{ type: "command", command, timeout: HOOK_TIMEOUT_S }];
+    return [event, event === AntigravityHook.PreToolUse || event === AntigravityHook.PostToolUse ? [{ matcher: "*", hooks }] : hooks];
+  }));
+}
+
+// antigravity-render <out file> <state dir> <choices file>
+function antigravityRender(argv: string[]): void {
+  const [file, state, choices] = argv;
+  if (!file || !state || !choices || argv.length !== 3) return fail("antigravity-render needs 3 arguments");
+  if (!state.startsWith("/") || !SAFE_PATH.test(state)) return fail("antigravity-render: the state path must be absolute and plain");
+  if (isLink(dirname(file))) return fail("antigravity-render: output directory is a symlink");
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) return fail("antigravity-render: output is not a regular file");
+  const spec = antigravitySpec(state, choicesFor(choices, "antigravity", ANTIGRAVITY_EVENTS));
+  const body = `${JSON.stringify({ [NAME]: spec }, null, 2)}\n`;
+  if (stat && readFileSync(file, "utf8") === body) return;
+  writeReplacing(file, body, FILE_MODE);
+}
+
+// Only a render generated for this installation's state directory can authorize a replacement or removal.
+function readAntigravityRender(file: string, state: string): AntigravityNamedHookSpec | undefined {
+  if (isLink(dirname(file)) || !lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  const doc = readJson(file, "the Antigravity render");
+  if (!isObject(doc) || Object.keys(doc).length !== 1 || !isObject(doc[NAME])) return;
+  const spec = doc[NAME];
+  const transports = new Map<string, string>();
+  for (const event of ANTIGRAVITY_EVENTS) {
+    const entries = spec[event];
+    if (!Array.isArray(entries)) return;
+    const handler = Array.isArray(entries[0]?.hooks) ? entries[0].hooks[0] : entries[0];
+    if (typeof handler?.command !== "string") return;
+    transports.set(event, handler.command.startsWith("sh ") ? Transport.Shim : Transport.Aot);
+  }
+  const expected = antigravitySpec(state, transports);
+  return isDeepStrictEqual(spec, expected) ? expected : undefined;
+}
+
+// antigravity-install <hooks.json> <render> <state dir> [<previous render|->] [check]
+// antigravity-unmerge <hooks.json> <render> <state dir> [check]
+function antigravityEdit(argv: string[], remove: boolean): void {
+  const check = argv.at(-1) === "check";
+  const args = check ? argv.slice(0, -1) : argv;
+  const [file, rendered, state, earlier] = args;
+  if (!file || !rendered || !state || args.length > (remove ? 3 : 4)) return fail("Antigravity needs a hooks.json path, a render and a state directory");
+  if (!state.startsWith("/") || !SAFE_PATH.test(state)) return fail("Antigravity: the state path must be absolute and plain");
+  const previous = earlier === "-" ? undefined : earlier;
+  const spec = readAntigravityRender(rendered, state);
+  const prior = previous ? readAntigravityRender(previous, state) : undefined;
+  if (!spec || (previous && !prior)) return out("differs");
+  const change = planAntigravityHooksFile(file, NAME, remove ? undefined : spec, remove ? spec : prior);
+  if (typeof change === "string") return out(change);
+  if (!check) {
+    if (change.existing) backupBeforeChange(file);
+    else mkdirSync(dirname(file), { recursive: true, mode: DIR_MODE });
+    writeReplacing(file, change.body, change.mode);
+  }
+  out(remove ? "removed" : "wrote");
+}
+
 function antigravityMerge(file: string, hookName: string, specJson: string): void {
   if (!file || !hookName || !specJson) fail("antigravity-merge needs 3 arguments");
   let spec: unknown;
@@ -817,6 +890,9 @@ export async function runInstallHelper(argv: string[]): Promise<number> {
       case "claude-block": out(JSON.stringify(desired(a[0] ?? ""), null, 2)); break;
       case "claude-merge": claudeMerge(a[0] ?? "", a[1] ?? "", a[2]); break;
       case "antigravity-merge": antigravityMerge(a[0] ?? "", a[1] ?? "", a[2] ?? ""); break;
+      case "antigravity-render": antigravityRender(a); break;
+      case "antigravity-install": antigravityEdit(a, false); break;
+      case "antigravity-unmerge": antigravityEdit(a, true); break;
       case "plugin-versions": return pluginVersions(a[0] ?? "");
       case "claude-render": claudeRender(a); break;
       case "codex-render": codexRender(a); break;

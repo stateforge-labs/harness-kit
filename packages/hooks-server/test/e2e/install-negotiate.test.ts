@@ -154,6 +154,9 @@ describe("e2e: /install/manifest negotiation", () => {
     const only = await manifestOf(await get(query({ os: "linux", arch: "x64", codex: "0.177.4" })));
     expect(Object.keys(only.harnesses)).toEqual(["codex"]);
     expect(only.files.map((f: { path: string }) => f.path)).toEqual(["bin/linux-x64/harness-hooks.gz", "codex/hooks.json.tmpl", "install.sh"]);
+    const agy = await manifestOf(await get(query({ os: "linux", arch: "x64", antigravity: "1.6.7" })));
+    expect(Object.keys(agy.harnesses)).toEqual(["antigravity"]);
+    expect(agy.files.map((f: { path: string }) => f.path)).toEqual(["bin/linux-x64/harness-hooks.gz", "install.sh"]);
     const none = await manifestOf(await get(query({ os: "linux", arch: "x64" })));
     expect(none.harnesses).toEqual({});
     expect(none.files.map((f: { path: string }) => f.path)).toEqual(["bin/linux-x64/harness-hooks.gz", "install.sh"]);
@@ -233,6 +236,7 @@ describe("e2e: /install/manifest negotiation", () => {
       "claude=2.1.353-%0A",
       "claude=2.1.353&claude=2.1.354",
       "codex=v0.177.4",
+      "antigravity=1.6.7&antigravity=1.6.7",
       "opencode=1.0%20",
       "os=li nux",
       `os=${"a".repeat(25)}`,
@@ -252,7 +256,7 @@ describe("e2e: /install/manifest negotiation", () => {
 
   test("the text form is one record per line and says what the JSON says", async () => {
     const { get } = await serve();
-    const q = { os: "linux", arch: "arm64", claude: "2.1.353", codex: "0.177.3", opencode: "1.18.30", manager: "systemd" };
+    const q = { os: "linux", arch: "arm64", claude: "2.1.353", codex: "0.177.3", opencode: "1.18.30", antigravity: "1.6.7", manager: "systemd" };
     const json = await manifestOf(await get(query(q)));
     const res = await get(`manifest.txt?${new URLSearchParams(q)}`);
     expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
@@ -265,7 +269,7 @@ describe("e2e: /install/manifest negotiation", () => {
     for (const line of lines) {
       let m: RegExpExecArray | null;
       if ((m = /^(schema|version|serial|platform|activation|matrix) ([^ ]+)$/.exec(line))) records[m[1] as keyof typeof records] = m[2]!;
-      else if ((m = /^choice (claude|codex|opencode) ([A-Za-z.]+) (http|aot|plugin|shim) ([a-z0-9-]+)$/.exec(line))) (choices[m[1]!] ??= {})[m[2]!] = { transport: m[3]!, row: m[4]! };
+      else if ((m = /^choice (claude|codex|opencode|antigravity) ([A-Za-z.]+) (http|aot|plugin|shim) ([a-z0-9-]+)$/.exec(line))) (choices[m[1]!] ??= {})[m[2]!] = { transport: m[3]!, row: m[4]! };
       else if ((m = /^file ([0-9a-f]{64}) ([0-9]+) ([A-Za-z0-9._\/-]+)$/.exec(line))) files.push({ sha256: m[1]!, size: Number(m[2]), path: m[3]! });
       else if ((m = /^unpacked ([0-9a-f]{64}) ([0-9]+) ([A-Za-z0-9._\/-]+)$/.exec(line))) {
         const f = files.find((x) => x.path === m![3]);
@@ -276,6 +280,7 @@ describe("e2e: /install/manifest negotiation", () => {
     }
     expect(records).toEqual({ schema: "2", version: json.version, serial: String(json.serial), platform: json.platform, activation: json.activation, matrix: json.matrix });
     expect(json.activation).toBe("systemd");
+    expect(choices.antigravity?.PreInvocation).toEqual({ transport: "aot", row: "antigravity-aot" });
     expect(choices).toEqual(Object.fromEntries(Object.entries(json.harnesses as Record<string, any>).map(([h, v]) => [h, Object.fromEntries(Object.entries(v.events).map(([e, c]: [string, any]) => [e, { transport: c.transport, row: c.row }]))])));
     expect(files).toEqual(json.files);
     expect(files.find((f) => f.path === "bin/linux-arm64/harness-hooks.gz")?.unpacked_size).toBeGreaterThan(0);

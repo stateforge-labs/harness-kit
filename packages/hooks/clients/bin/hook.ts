@@ -165,13 +165,13 @@ async function forward(harness: string, body: string, env: ShimEnv, agent: Agent
   return directHook(harness, body, env, agent, deadline);
 }
 
-async function fallback(harness: string, body: string, env: ShimEnv | undefined): Promise<string> {
+async function fallback(harness: string, body: string, env: ShimEnv | undefined, event?: string): Promise<string> {
   if (!env?.failClosed || !(harness in FAIL_CLOSED_HARNESSES)) return EMPTY_ANSWER;
   const { failClosedAnswer } = await import("./answer.ts");
-  return failClosedAnswer(harness, body, env.denyReason);
+  return failClosedAnswer(harness, body, env.denyReason, event);
 }
 
-/** Adds the notice to the fallback answer, once per harness session (Claude: `systemMessage`; Codex: a stderr line at SessionStart). */
+/** Claude shows `systemMessage`. Codex and Antigravity get a stderr line at SessionStart, once per session. */
 async function announce(harness: string, body: string, out: string, agent: AgentSettings, notice: string): Promise<string> {
   let payload: unknown;
   try {
@@ -232,9 +232,7 @@ async function runHookInner(harness: string, event?: string): Promise<string> {
   } catch (err) {
     dropHeldLocks();
     env ??= (() => { try { return shimEnv(); } catch { return undefined; } })();
-    // a failure before the payload was read: the event name from the command line is all there is to refuse by
-    const refuse = body === "" && event ? JSON.stringify({ hook_event_name: event }) : body;
-    let out = await fallback(harness, refuse, env).catch(() => EMPTY_ANSWER);
+    let out = await fallback(harness, body, env, event).catch(() => EMPTY_ANSWER);
     if (err instanceof HookFailure && err.notice && agent) out = await announce(harness, body, out, agent, err.notice).catch(() => out);
     if (env?.debug) await Bun.write(Bun.stderr, `harness-hooks hook: failing ${env.failClosed ? "closed" : "open"} (${err instanceof HookFailure ? err.message : "unexpected error"})\n`);
     return out;

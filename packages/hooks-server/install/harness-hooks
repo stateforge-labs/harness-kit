@@ -15,6 +15,12 @@ if [ -L "$self" ]; then
   esac
 fi
 dir=$(cd "$(dirname "$self")/.." 2>/dev/null && pwd) || dir=
+# An open Antigravity session can still use the old binary command after a swap to a shim-only bundle.
+# Delegate before looking for a runtime so the shim's no-runtime refusal also applies during the swap.
+if [ "$#" = 3 ] && [ "$1" = hook ] && [ "$2" = antigravity ] && [ -n "$dir" ]; then
+  exec sh "$dir/shim/run-shim.sh" "$2" "$3"
+fi
+
 conf=${XDG_CONFIG_HOME:-${HOME:-}/.config}/harness-hooks
 client_env=${HOOK_CLIENT_ENV:-$conf/client.env}
 

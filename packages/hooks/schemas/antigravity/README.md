@@ -8,7 +8,7 @@ and may carry `lastUserInput`, `hookEventName` and `cwd`; the table lists only t
 | Event | Required | Optional |
 | --- | --- | --- |
 | PostInvocation | `initialNumSteps`, `invocationNum` | `rootConversationId` |
-| PostToolUse | `stepIdx`, `toolCall` | `rootConversationId`, `error` |
+| PostToolUse | `stepIdx`, `toolCall` | `rootConversationId`, `error`, `result` |
 | PreInvocation | `initialNumSteps`, `invocationNum` | `rootConversationId` |
 | PreToolUse | `stepIdx`, `toolCall` | `rootConversationId` |
 | SessionStart |  | `rootConversationId` |

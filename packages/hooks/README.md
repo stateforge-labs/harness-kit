@@ -162,7 +162,7 @@ Look up the adapter by its wire name, one of `claude`, `codex`, `antigravity` or
 | Antigravity | `SessionStart`, `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse` and `Stop` in `schemas/antigravity/` |
 | OpenCode | the events in `schemas/opencode/` (for example `tool.execute.before` and `session.prompt`) |
 
-Use `antigravityHooksConfigPaths(homeDir, workspaceDir?)` to locate the global and optional workspace files. Review the existing configuration before calling `mergeAntigravityHooksFile(file, hookName, spec)`. A `differs` result needs explicit review.
+Use `antigravityHooksConfigPaths(homeDir, workspaceDir?)` to locate the global and optional workspace files. Review the existing configuration before calling `mergeAntigravityHooksFile(file, hookName, spec)`. A `differs` result needs explicit review. The [bundled installer](https://github.com/stateforge-labs/harness-kit/blob/main/packages/hooks-server/README.md#connect-a-harness) can manage the global `harness-hooks` entry for the local `agy` executable. It compares the previous render on update and removal. The `PostToolUse` schema accepts the optional `result` field seen with 1.6.7. Recognizing a native decision in a payload grants no tool permissions.
 
 Each event's JSON Schema is in `schemas/<harness>/<Event>.json`. The zod schema is the source of truth, and the JSON Schema is generated
 from it.

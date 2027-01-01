@@ -1,5 +1,5 @@
 #!/bin/sh
-# harness-hooks: command-hook entry for Claude Code and Codex.
+# harness-hooks: command-hook entry for Claude Code, Codex and Antigravity.
 #   sh run-shim.sh <harness> <Event>   (stdin: hook payload, stdout: the answer)
 # Runs hook-shim.mjs, which sits next to this script, with the runtime recorded in HOOK_RUNTIME. With no usable runtime it leaves a
 # marker and prints {}, or the harness's refusal when the client fails closed. On SessionStart it may start a detached refresh.
@@ -116,8 +116,12 @@ is_closed() {
 # The refusal in the harness's own format (as the binary and the shim give it). Only the events that can block get one.
 deny_answer() {
   reason=${HOOK_SHIM_DENY_REASON:-"harness-hooks: the hook server did not answer, so this call is refused (fail-closed)."}
-  reason=$(printf '%s' "$reason" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\n\r')
+  reason=$(printf '%s' "$reason" | sed 's/\\/\\\\/g; s/"/\\"/g' | LC_ALL=C tr -d '\000-\037')
   case $harness:$event in
+    antigravity:PreToolUse)
+      printf '{"decision":"deny","reason":"%s"}\n' "$reason" ;;
+    antigravity:PreInvocation | antigravity:PostInvocation)
+      printf '{"injectSteps":[{"errorMessage":{"userMessage":"%s"}}],"terminationBehavior":"terminate"}\n' "$reason" ;;
     claude:PreToolUse | codex:PreToolUse)
       printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason" ;;
     claude:PermissionRequest | codex:PermissionRequest)
@@ -133,4 +137,4 @@ if [ -z "$runtime" ] || [ -z "$dir" ] || [ ! -f "$dir/hook-shim.mjs" ]; then
 fi
 
 [ ! -e "$state/no-runtime" ] || rm -f "$state/no-runtime" 2>/dev/null
-exec "$runtime" "$dir/hook-shim.mjs" --harness "$harness"
+exec "$runtime" "$dir/hook-shim.mjs" --harness "$harness" --event "$event"

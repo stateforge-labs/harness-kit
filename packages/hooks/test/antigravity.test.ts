@@ -63,7 +63,7 @@ describe("antigravity hook adapter", () => {
     const cases: Array<[string, Record<string, unknown>, NeutralKind]> = [
       [AntigravityHook.SessionStart, {}, Kind.SessionStart],
       [AntigravityHook.PreToolUse, { stepIdx: 1, toolCall: { id: "t1", name: "run_command", args: { CommandLine: "ls" } } }, Kind.PreTool],
-      [AntigravityHook.PostToolUse, { stepIdx: 1, toolCall: { id: "t1", name: "run_command", args: { CommandLine: "ls" } }, error: "exit 1" }, Kind.PostTool],
+      [AntigravityHook.PostToolUse, { stepIdx: 1, toolCall: { id: "t1", name: "run_command", args: { CommandLine: "ls" } }, result: "", error: "exit 1" }, Kind.PostTool],
       [AntigravityHook.PreInvocation, { invocationNum: 0, initialNumSteps: 2 }, Kind.PromptSubmit],
       [AntigravityHook.PostInvocation, { invocationNum: 0, initialNumSteps: 4 }, Kind.Other],
       [AntigravityHook.Stop, { executionNum: 1, terminationReason: "NO_TOOL_CALL", fullyIdle: true, continuationActive: false }, Kind.Stop],
@@ -101,6 +101,16 @@ describe("antigravity hook adapter", () => {
       agent_type: undefined,
       tool_name: AntigravityTool.CallMcpTool,
     });
+  });
+
+  test("PostToolUse validates result when present without copying tool output into metadata", () => {
+    const payload = basePayload(AntigravityHook.PostToolUse, {
+      stepIdx: 4,
+      toolCall: { id: "t1", name: "read_file", args: { Path: "/repo/text" } },
+      result: "private file contents",
+    });
+    expect(adapter.decode(payload).meta).toEqual({ model: "gemini-4-neon-high" });
+    expect(adapter.decode({ ...payload, result: 5 }).wrong_type).toEqual(["result: expected string"]);
   });
 
   test("encodes strict camelCase protojson outputs for every event", () => {
@@ -143,6 +153,7 @@ describe("antigravity hook adapter", () => {
   });
 
   test("strict protojson schemas accept documented fields and reject unknown keys", () => {
+    for (const decision of ["auto_approve", "deny_unless_prior_grant"]) expect(PreToolUseOutputSchema.safeParse({ decision }).success).toBe(true);
     expect(PreToolUseOutputSchema.safeParse({ decision: "force_ask", reason: "check", permissionOverrides: ["command(ls)"], overwrite: { CommandLine: "ls -la" } }).success).toBe(true);
     expect(PreToolUseOutputSchema.safeParse({ decision: "allow", unknownKey: true }).success).toBe(false);
     expect(PostToolUseOutputSchema.safeParse({ overwriteResult: "[redacted]" }).success).toBe(true);

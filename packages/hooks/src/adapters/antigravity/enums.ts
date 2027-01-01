@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PreToolDecision = z.enum(["allow", "deny", "ask", "force_ask"]);
+export const PreToolDecision = z.enum(["allow", "deny", "ask", "force_ask", "auto_approve", "deny_unless_prior_grant"]);
 
 export const PreInvocationTermination = z.enum(["", "terminate"]);
 

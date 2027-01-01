@@ -114,7 +114,9 @@ The installer reads `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `CODEX_HOME` for the
 
 The server accepts `POST /hook/antigravity` through the default adapter registry. For Antigravity hook settings, see `antigravityHooksConfigPaths` and `mergeAntigravityHooksFile` in the [hooks library](https://github.com/stateforge-labs/harness-kit/blob/main/packages/hooks/README.md#supported-harness-events). Registering a hook and launching an interactive CLI are independent operations.
 
-The bundled `install.sh` accepts `--harness claude,codex,opencode` and wires the compiled command or plugin. Obtain it from the install endpoint or build a bundle with `scripts/build-install.ts`. The older `scripts/install.ts` exits 1 for each per-harness command. Despite its generic hint, `install.sh --harness antigravity` is unsupported by this bundle. Configure those hooks with the helpers above.
+The bundled `install.sh` accepts `--harness claude,codex,opencode,antigravity` and wires the negotiated command or plugin. Obtain it from the install endpoint or build a bundle with `scripts/build-install.ts`. The older `scripts/install.ts` exits 1 for each per-harness command.
+
+To connect Antigravity, first install and configure `agy` locally. Run the bundled installer with `--harness antigravity` to preview the change, then add `--apply`. The preview may download verified client files into temporary storage. The installer only manages the `harness-hooks` entry in `~/.gemini/config/hooks.json`. It leaves project hooks alone, checks the previous render before updating it and preserves manual edits on uninstall. A rollback needs a bundle that supports the events already wired.
 
 What stays in `scripts/install.ts` is the local server unit, written only with `--apply`:
 

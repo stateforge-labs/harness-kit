@@ -35,6 +35,9 @@
     "error": {
       "type": "string"
     },
+    "result": {
+      "type": "string"
+    },
     "stepIdx": {
       "type": "integer",
       "minimum": -9007199254740991,

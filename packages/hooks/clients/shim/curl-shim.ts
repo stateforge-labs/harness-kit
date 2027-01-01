@@ -1,10 +1,6 @@
-import { encodeAntigravityOutput } from "../../src/adapters/antigravity/output.ts";
-import { encodeHookOutput, type HookOutputRules } from "../../src/adapters/hook-output.ts";
 import { adapters } from "../../src/adapters/index.ts";
-import { output as claudeOutput } from "../../src/adapters/claude/output.ts";
-import { output as codexOutput } from "../../src/adapters/codex/output.ts";
-import { Harness } from "../../src/core/event.ts";
 import { EnvDefault, EnvVar } from "../../src/env.ts";
+import { refusal } from "./fallback.ts";
 import {
   CURL_MIN_VERSION,
   CURL_VERSION_PATTERN,
@@ -23,8 +19,6 @@ import {
   type CurlTokenSourceName,
 } from "./curl-constants.ts";
 
-const OUTPUT_RULES: Readonly<Record<string, HookOutputRules>> = { [Harness.Claude]: claudeOutput, [Harness.Codex]: codexOutput };
-
 /** What a generated shim is built from. Everything except the bearer token is written into the script. */
 export interface CurlShimOptions {
   /** The harness id the shim posts to: `/hook/<harness>`. */
@@ -35,7 +29,7 @@ export interface CurlShimOptions {
   socketPath?: string;
   /** `--max-time`, in milliseconds. Defaults to `EnvDefault.ClientTimeoutMs`. */
   timeoutMs?: number;
-  /** Print the refusal for PreToolUse and PermissionRequest when the server fails, instead of `{}`. */
+  /** Print the harness's native refusal for each event that can block when the server fails. */
   failClosed?: boolean;
   /** The refusal text when failing closed. Defaults to `EnvDefault.DenyReason`. */
   denyReason?: string;
@@ -58,21 +52,10 @@ function eventsOf(harness: string, given: readonly string[] | undefined): readon
 }
 
 function closedBodies(harness: string, events: readonly string[], reason: string): [string, string][] {
-  if (harness === Harness.Antigravity) {
-    const bodies: [string, string][] = [];
-    for (const event of events) {
-      if (!SHIM_EVENT_PATTERN.test(event)) throw new TypeError(`renderCurlShim: unsafe event name ${JSON.stringify(event)}`);
-      const body = JSON.stringify(encodeAntigravityOutput({ deny: { reason } }, event));
-      if (body !== SHIM_FALLBACK_OPEN) bodies.push([event, body]);
-    }
-    return bodies;
-  }
-  const rules = OUTPUT_RULES[harness];
-  if (!rules) return [];
   const bodies: [string, string][] = [];
   for (const event of events) {
     if (!SHIM_EVENT_PATTERN.test(event)) throw new TypeError(`renderCurlShim: unsafe event name ${JSON.stringify(event)}`);
-    const body = JSON.stringify(encodeHookOutput({ deny: { reason } }, event, rules));
+    const body = refusal(harness, event, reason);
     if (body !== SHIM_FALLBACK_OPEN) bodies.push([event, body]);
   }
   return bodies;
@@ -97,7 +80,7 @@ function authLines(source: CurlTokenSourceName, tokenFile: string | undefined): 
 /**
  * Renders a POSIX sh script that posts the hook payload on stdin to the hook server with curl and prints the answer.
  * The script takes the hook event name as its only argument. It prints `{}` on any failure, or, when `failClosed` is
- * set, the refusal for that event (rendered with `encodeHookOutput`); a Stop event is never refused. The token is
+ * set, the refusal for that event. A Stop event is never refused. The token is
  * handed to curl through its environment or a header file, so it is never in an argument list.
  */
 export function renderCurlShim(options: CurlShimOptions): string {

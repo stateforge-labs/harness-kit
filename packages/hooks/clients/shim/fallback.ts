@@ -19,21 +19,20 @@ function parsePayload(body: string): Record<string, unknown> | undefined {
   }
 }
 
-/** The answer a hook gives when the server did not: `{}`, or the harness's deny answer when the client fails closed. */
-export function fallbackAnswer(harness: string, body: string, env: Pick<ShimEnv, "failClosed" | "denyReason"> | undefined): string {
-  if (!env?.failClosed) return EMPTY;
-  if (harness === Harness.Antigravity) {
-    const payload = parsePayload(body);
-    if (payload === undefined) return EMPTY;
-    const name = typeof payload.hookEventName === "string" ? payload.hookEventName : typeof payload.hook_event_name === "string" ? payload.hook_event_name : undefined;
-    return JSON.stringify(encodeAntigravityOutput({ deny: { reason: env.denyReason } }, name));
-  }
+/** The event's native refusal, shared by the compiled client, the runtime shim and the generated curl script. */
+export function refusal(harness: string, event: string | undefined, reason: string): string {
+  const reply = { deny: { reason } };
+  if (harness === Harness.Antigravity) return JSON.stringify(encodeAntigravityOutput(reply, event));
   const rules = OUTPUT_RULES[harness];
-  if (!rules) return EMPTY;
+  return rules ? JSON.stringify(encodeHookOutput(reply, event, rules)) : EMPTY;
+}
+
+/** If the payload could not be read, an installed command still knows which event to refuse. */
+export function fallbackAnswer(harness: string, body: string, env: Pick<ShimEnv, "failClosed" | "denyReason"> | undefined, event?: string): string {
+  if (!env?.failClosed) return EMPTY;
   const payload = parsePayload(body);
-  if (payload === undefined) return EMPTY;
-  const name = typeof payload.hook_event_name === "string" ? payload.hook_event_name : undefined;
-  return JSON.stringify(encodeHookOutput({ deny: { reason: env.denyReason } }, name, rules));
+  const name = harness === Harness.Antigravity && typeof payload?.hookEventName === "string" ? payload.hookEventName : payload?.hook_event_name;
+  return refusal(harness, typeof name === "string" ? name : event, env.denyReason);
 }
 
 /** The session and event name of a hook payload (each undefined when the payload lacks it). */

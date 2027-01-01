@@ -21,13 +21,21 @@ For hook processing alone, install `@stateforge-labs/harness-hooks`. To run the 
 ## Start with a local profile
 
 ```js
-import { HARNESS_BINARY, interactiveArgv } from "@stateforge-labs/harness-adapters"
+import { createRuntime } from "@stateforge-labs/harness-adapters/runtime"
 
-console.log(HARNESS_BINARY.antigravity) // agy
-console.log(interactiveArgv("codex"))   // ["codex", "--no-daemon"]
+const runtime = createRuntime()
+try {
+  const client = runtime.harness("antigravity")
+  if (client) {
+    const plan = client.plan({ action: "start", mode: "plan" })
+    if (plan.ok) console.log(plan.value.argv) // ["agy", "--mode", "plan"]
+  }
+} finally {
+  await runtime.close()
+}
 ```
 
-This example only prepares arguments. A terminal host such as [Herdr MCP](https://github.com/stateforge-labs/herdr-mcp) selects the destination, resolves its installed executable and starts the process with the local user's settings. The host owns the address, readiness checks and any message delivery. See [interactive terminal sessions](packages/adapters/README.md#interactive-terminal-sessions) for all four commands and [the architecture](docs/architecture.md#interactive-sessions) for the boundary between the libraries.
+Use [one API](packages/adapters/README.md#one-api-for-all-harnesses) to discover operations, prepare arguments and work with sessions. [The CLI reference](packages/adapters/docs/cli-reference.md) lists the commands checked for each installed version. A terminal host such as [Herdr MCP](https://github.com/stateforge-labs/herdr-mcp) selects the destination, resolves its installed executable and starts the process with the local user's settings. The host owns the address, readiness checks and any message delivery. See [interactive terminal sessions](packages/adapters/README.md#interactive-terminal-sessions) for the lightweight argument helper and [the architecture](docs/architecture.md#interactive-sessions) for the boundary between the libraries.
 
 ## Requirements
 
@@ -140,7 +148,7 @@ After the first install, `install.sh` is also at `~/.local/share/harness-hooks/c
 | `--issuer <url>` | The Authentik issuer, ending in `/` (for example `https://<authentik>/application/o/mcp-gateway/`). Required. Written to `client.env` as `HOOK_AUTH_ISSUER`. |
 | `--client-id <id>` | The OAuth client id. Default `mcp-gateway`. Written to `client.env`. |
 | `--login-file <file>` | Store a login from a 0600 file with `{"access_token","refresh_token","expires_in"}`, then delete the file (the bootstrap uses this). |
-| `--harness claude,codex,opencode` | Wire only these harnesses. Default: the ones found on `PATH`. |
+| `--harness claude,codex,opencode,antigravity` | Wire only these harnesses. Default: the ones found on `PATH`. |
 | `--apply` | Do it. Without it the script checks the manifest and prints what it would do. |
 | `--check` | Compare the installed files with the manifest, report a missing binary or runtime, and Claude's plugin version. Exits non-zero on a difference. |
 | `--refresh` | Fetch, check and install a newer bundle (`--apply --quiet` is what the daily refresh runs). Reads `HOOK_URL` and `HOOK_AUTH_ISSUER` from `client.env`, and gets its token from the agent. |
@@ -155,7 +163,7 @@ for a harness version older than the matrix rows, the installer falls back to th
 stops before it writes anything and says which tool is missing. Codex needs one approval in `/hooks` per machine, after the first install.
 
 **Transports.** `install.sh` detects the OS, the CPU and the version of each harness it finds (`claude --version`, `codex --version`,
-`opencode --version`) and asks `GET /install/manifest.txt?os=<linux|darwin>&arch=<x64|arm64>&claude=<v>&codex=<v>&opencode=<v>`. The server picks one
+`opencode --version` and `agy --version`) and asks `GET /install/manifest.txt?os=<linux|darwin>&arch=<x64|arm64>&claude=<v>&codex=<v>&opencode=<v>&antigravity=<v>`. The server picks one
 transport per event from the capability matrix ([`packages/hooks/src/capabilities/matrix.ts`](packages/hooks/src/capabilities/matrix.ts): one row per harness and
 event, with its doc source, the version it was checked on, how the token gets in, its failure behaviour and its measured latency). It answers only with
 the files this client needs, each with sha256 and size (the binary is gzip, with the sha256 of the unpacked file too).
@@ -165,6 +173,7 @@ the files this client needs, each with sha256 and size (the binary is gzip, with
 | Claude Code | `SubagentStart`, `PreToolUse`, `PostToolUse`, `SubagentStop` | `aot`: the compiled client as a command | ~15 / ~21 ms (derived) |
 | Claude Code | `SessionStart` | `aot`: the compiled client as a command | ~16 / ~22 ms (derived) |
 | Codex | every event | `aot` | ~15 / ~21 ms (derived) |
+| Antigravity | six events from `SessionStart` to `Stop` | `aot` when negotiated, otherwise `shim` | unmeasured |
 | OpenCode | its plugin hooks | `plugin`: the in-process plugin, unchanged | ~4 / ~8 ms (derived) |
 | any | any event, when there is no binary for the platform or the harness is older than the row | `shim`: `run-shim.sh` and a runtime (last resort) | 61-64 / 70-86 ms (measured) |
 
@@ -174,6 +183,7 @@ re-negotiates: a changed harness version, a new matrix or a new serial gives new
 **What `install.sh` writes** (`$STATE` is `~/.local/share/harness-hooks`, `$CONF` is `${XDG_CONFIG_HOME:-~/.config}/harness-hooks`):
 
 - `$STATE/versions/<serial>/`, with `bin/harness-hooks` (the compiled client, also linked as `~/.local/bin/harness-hooks`), and the `current` and `previous` links.
+- For Antigravity, the installer manages the single `harness-hooks` entry in `~/.gemini/config/hooks.json` and records its last render in `$STATE/rendered/antigravity-hooks.json`. Other entries and project hooks stay untouched. A conflicting entry requires review.
 - `$STATE/rendered/claude-marketplace/` (directory 0700, files 0600): the Claude plugin, built per user for the transports chosen. It is per user (it names the binary's path), so it
   is not part of the bundle. Its version is `<bundle version>-<12 hex of the hooks file's sha256>`, so Claude reloads it when the hooks change.
 - In `client.env`, `HOOK_BIN` (the installed binary).
@@ -209,7 +219,7 @@ one-operator lab. The hooks-server to OHS leg has no login: hooks-server forward
 person's identity (the headers the gateway wrote) with the plain caller name `x-eng-internal-caller: hooks-server`, and sends no token, no
 `authorization` header and no static secret; `HOOK_POLICY_TOKEN` is refused at start. Details: [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-and-authentik-authenticates-every-caller.md).
 
-**Developer install.** From a checkout, build a bundle with `packages/hooks-server/scripts/build-install.ts --out <dir>` and run its `install.sh`, as on any machine (ADR 0008). Use `packages/hooks-server/scripts/install.ts service` for the local user unit. Its per-harness subcommands exit 1. The bundled `install.sh --harness` accepts `claude`, `codex` and `opencode`. For Antigravity, use the [hook configuration helpers](packages/hooks/README.md#supported-harness-events) and `POST /hook/antigravity`. The
+**Developer install.** From a checkout, build a bundle with `packages/hooks-server/scripts/build-install.ts --out <dir>` and run its `install.sh`, as on any machine (ADR 0008). Use `packages/hooks-server/scripts/install.ts service` for the local user unit. Its per-harness subcommands exit 1. The bundled `install.sh --harness` accepts `claude`, `codex`, `opencode` and `antigravity`. Use `--harness antigravity` to preview the hook configuration for an installed `agy`. Add `--apply` to install it. A preview can download verified files into temporary storage and leaves the user profile unchanged. The
 [server README](packages/hooks-server/README.md) has its flags.
 
 ## Documentation

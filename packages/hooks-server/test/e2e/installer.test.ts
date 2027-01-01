@@ -50,6 +50,55 @@ describe("e2e: install.sh through the gateway stand-in", () => {
     nothingWritten(m);
   });
 
+  test("Antigravity detects agy and manages only its own entry in the local profile", async () => {
+    const { front, m } = await fresh({ harnesses: ["agy"] });
+    const dir = join(m.home, ".gemini", "config");
+    const file = join(dir, "hooks.json");
+    const script = join(m.stateDir, "current", "install.sh");
+    const other = { local: { Stop: [{ command: "keep" }] } };
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, JSON.stringify(other));
+    const before = snapshot(m.home);
+    const preview = await install(front, m, []);
+    expect(preview.code).toBe(0);
+    expect(preview.stdout).toContain(`would write the harness-hooks entry in ${file}`);
+    expect(snapshot(m.home)).toBe(before);
+    const apply = await install(front, m);
+    expect({ code: apply.code, stderr: apply.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(front.queries[0]).toContain("&antigravity=0&");
+    const hooks = JSON.parse(readFileSync(file, "utf8"));
+    expect(hooks.local).toEqual(other.local);
+    expect(hooks["harness-hooks"].SessionStart[0].command).toBe(`sh ${m.stateDir}/current/shim/run-shim.sh antigravity SessionStart`);
+    const installed = snapshot(dir);
+    expect((await install(front, m, ["--harness", "antigravity", "--apply"])).code).toBe(0);
+    expect((await sh([script, "--check"], m.env)).code).toBe(0);
+    expect((await sh([script, "--uninstall"], m.env)).stdout).toContain("antigravity: would remove");
+    expect(snapshot(dir)).toBe(installed);
+    rmSync(join(m.bin, "agy"));
+    expect((await sh([script, "--check"], m.env)).code).toBe(1);
+    expect((await sh([script, "--uninstall", "--apply"], m.env)).code).toBe(0);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(other);
+  }, 30_000);
+
+  test("a missing agy or a conflicting local hook stops an explicit install before any change", async () => {
+    const { front, m } = await fresh({ harnesses: [] });
+    const args = ["--harness", "antigravity", "--apply"];
+    const missing = await install(front, m, args);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("install agy");
+    expect(front.queries).toEqual([]);
+    writeFileSync(join(m.bin, "agy"), "#!/bin/sh\necho 1.6.7\n", { mode: 0o755 });
+    const dir = join(m.home, ".gemini", "config");
+    mkdirSync(dir, { recursive: true });
+    const other = '{"harness-hooks":{"enabled":false}}';
+    writeFileSync(join(dir, "hooks.json"), other);
+    const conflict = await install(front, m, args);
+    expect(conflict.code).toBe(1);
+    expect(conflict.stderr).toContain("conflicting harness-hooks entry");
+    expect(readFileSync(join(dir, "hooks.json"), "utf8")).toBe(other);
+    nothingWritten(m);
+  });
+
   test("a fresh install wires the three harnesses, prints the Claude block and never writes settings.json", async () => {
     const { front, m } = await fresh();
     const r = await install(front, m);

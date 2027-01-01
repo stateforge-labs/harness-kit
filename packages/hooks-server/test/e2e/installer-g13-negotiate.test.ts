@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { join } from "node:path";
 import { packageVersion } from "@stateforge-labs/harness-hooks";
 import { CLAUDE_VERSION, CODEX_VERSION, OLD_CLAUDE_VERSION, PLATFORM, binary, bundleWithBinary, noRuntime, prepareBinary, setVersion, sha } from "./installer-binary-kit.ts";
-import { BOOTSTRAP_SH, cleanupAll, filesUnder, serialOf, sh, startFront, useTestScope } from "./installer-kit.ts";
+import { BOOTSTRAP_SH, buildBundle, cleanupAll, filesUnder, makeMachine, serialOf, sh, startFront, useTestScope } from "./installer-kit.ts";
 import { processTree, tcpListenersOf } from "./proc-kit.ts";
 import { install, machineFor, stateOf, read, clientEnv, claudeHooks, handler, modeOf, aotTools } from "./installer-g13-kit.ts";
 import { reapAfterAll } from "../reap-children.ts";
@@ -106,6 +106,67 @@ describe("e2e: install.sh negotiates and installs the binary (G13 C4, C6)", () =
     const events = Object.keys(hooks);
     expect(events.length).toBeGreaterThan(0);
     for (const event of events) expect(hooks[event]![0]!.hooks[0]!.command).toBe(`${stateOf(m)}/current/bin/harness-hooks hook codex ${event}`);
+  }, 120_000);
+
+  test("Antigravity refresh and rollback follow agy's negotiated transport and protect user edits", async () => {
+    const front = await startFront();
+    const m = makeMachine(["agy"]);
+    const script = join(m.stateDir, "current", "install.sh");
+    const file = join(m.home, ".gemini", "config", "hooks.json");
+    const command = () => JSON.parse(read(file))["harness-hooks"].PreToolUse[0].hooks[0].command;
+    const aot = `${m.stateDir}/current/bin/harness-hooks hook antigravity PreToolUse`;
+    setVersion(m, "agy", "1.6.7+local");
+    await front.plug(bundleWithBinary(1));
+    const withRuntime = m.env;
+    m.env = noRuntime(m);
+    expect((await install(front, m, ["--apply", "--harness", "antigravity"])).code).toBe(0);
+    expect(new URLSearchParams(front.queries[0]).get("antigravity")).toBe("1.6.7+local");
+    expect(command()).toBe(aot);
+    expect(clientEnv(m)).not.toContain("HOOK_RUNTIME");
+    m.env = withRuntime;
+    await front.plug(buildBundle({ serial: 2 }));
+    const partial = await sh([script, "--refresh", "--harness", "codex", "--apply"], m.env);
+    expect(partial.code).toBe(1);
+    expect(partial.stderr).toContain("Include antigravity");
+    expect(serialOf(m)).toBe("1");
+    // A session with the original command must still fail closed when a shim-only bundle replaces the binary.
+    expect((await sh([script, "--refresh", "--apply"], m.env)).code).toBe(0);
+    expect(clientEnv(m)).not.toContain("HOOK_BIN=");
+    const cached = await sh(["-c", aot], {
+      ...noRuntime(m), HOOK_CLIENT_ENV: join(m.home, "missing.env"), HOOK_SHIM_FAIL: "closed", HOOK_SHIM_DENY_REASON: "offline",
+    }, JSON.stringify({ hookEventName: "PreToolUse" }));
+    expect(cached.code).toBe(0);
+    expect(JSON.parse(cached.stdout)).toEqual({ decision: "deny", reason: "offline" });
+    setVersion(m, "agy", "1.6.4");
+    await front.plug(bundleWithBinary(2));
+    expect((await sh([script, "--refresh", "--apply"], m.env)).code).toBe(0);
+    expect(command()).toBe(`sh ${m.stateDir}/current/shim/run-shim.sh antigravity PreToolUse`);
+    // The inverse swap must keep verified shim files and their runtime for sessions holding the shim command.
+    const shim = join(m.stateDir, "current", "shim");
+    const entry = join(shim, "run-shim.sh");
+    const saved = read(entry);
+    const moduleHash = sha(readFileSync(join(shim, "hook-shim.mjs")));
+    const runtime = clientEnv(m).match(/^HOOK_RUNTIME=\/.+$/m)?.[0];
+    expect(runtime).toBeDefined();
+    writeFileSync(entry, "# changed\n");
+    const refused = await sh([script, "--rollback", "--apply"], m.env);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("cannot verify and preserve the current shim");
+    expect(serialOf(m)).toBe("2");
+    writeFileSync(entry, saved);
+    expect((await sh([script, "--rollback", "--apply"], m.env)).code).toBe(0);
+    expect(command()).toBe(aot);
+    expect(read(entry)).toBe(saved);
+    expect(sha(readFileSync(join(shim, "hook-shim.mjs")))).toBe(moduleHash);
+    expect(clientEnv(m)).toContain(runtime!);
+    expect((await sh([script, "--check"], m.env)).code).toBe(0);
+    const edited = read(file).replace("hook antigravity PreToolUse", "my-command");
+    writeFileSync(file, edited);
+    expect((await sh([script, "--check"], m.env)).code).toBe(1);
+    expect((await sh([script, "--refresh", "--apply"], m.env)).code).toBe(1);
+    expect(serialOf(m)).toBe("1");
+    expect((await sh([script, "--uninstall", "--apply"], m.env)).code).toBe(0);
+    expect(read(file)).toBe(edited);
   }, 120_000);
 
   test("--refresh negotiates again when a harness reports a new version: Claude on an old version falls back to the shim", async () => {

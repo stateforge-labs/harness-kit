@@ -22,7 +22,7 @@ describe("the index exports the knowledge other packages build on", () => {
     expect(hooks.claudeEnums.PermissionMode.options).toContain("default");
     expect(hooks.codexEnums.PermissionMode.options).toContain("default");
     expect(hooks.opencodeEnums.ToolStatus.options).toContain("completed");
-    expect(hooks.antigravityEnums.PreToolDecision.options).toEqual(["allow", "deny", "ask", "force_ask"]);
+    expect(hooks.antigravityEnums.PreToolDecision.options).toEqual(["allow", "deny", "ask", "force_ask", "auto_approve", "deny_unless_prior_grant"]);
     expect(hooks.antigravityEnums.TerminationReason.options).toContain("NO_TOOL_CALL");
     expect(hooks.claudeEnums.CompactTrigger.options).toEqual(hooks.codexEnums.CompactTrigger.options);
   });
