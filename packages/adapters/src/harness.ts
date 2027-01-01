@@ -1,7 +1,10 @@
 import { Harness, type HarnessId } from "@stateforge-labs/harness-hooks";
-import { AntigravityCli } from "./antigravity/constants.ts";
-import { CodexCli } from "./codex/constants.ts";
-import { OpenCodeCli } from "./opencode/constants.ts";
+import { ANTIGRAVITY_COMMANDS } from "./antigravity/commands.ts";
+import { CLAUDE_COMMANDS } from "./claude/commands.ts";
+import { CODEX_COMMANDS } from "./codex/commands.ts";
+import { OPENCODE_COMMANDS } from "./opencode/commands.ts";
+import { planCommand, type CommandProfile } from "./core/commands.ts";
+
 import { ANTIGRAVITY_TRANSCRIPT } from "./antigravity/transcript.ts";
 import { CLAUDE_TRANSCRIPT } from "./claude/transcript.ts";
 import { CODEX_TRANSCRIPT } from "./codex/transcript.ts";
@@ -18,28 +21,24 @@ const FACTS: Readonly<Record<HarnessId, TranscriptFacts>> = {
 
 const IDS = Object.keys(FACTS) as HarnessId[];
 
-export const HARNESS_BINARY: Readonly<Record<HarnessId, string>> = Object.fromEntries(IDS.map((id) => [id, FACTS[id].binary])) as Record<HarnessId, string>;
+export const HARNESS_BINARY: Readonly<Record<HarnessId, string>> = Object.freeze(Object.fromEntries(IDS.map((id) => [id, FACTS[id].binary])) as Record<HarnessId, string>);
 
 export function harnessBinary(id: HarnessId): string {
   return HARNESS_BINARY[id];
 }
 
-const INTERACTIVE: Readonly<Record<HarnessId, { args: readonly string[]; prompt: string }>> = {
-  [Harness.Claude]: { args: [], prompt: "--" },
-  [Harness.Codex]: { args: [CodexCli.NoDaemon], prompt: "--" },
-  [Harness.OpenCode]: { args: [], prompt: OpenCodeCli.Prompt },
-  [Harness.Antigravity]: { args: [], prompt: AntigravityCli.PromptInteractive },
+const INTERACTIVE: Readonly<Record<HarnessId, CommandProfile>> = {
+  [Harness.Claude]: CLAUDE_COMMANDS,
+  [Harness.Codex]: CODEX_COMMANDS,
+  [Harness.OpenCode]: OPENCODE_COMMANDS,
+  [Harness.Antigravity]: ANTIGRAVITY_COMMANDS,
 };
 
 export function interactiveArgv(id: HarnessId, task?: string): [string, ...string[]] {
   if (!Object.hasOwn(INTERACTIVE, id)) throw new TypeError("Unknown interactive harness");
-  const { args, prompt } = INTERACTIVE[id];
-  const argv: [string, ...string[]] = [harnessBinary(id), ...args];
-  if (task === undefined) return argv;
-  if (typeof task !== "string" || !task.trim() || task.includes("\0")) throw new TypeError("Expected a nonempty task without NUL");
-  if (prompt === "--") argv.push(prompt, task);
-  else argv.push(`${prompt}=${task}`);
-  return argv;
+  const planned = planCommand(id, harnessBinary(id), INTERACTIVE[id], { action: "start", ...(task === undefined ? {} : { task }) });
+  if (!planned.ok) throw new TypeError("Expected a nonempty task without NUL or standalone CLI subcommand");
+  return [...planned.value.argv];
 }
 
 export function transcriptLocatorKey(id: HarnessId): LocatorKey {

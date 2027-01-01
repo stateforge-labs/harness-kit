@@ -1,21 +1,22 @@
 import { AntigravityTool } from "@stateforge-labs/harness-hooks";
 import { ToolClass } from "../constants.ts";
-import type { ToolFacts } from "../core/harness-facts.ts";
+import { toolNames, type ToolFacts } from "../core/harness-facts.ts";
 import { str, type Row } from "../core/rows.ts";
 import { AntigravityTargetField } from "./constants.ts";
 
-const CLASSES: ReadonlyMap<string, ToolClass> = new Map<string, ToolClass>([
-  [AntigravityTool.RunCommand, ToolClass.Shell],
-  [AntigravityTool.ReadFile, ToolClass.Read],
-  [AntigravityTool.ViewFile, ToolClass.Read],
-  [AntigravityTool.WriteFile, ToolClass.Edit],
-  [AntigravityTool.WriteToFile, ToolClass.Edit],
-  [AntigravityTool.EditFile, ToolClass.Edit],
-  [AntigravityTool.SearchWeb, ToolClass.Web],
+const names = toolNames([
+  [AntigravityTool.RunCommand, "run_command"],
+  [AntigravityTool.ReadFile, "read_file"],
+  [AntigravityTool.ViewFile, "read_file"],
+  [AntigravityTool.WriteFile, "write_file"],
+  [AntigravityTool.WriteToFile, "write_file"],
+  [AntigravityTool.EditFile, "edit_file"],
+  [AntigravityTool.SearchWeb, "web_search"],
+  ["invoke_subagent", "spawn_agent", ToolClass.Other],
 ]);
 
 export function antigravityToolClass(name: string): ToolClass {
-  return CLASSES.get(name) ?? ToolClass.Other;
+  return names.classOf(name);
 }
 
 export function antigravityToolTarget(input: Row): string | null {
@@ -29,6 +30,7 @@ export function antigravityToolTarget(input: Row): string | null {
 }
 
 export const ANTIGRAVITY_TOOLS: ToolFacts = {
+  nameOf: names.nameOf,
   classOf: antigravityToolClass,
   targetOf: antigravityToolTarget,
 };

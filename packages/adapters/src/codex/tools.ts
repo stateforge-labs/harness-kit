@@ -1,6 +1,6 @@
 import { CodexTool } from "@stateforge-labs/harness-hooks";
 import { CodexUse, ToolClass, ToolField, type CodexUseKind } from "../constants.ts";
-import type { ToolFacts } from "../core/harness-facts.ts";
+import { toolNames, type ToolFacts } from "../core/harness-facts.ts";
 import { obj, str } from "../core/rows.ts";
 
 export interface CodexToolUse {
@@ -15,8 +15,15 @@ const PATCHED = /\*\*\* (?:Add|Update|Delete) File: ([^\n"\\]+)/g;
 const WEB_RUN = /web__run\(/;
 const WEB_QUERY = /(?:ref_id|q)\s*:\s*"([^"]+)"/;
 
+const names = toolNames([
+  [CodexTool.ApplyPatch, "apply_patch"],
+  [CodexTool.Bash, "run_command", ToolClass.Other],
+  ["exec_command", "run_command", ToolClass.Other],
+  [CodexTool.SpawnAgent, "spawn_agent", ToolClass.Other],
+]);
+
 export function codexToolClass(name: string): ToolClass {
-  return name === CodexTool.ApplyPatch ? ToolClass.Edit : ToolClass.Other;
+  return names.classOf(name);
 }
 
 export function codexToolTarget(): null {
@@ -87,4 +94,4 @@ export function parseCodexToolCall(name: string, rawArgs: unknown): readonly Cod
   return [{ tool: CodexUse.Other }];
 }
 
-export const CODEX_TOOLS: ToolFacts = { classOf: codexToolClass, targetOf: codexToolTarget };
+export const CODEX_TOOLS: ToolFacts = { nameOf: names.nameOf, classOf: codexToolClass, targetOf: codexToolTarget };

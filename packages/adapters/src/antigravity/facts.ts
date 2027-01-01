@@ -6,7 +6,7 @@ import type { DriverFacts } from "../driver/port.ts";
 import { ANTIGRAVITY_CAPABILITIES } from "./capabilities.ts";
 import { ANTIGRAVITY_HARNESS_OPTIONS } from "./harness-options.ts";
 import { ANTIGRAVITY_HOOK_SUPPORT } from "./hook-support.ts";
-import { ANTIGRAVITY_AGENT_WORD, ANTIGRAVITY_ID, ANTIGRAVITY_VERSION } from "./id.ts";
+import { ANTIGRAVITY_BINARY, ANTIGRAVITY_AGENT_WORD, ANTIGRAVITY_ID, ANTIGRAVITY_VERSION } from "./id.ts";
 import { ANTIGRAVITY_MEASUREMENTS } from "./measurements.ts";
 import { ANTIGRAVITY_PROFILE } from "./profile.ts";
 import { ANTIGRAVITY_TOOL_NAMING } from "./tool-naming.ts";
@@ -18,7 +18,7 @@ export const ANTIGRAVITY_FACTS: DriverFacts<"antigravity"> = Object.freeze({
   ...deepFreeze({
     id: ANTIGRAVITY_ID,
     word: ANTIGRAVITY_AGENT_WORD,
-    also: [],
+    also: [ANTIGRAVITY_BINARY],
     profile: ANTIGRAVITY_PROFILE,
     capabilities: ANTIGRAVITY_CAPABILITIES,
     hooks: ANTIGRAVITY_HOOK_SUPPORT,

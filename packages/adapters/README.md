@@ -2,12 +2,7 @@
 
 Use the adapters for interactive terminal arguments, transcript and store readers, process state, usage and context windows, tool facts and TUI screen recognition. The supported harnesses are Claude Code, Codex, Antigravity and OpenCode.
 
-| Choose this API | When you need | Who executes the work |
-| --- | --- | --- |
-| [`interactiveArgv`](#interactive-terminal-sessions) | A prompt in a supervised terminal with a local profile | Your terminal host on the selected machine |
-| [Headless runtime](#quick-start) | A planned one-shot run with explicit policy and credentials | The chosen driver and process runner |
-| [`runtime.agent`](#agent-runs) | An event stream and settled result | An agent engine supported by the driver |
-| [Harness Hooks](https://github.com/stateforge-labs/harness-kit/blob/main/packages/hooks/README.md) | Event decoding and middleware | The hook client or hook server |
+Start with [one client per harness](#one-api-for-all-harnesses). It binds discovery, interactive commands, headless runs, agent streams, tool names and credentials to a single provider choice. A host that only needs initial arguments can still use [`interactiveArgv`](#interactive-terminal-sessions). [Harness Hooks](https://github.com/stateforge-labs/harness-kit/blob/main/packages/hooks/README.md) handles event decoding and middleware.
 
 ## Install
 
@@ -60,6 +55,68 @@ Pass an explicit object to test a module without touching the real environment.
 | `@stateforge-labs/harness-adapters/text` | `unfenced` (strips one code fence around an answer) and `fitBytes` (keeps the newest lines that fit a byte budget) | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/telemetry` | `RESOURCE_ATTRIBUTES_ENV`, `serializeJobAttribute`, `mergeResourceAttributes` and `withJobAttribute`, which add one job attribute to `OTEL_RESOURCE_ATTRIBUTES` in an environment object | experimental |
 
+## One API for all harnesses
+
+Available from 0.12.0. Select a harness once. The same method names and request types work with each registered driver. The [CLI reference](https://github.com/stateforge-labs/harness-kit/blob/main/packages/adapters/docs/cli-reference.md) records the audited versions, command families and interactive-only features.
+
+```ts
+import { createRuntime, type HarnessRequest } from "@stateforge-labs/harness-adapters/runtime"
+
+const runtime = createRuntime()
+try {
+  const request: HarnessRequest = { action: "listSessions", limit: 5 }
+  for (const { id } of runtime.listHarnesses()) {
+    const client = runtime.harness(id)!
+    const result = client.plan(request)
+    if (result.ok) {
+      const { action, scope, format } = result.value
+      console.log(id, action, scope, format)
+    } else {
+      console.log(id, result.failure.kind, result.failure.field)
+    }
+  }
+} finally {
+  await runtime.close()
+}
+```
+
+- `runtime.listHarnesses()` reports driver declarations without probing the host. `runtime.harness(id)` accepts registered aliases too, including `agy` for `antigravity`. An unknown word returns `null`.
+- Inspect `client.descriptor.operations` for the allowed options, output format and scope of each action. `client.supports(action)` checks an action, while `client.plan(request)` also checks its options. Use `client.available({ timeoutMs: 2000 })` to probe the runtime machine. For remote execution resolve and check the binary on the destination.
+- A successful plan contains immutable `argv`, beginning with the bare executable name. Pass the array to a trusted process host with shell interpretation disabled. `client.execute(request, submit)` calls your asynchronous `submit(command)` at most once and wraps the returned value in a `Result`. The host owns execution, isolation, timeouts and output filtering. Catching a rejected submission gives `submission-unknown`. Check the destination before retrying.
+- `client.headless(options)`, `client.agent(options)`, `client.credentialFrom(spec)`, `client.inspectCredentials()`, `client.policyNotice(mode)` and `client.promptLimit(engine)` use the same driver and policy as the runtime methods below. Check `client.capabilities` for engine-specific support. Interactive support alone says nothing about availability of an agent engine.
+- `client.tool(nativeName, input?)` labels observed events with `run_command`, `read_file`, `search_files`, `list_files`, `edit_file`, `write_file`, `apply_patch`, `web_search`, `web_fetch` or `spawn_agent`. It preserves the native name, the established class and a target when available. An unknown or ambiguous name yields `name: null`. Classification grants no permissions.
+
+| Action | Claude Code | Codex | OpenCode | Antigravity |
+| --- | --- | --- | --- | --- |
+| `start`, `resume` | terminal | terminal | terminal | terminal |
+| `fork` | terminal | terminal | terminal | — |
+| `help`, `version` | text | text | text | text |
+| `listSessions` | active, JSON | — | saved, JSON | saved, text |
+| `listModels` | — | bundled, JSON | configured, text | account, text |
+| `listAgents` | — | — | text | text |
+| `listMcpServers` | text | JSON | text | text |
+| `listPlugins` | JSON | JSON | — | JSON |
+| `listProviders` | — | — | text | — |
+| `listFeatures` | — | text | — | — |
+| `authStatus` | JSON | text | — | — |
+| `usage` | — | — | history, text | quota, JSON |
+| `serverStatus`, `remoteStatus` | — | — | — | text |
+
+An em dash means the command planner returns `unsupported`. For example, Codex has an interactive session picker and an app-server protocol. Neither is a CLI history listing. Its bundled model catalog does not prove account access. The list output is native to the installed CLI. Output can include local paths, account details or configuration. Some commands contact services or start configured integrations. Review the action before submitting and keep raw output and prompts out of logs.
+
+`start` accepts an optional `task` and `model`. For `resume` and `fork` also provide `session: { id: "…" }` or explicitly request `session: "latest"`. CLI acceptance of an ID does not prove that the session exists. Verify the actual session before sending further work. A task stays a single literal argument and can be visible to local process inspection.
+
+| Additional option | Where it applies |
+| --- | --- |
+| `agent` | Claude Code, OpenCode, Antigravity |
+| `effort` | Claude Code, Codex, Antigravity. See `descriptor.efforts`. The selected model can impose a narrower range. |
+| `mode: "plan"` | Claude Code and Antigravity |
+| `profile` | Codex local profile name using letters, digits, underscores and interior hyphens |
+| `project` | Antigravity project name or ID |
+| `limit` | Positive integer for OpenCode and Antigravity `listSessions` |
+
+Malformed requests return `invalid`, unavailable actions or options return `unsupported` and a closed runtime returns `closed`. These failures do not call the host. The interactive planner exposes no arbitrary flags, shell commands, login changes or permission bypass.
+
 ## Interactive terminal sessions
 
 Available from 0.11.0. The package exports the executable map and argument builder from its root. The following example prepares four commands without starting a process.
@@ -80,13 +137,13 @@ for (const id of Object.keys(HARNESS_BINARY)) {
 | `antigravity` | `agy` | `[]` | `["--prompt-interactive=" + task]` |
 | `opencode` | `opencode` | `[]` | `["--prompt=" + task]` |
 
-The helper returns a fresh array beginning with the executable name. Omit `task` for the idle form. Unknown IDs, blank tasks and NUL bytes raise `TypeError`. Codex needs a CLI version that accepts `--no-daemon` for local process ownership.
+The helper returns a fresh array beginning with the executable name. Omit `task` for the idle form. Unknown IDs, blank tasks, NUL bytes and standalone Claude subcommands raise `TypeError`. Use a full sentence for a task such as “Review the agents” because Claude can interpret a lone `agents` as a subcommand even after `--`. Codex needs a CLI version that accepts `--no-daemon` for local process ownership.
 
 1. On the destination, resolve the executable using the intended user's trusted `PATH`. Use the profile and working directory on that same machine. Stop if the executable or a required flag is unavailable.
 2. Pass the resolved executable and remaining arguments separately to the terminal host. Keep shell interpolation disabled. The helper never installs binaries, starts processes, reads credentials or imports a vendor SDK.
 3. Keep the host's terminal address. Check the process and any sign-in or workspace prompts before treating the agent as available. If a launch times out, locate the original terminal before retrying.
 
-An initial task can start a paid turn and appear in process listings or terminal history. Use an authorized task with no credentials or private data. Herdr MCP wraps this API in `herdr_terminal_run`. Its `launch-agents` skill handles destination selection and readiness. Conversation mail uses [Herdr SDK Core](https://github.com/stateforge-labs/herdr-sdk/blob/main/docs/api/core.md#agent-addressing-and-mailboxes).
+An initial task can start a paid turn and appear in process listings or terminal history. Use an authorized task with no credentials or private data. The terminal host owns process supervision, readiness and conversation addressing.
 
 ## Credentials and policy
 

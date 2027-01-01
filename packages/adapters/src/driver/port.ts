@@ -1,5 +1,7 @@
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
 import type { z } from "zod";
+import type { ToolFacts } from "../core/harness-facts.ts";
+import type { CommandProfile } from "../core/commands.ts";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
@@ -116,6 +118,8 @@ export interface DriverFacts<I extends string = HarnessId> {
 }
 
 export interface HarnessDriver<I extends string = HarnessId> extends DriverFacts<I> {
+  readonly commands?: CommandProfile;
+  readonly toolFacts?: ToolFacts;
   readonly credentials: CredentialFacet<I>;
   readonly run: RunFacet<I>;
   planNotes?(input: PlanNotesInput): readonly string[];

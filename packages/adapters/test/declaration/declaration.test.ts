@@ -52,7 +52,7 @@ const OPENCODE = {
 
 const ANTIGRAVITY = {
   version: 1,
-  harness: { word: "antigravity", also: [], program: "1.6.5" },
+  harness: { word: "antigravity", also: ["agy"], program: "1.6.5" },
   options: { effort: ["low", "medium", "high", "xhigh"], max_turns: true, output_schema: true, resume: true, max_budget: false },
   harness_options: {
     $schema: "https://json-schema.org/draft/2020-12/schema",

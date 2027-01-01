@@ -155,13 +155,16 @@ export { type SessionId } from "../core/session.ts";
 export { CredentialReason, CredentialUnsupportedReason, RUN_FAILURE_KINDS, UnavailableReason, type RunFailure, } from "../core/failure.ts";
 export { SpawnPurpose, type Cost, type CliPlan, type CommonOptions, type CwdSpec, type Effort, type HeadlessOptions, type LibraryEvent, type Limits, type Plan, type RunEvent, type RunOutput, type RunRequest, type SdkPlan, type TokenUsage, type ToolCall, type ToolOutcome, } from "../core/run.ts";
 export type { HeadlessHandle } from "../driver/handle.ts";
-export type { Runtime } from "../driver/create-runtime.ts";
+export type { Runtime, Availability, ProbeIo } from "../driver/create-runtime.ts";
+export type { CommonToolName } from "../core/harness-facts.ts";
+export type { HarnessClient, HarnessDescriptor, HarnessTool } from "../driver/client.ts";
+export type { CommandProfile, HarnessAction, HarnessCommand, HarnessCommandFailure, HarnessOperation, HarnessOption, HarnessRequest, InteractiveOptions, InteractiveRequest, QueryAction, SessionSelector, } from "../core/commands.ts";
 export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "../agent/index.ts";
 export type { Agent, AgentBinary, AgentCredential, AgentDirs, AgentEnd, AgentEngineImpl, AgentEngineRun, AgentEvent, AgentOptions, AgentOutput, AgentResume, AgentRun, AgentRunInput, AgentStart, ClosedEnv, HookTarget, StoreEntry, StoreKey, TranscriptStore, TurnUsage, } from "../agent/index.ts";
 export type { ClaudeHarnessOptions } from "../claude/harness-options.ts";
 export type { JsonObject, JsonValue } from "../core/json.ts";
 export * from "./experimental.ts";
-/** Creates a runtime over the three built-in harnesses. */
+/** Creates a runtime over the built-in harnesses. */
 export declare function createRuntime(config?: RuntimeConfig & {
     readonly drivers?: undefined;
 }): Runtime<HarnessId>;
@@ -178,6 +181,7 @@ import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection } from "../core/inspect.ts";
 import type { HeadlessOptions } from "../core/run.ts";
 import type { Result } from "../core/result.ts";
+import { type HarnessClient, type HarnessDescriptor } from "./client.ts";
 import { AvailabilityReason } from "./constants.ts";
 import { type RuntimeContext } from "./context.ts";
 import { type HeadlessHandle } from "./handle.ts";
@@ -200,6 +204,9 @@ export interface Availability {
 }
 /** A runtime over a set of harness drivers: headless runs, credentials, probes and cleanup. */
 export interface Runtime<H extends string = HarnessId> extends AsyncDisposable {
+    harness<I extends H>(id: I): HarnessClient<I> | null;
+    harness(word: string): HarnessClient<H> | null;
+    listHarnesses(): readonly HarnessDescriptor<H>[];
     driver<I extends H>(id: I): HarnessDriver<I>;
     driver(id: string): HarnessDriver | null;
     available(order: readonly H[], io: ProbeIo): Promise<readonly Availability[]>;
@@ -221,6 +228,8 @@ export declare function buildRuntime<H extends string>(drivers: Drivers<H>, conf
 // driver/port.d.ts
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
 import type { z } from "zod";
+import type { ToolFacts } from "../core/harness-facts.ts";
+import type { CommandProfile } from "../core/commands.ts";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
@@ -312,6 +321,8 @@ export interface DriverFacts<I extends string = HarnessId> {
     readonly agentFacts?: AgentFacts;
 }
 export interface HarnessDriver<I extends string = HarnessId> extends DriverFacts<I> {
+    readonly commands?: CommandProfile;
+    readonly toolFacts?: ToolFacts;
     readonly credentials: CredentialFacet<I>;
     readonly run: RunFacet<I>;
     planNotes?(input: PlanNotesInput): readonly string[];
@@ -1062,6 +1073,7 @@ import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection } from "../core/inspect.ts";
 import type { HeadlessOptions } from "../core/run.ts";
 import type { Result } from "../core/result.ts";
+import { type HarnessClient, type HarnessDescriptor } from "./client.ts";
 import { AvailabilityReason } from "./constants.ts";
 import { type RuntimeContext } from "./context.ts";
 import { type HeadlessHandle } from "./handle.ts";
@@ -1084,6 +1096,9 @@ export interface Availability {
 }
 /** A runtime over a set of harness drivers: headless runs, credentials, probes and cleanup. */
 export interface Runtime<H extends string = HarnessId> extends AsyncDisposable {
+    harness<I extends H>(id: I): HarnessClient<I> | null;
+    harness(word: string): HarnessClient<H> | null;
+    listHarnesses(): readonly HarnessDescriptor<H>[];
     driver<I extends H>(id: I): HarnessDriver<I>;
     driver(id: string): HarnessDriver | null;
     available(order: readonly H[], io: ProbeIo): Promise<readonly Availability[]>;
@@ -1101,6 +1116,157 @@ export interface Runtime<H extends string = HarnessId> extends AsyncDisposable {
 }
 export declare function contextOf<H extends string>(config: RuntimeConfig<H>): RuntimeContext;
 export declare function buildRuntime<H extends string>(drivers: Drivers<H>, config: RuntimeConfig<H>): Runtime<H>;
+
+// core/harness-facts.d.ts
+import { ToolClass, type LocatorKey } from "../constants.ts";
+import type { Row } from "./rows.ts";
+/** What the neutral helpers need to know about one harness: its program and its transcripts. */
+export interface TranscriptFacts {
+    readonly binary: string;
+    readonly locatorKey: LocatorKey;
+    readonly takesCompactGuidance: boolean;
+    ownsPath(path: string): boolean;
+    sessionIdOfPath(path: string): string | null;
+}
+declare const COMMON_CLASSES: {
+    readonly run_command: "shell";
+    readonly read_file: "read";
+    readonly search_files: "read";
+    readonly list_files: "read";
+    readonly edit_file: "edit";
+    readonly write_file: "edit";
+    readonly apply_patch: "edit";
+    readonly web_search: "web";
+    readonly web_fetch: "web";
+    readonly spawn_agent: "agent";
+};
+export type CommonToolName = keyof typeof COMMON_CLASSES;
+/** How the neutral tool helpers read a tool of one harness. */
+export interface ToolFacts {
+    nameOf(name: string): CommonToolName | null;
+    classOf(name: string): ToolClass;
+    targetOf(input: Row): string | null;
+}
+/** Resolve exact native names, preserving any explicit class from the original classifier. */
+export declare function toolNames(entries: readonly [native: string, common: CommonToolName | null, kind?: ToolClass][]): Pick<ToolFacts, "nameOf" | "classOf">;
+/** The lines of a harness's terminal screen that are chrome and not content. */
+export interface TuiChrome {
+    readonly boxOnly: RegExp;
+    readonly lines: readonly RegExp[];
+}
+export {};
+
+// driver/client.d.ts
+import type { Agent, AgentOptions } from "../agent/types.ts";
+import type { Capabilities, Engine } from "../core/capability.ts";
+import { type HarnessAction, type HarnessCommand, type HarnessCommandFailure, type HarnessOperation, type HarnessRequest } from "../core/commands.ts";
+import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
+import { ToolClass } from "../constants.ts";
+import type { CommonToolName } from "../core/harness-facts.ts";
+import type { RunFailure } from "../core/failure.ts";
+import type { CredentialInspection } from "../core/inspect.ts";
+import { type Result } from "../core/result.ts";
+import type { HeadlessOptions } from "../core/run.ts";
+import type { Availability, ProbeIo, Runtime } from "./create-runtime.ts";
+import type { HeadlessHandle } from "./handle.ts";
+import type { HarnessDriver } from "./port.ts";
+export interface HarnessDescriptor<I extends string = string> {
+    readonly id: I;
+    readonly binary: string;
+    readonly aliases: readonly string[];
+    readonly engines: readonly Engine[];
+    readonly agent: boolean;
+    readonly credentials: readonly string[];
+    readonly efforts: readonly string[];
+    readonly operations: readonly HarnessOperation[];
+}
+export interface HarnessTool {
+    readonly nativeName: string;
+    readonly name: CommonToolName | null;
+    readonly toolClass: ToolClass;
+    readonly target: string | null;
+}
+export interface HarnessClient<I extends string = string> {
+    readonly id: I;
+    readonly descriptor: HarnessDescriptor<I>;
+    readonly capabilities: Capabilities;
+    tool(nativeName: string, input?: Readonly<Record<string, unknown>>): HarnessTool;
+    supports(action: HarnessAction): boolean;
+    plan(request: HarnessRequest): Result<HarnessCommand<I>, HarnessCommandFailure>;
+    execute<T>(request: HarnessRequest, submit: (command: HarnessCommand<I>) => Promise<T>): Promise<Result<T, HarnessCommandFailure>>;
+    available(io: ProbeIo): Promise<Availability>;
+    headless(options: HeadlessOptions<I>): HeadlessHandle<I>;
+    agent(options: AgentOptions): Result<Agent, RunFailure>;
+    inspectCredentials(): Promise<Result<CredentialInspection, RunFailure>>;
+    credentialFrom(spec: CredentialSpec): Result<CredentialOf<I>, RunFailure>;
+    policyNotice(mode: string): PolicyNotice | null;
+    promptLimit(engine?: Engine): number | null;
+}
+export declare function bindHarness<H extends string>(runtime: Runtime<H>, driver: HarnessDriver<H>, injected: boolean, closed: () => boolean): HarnessClient<H>;
+
+// core/commands.d.ts
+import { type Result } from "./result.ts";
+export type SessionSelector = "latest" | {
+    readonly id: string;
+};
+export type InteractiveOptions = {
+    readonly task?: string;
+    readonly model?: string;
+    readonly effort?: string;
+    readonly agent?: string;
+    readonly profile?: string;
+    readonly project?: string;
+    readonly mode?: "plan";
+};
+export type InteractiveRequest = InteractiveOptions & ({
+    readonly action: "start";
+} | {
+    readonly action: "resume" | "fork";
+    readonly session: SessionSelector;
+});
+export type QueryAction = "version" | "help" | "listModels" | "listAgents" | "listSessions" | "listMcpServers" | "listPlugins" | "listProviders" | "listFeatures" | "authStatus" | "usage" | "serverStatus" | "remoteStatus";
+export type HarnessRequest = InteractiveRequest | {
+    readonly action: "listSessions";
+    readonly limit?: number;
+} | {
+    readonly action: Exclude<QueryAction, "listSessions">;
+};
+export type HarnessAction = HarnessRequest["action"];
+export type HarnessOption = keyof InteractiveOptions | "session" | "limit";
+export type HarnessCommandFailure = {
+    readonly kind: "invalid" | "unsupported" | "closed" | "submission-unknown";
+    readonly field?: HarnessOption | "action" | "request";
+};
+export interface HarnessOperation {
+    readonly action: HarnessAction;
+    readonly format: "terminal" | "json" | "text";
+    readonly scope: "interactive" | "local" | "saved" | "active" | "bundled" | "configured" | "account" | "quota" | "history";
+    readonly options: readonly HarnessOption[];
+}
+export interface HarnessCommand<I extends string = string> extends HarnessOperation {
+    readonly id: I;
+    readonly argv: readonly [string, ...string[]];
+}
+type Query = {
+    readonly args: readonly string[];
+    readonly format: "json" | "text";
+    readonly scope: Exclude<HarnessOperation["scope"], "interactive">;
+    readonly limitFlag?: string;
+};
+export interface CommandProfile {
+    readonly options: readonly (keyof InteractiveOptions)[];
+    readonly efforts: readonly string[];
+    readonly resume: boolean;
+    readonly fork: boolean;
+    readonly queries: Readonly<Partial<Record<QueryAction, Query>>>;
+    readonly accepts?: Partial<Record<keyof InteractiveOptions, (value: string) => boolean>>;
+    readonly interactive: (request: InteractiveRequest) => readonly string[];
+}
+export declare function commandProfile(profile: CommandProfile): CommandProfile;
+export declare function query(args: readonly string[], format: Query["format"], scope: Query["scope"], limitFlag?: string): Query;
+export declare function operationsOf(profile?: CommandProfile): readonly HarnessOperation[];
+export declare function planCommand<I extends string>(id: I, binary: string, profile: CommandProfile | undefined, input: HarnessRequest, operations?: readonly HarnessOperation[]): Result<HarnessCommand<I>, HarnessCommandFailure>;
+export {};
 
 // agent/index.d.ts
 export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "./constants.ts";
@@ -1148,6 +1314,8 @@ export type { Profile } from "../core/profile.ts";
 // driver/port.d.ts
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
 import type { z } from "zod";
+import type { ToolFacts } from "../core/harness-facts.ts";
+import type { CommandProfile } from "../core/commands.ts";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
@@ -1239,6 +1407,8 @@ export interface DriverFacts<I extends string = HarnessId> {
     readonly agentFacts?: AgentFacts;
 }
 export interface HarnessDriver<I extends string = HarnessId> extends DriverFacts<I> {
+    readonly commands?: CommandProfile;
+    readonly toolFacts?: ToolFacts;
     readonly credentials: CredentialFacet<I>;
     readonly run: RunFacet<I>;
     planNotes?(input: PlanNotesInput): readonly string[];
@@ -1299,6 +1469,7 @@ import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection } from "../core/inspect.ts";
 import type { HeadlessOptions } from "../core/run.ts";
 import type { Result } from "../core/result.ts";
+import { type HarnessClient, type HarnessDescriptor } from "./client.ts";
 import { AvailabilityReason } from "./constants.ts";
 import { type RuntimeContext } from "./context.ts";
 import { type HeadlessHandle } from "./handle.ts";
@@ -1321,6 +1492,9 @@ export interface Availability {
 }
 /** A runtime over a set of harness drivers: headless runs, credentials, probes and cleanup. */
 export interface Runtime<H extends string = HarnessId> extends AsyncDisposable {
+    harness<I extends H>(id: I): HarnessClient<I> | null;
+    harness(word: string): HarnessClient<H> | null;
+    listHarnesses(): readonly HarnessDescriptor<H>[];
     driver<I extends H>(id: I): HarnessDriver<I>;
     driver(id: string): HarnessDriver | null;
     available(order: readonly H[], io: ProbeIo): Promise<readonly Availability[]>;
@@ -1386,6 +1560,8 @@ export declare function cliEngine<I extends string>(parts: CliEngineParts<I>): C
 // driver/port.d.ts
 import type { HarnessId } from "@stateforge-labs/harness-hooks";
 import type { z } from "zod";
+import type { ToolFacts } from "../core/harness-facts.ts";
+import type { CommandProfile } from "../core/commands.ts";
 import type { Capabilities, Engine, Support } from "../core/capability.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import type { CredentialPlan, CredentialPlanInput } from "../core/credential-plan.ts";
@@ -1477,6 +1653,8 @@ export interface DriverFacts<I extends string = HarnessId> {
     readonly agentFacts?: AgentFacts;
 }
 export interface HarnessDriver<I extends string = HarnessId> extends DriverFacts<I> {
+    readonly commands?: CommandProfile;
+    readonly toolFacts?: ToolFacts;
     readonly credentials: CredentialFacet<I>;
     readonly run: RunFacet<I>;
     planNotes?(input: PlanNotesInput): readonly string[];

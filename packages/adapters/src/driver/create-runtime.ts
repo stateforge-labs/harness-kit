@@ -7,6 +7,8 @@ import type { RunFailure } from "../core/failure.ts";
 import type { CredentialInspection } from "../core/inspect.ts";
 import type { HeadlessOptions } from "../core/run.ts";
 import type { Result } from "../core/result.ts";
+import { bindHarness, type HarnessClient, type HarnessDescriptor } from "./client.ts";
+import { driverKeyOf } from "./words.ts";
 import { AvailabilityReason } from "./constants.ts";
 import { newState, type RuntimeContext } from "./context.ts";
 import { captureThrow } from "./execute.ts";
@@ -33,6 +35,9 @@ export interface Availability {
 
 /** A runtime over a set of harness drivers: headless runs, credentials, probes and cleanup. */
 export interface Runtime<H extends string = HarnessId> extends AsyncDisposable {
+  harness<I extends H>(id: I): HarnessClient<I> | null;
+  harness(word: string): HarnessClient<H> | null;
+  listHarnesses(): readonly HarnessDescriptor<H>[];
   driver<I extends H>(id: I): HarnessDriver<I>;
   driver(id: string): HarnessDriver | null;
   available(order: readonly H[], io: ProbeIo): Promise<readonly Availability[]>;
@@ -71,7 +76,23 @@ export function contextOf<H extends string>(config: RuntimeConfig<H>): RuntimeCo
 export function buildRuntime<H extends string>(drivers: Drivers<H>, config: RuntimeConfig<H>): Runtime<H> {
   const ctx = contextOf(config);
   const close = makeClose(ctx);
+  const clients = new Map<H, HarnessClient<H>>();
+  function harness(word: string): HarnessClient<H> | null {
+    if (typeof word !== "string") return null;
+    const id = driverKeyOf(drivers, word) as H | null;
+    if (id === null) return null;
+    const known = clients.get(id);
+    if (known) return known;
+    const driver = lookupDriver(drivers, id);
+    if (!driver || driver.id !== id) return null;
+    const injected = config.agentEngines !== undefined && Object.hasOwn(config.agentEngines, id) && config.agentEngines[id] !== undefined;
+    const client = bindHarness(runtime as unknown as Runtime<H>, driver, injected, () => ctx.state.closed);
+    clients.set(id, client);
+    return client;
+  }
   const runtime = {
+    harness,
+    listHarnesses: () => Object.keys(drivers).flatMap(id => harness(id)?.descriptor ?? []),
     driver: (id: string) => lookupDriver(drivers, id),
     available: (order: readonly H[], io: ProbeIo) => available(ctx, drivers, order, io),
     headless: <I extends H>(id: I, options: HeadlessOptions<I>): HeadlessHandle<I> => makeHandle<I>(ctx, lookupDriver(drivers, id) as HarnessDriver<I> | null, id, options),

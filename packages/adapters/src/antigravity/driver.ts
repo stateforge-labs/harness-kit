@@ -1,3 +1,5 @@
+import { ANTIGRAVITY_TOOLS } from "./tools.ts";
+import { ANTIGRAVITY_COMMANDS } from "./commands.ts";
 import { Engine } from "../core/capability.ts";
 import { CredentialMode } from "../core/credential-plan.ts";
 import { deepFreeze } from "../core/profile.ts";
@@ -13,6 +15,8 @@ import { antigravityPolicyNotice } from "./policy.ts";
 export const ANTIGRAVITY_DRIVER: HarnessDriver<"antigravity"> = Object.freeze({
   ...ANTIGRAVITY_FACTS,
   ...deepFreeze({
+    toolFacts: ANTIGRAVITY_TOOLS,
+    commands: ANTIGRAVITY_COMMANDS,
     credentials: {
       modes: [CredentialMode.ApiKey, CredentialMode.LoginStore, CredentialMode.Cloud],
       variables: ANTIGRAVITY_CREDENTIAL_VARS,

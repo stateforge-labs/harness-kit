@@ -1,3 +1,5 @@
+import { OPENCODE_TOOLS } from "./tools.ts";
+import { OPENCODE_COMMANDS } from "./commands.ts";
 import { Engine } from "../core/capability.ts";
 import { CredentialMode } from "../core/credential-plan.ts";
 import { deepFreeze } from "../core/profile.ts";
@@ -12,6 +14,8 @@ import { opencodePlanNotes } from "./plan-notes.ts";
 export const OPENCODE_DRIVER: HarnessDriver<"opencode"> = Object.freeze({
   ...OPENCODE_FACTS,
   ...deepFreeze({
+    toolFacts: OPENCODE_TOOLS,
+    commands: OPENCODE_COMMANDS,
     credentials: {
       modes: [CredentialMode.ApiKey, CredentialMode.LoginStore],
       variables: OPENCODE_CREDENTIAL_VARS,

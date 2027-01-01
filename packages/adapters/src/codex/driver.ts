@@ -1,3 +1,5 @@
+import { CODEX_TOOLS } from "./tools.ts";
+import { CODEX_COMMANDS } from "./commands.ts";
 import { Harness } from "@stateforge-labs/harness-hooks";
 import { HOOK_SUPPORT_UNKNOWN } from "../agent/constants.ts";
 import { Engine } from "../core/capability.ts";
@@ -14,6 +16,8 @@ export const CODEX_DRIVER: HarnessDriver<"codex"> = deepFreeze({
   id: Harness.Codex,
   profile: CODEX_PROFILE,
   capabilities: CODEX_CAPABILITIES,
+  toolFacts: CODEX_TOOLS,
+  commands: CODEX_COMMANDS,
   credentials: {
     modes: [CredentialMode.ApiKey, CredentialMode.LoginStore],
     variables: CODEX_CREDENTIAL_VARS,

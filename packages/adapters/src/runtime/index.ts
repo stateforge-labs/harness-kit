@@ -70,7 +70,13 @@ export {
   type ToolOutcome,
 } from "../core/run.ts";
 export type { HeadlessHandle } from "../driver/handle.ts";
-export type { Runtime } from "../driver/create-runtime.ts";
+export type { Runtime, Availability, ProbeIo } from "../driver/create-runtime.ts";
+export type { CommonToolName } from "../core/harness-facts.ts";
+export type { HarnessClient, HarnessDescriptor, HarnessTool } from "../driver/client.ts";
+export type {
+  CommandProfile, HarnessAction, HarnessCommand, HarnessCommandFailure, HarnessOperation, HarnessOption,
+  HarnessRequest, InteractiveOptions, InteractiveRequest, QueryAction, SessionSelector,
+} from "../core/commands.ts";
 export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "../agent/index.ts";
 export type {
   Agent,
@@ -128,7 +134,7 @@ function runtimeOver(config: RuntimeConfig | undefined): Runtime<HarnessId> {
   return shared === null ? buildRuntime(drivers, config ?? {}) : refusedRuntime<HarnessId>(sharedWordFailure(shared));
 }
 
-/** Creates a runtime over the three built-in harnesses. */
+/** Creates a runtime over the built-in harnesses. */
 export function createRuntime(config?: RuntimeConfig & { readonly drivers?: undefined }): Runtime<HarnessId>;
 export function createRuntime<H extends string>(config: RuntimeConfig<H> & { readonly drivers: Drivers<H> }): Runtime<H>;
 export function createRuntime(config?: RuntimeConfig): Runtime<HarnessId> {
