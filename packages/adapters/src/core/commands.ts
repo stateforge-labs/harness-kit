@@ -53,7 +53,7 @@ export interface CommandProfile {
   readonly efforts: readonly string[];
   readonly resume: boolean;
   readonly fork: boolean;
-  readonly inventory?: Readonly<Partial<Record<InventoryAction, (stdout: string) => readonly string[] | null>>>;
+  readonly inventory?: Readonly<Partial<Record<InventoryAction, (stdout: string, requestedLimit?: number) => readonly string[] | null>>>;
   readonly queries: Readonly<Partial<Record<QueryAction, Query>>>;
   readonly accepts?: Partial<Record<keyof InteractiveOptions, (value: string) => boolean>>;
   readonly interactive: (request: InteractiveRequest) => readonly string[];

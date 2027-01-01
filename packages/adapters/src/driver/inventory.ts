@@ -58,8 +58,8 @@ export async function queryInventory<I extends string>(
   const project = profile?.inventory?.[action];
   if (!project) return fail({ kind: "unsupported", field: "action" });
   const end = offset + limit;
-  const limited = action === "listSessions" && profile.queries[action]?.limitFlag;
-  const command = plan(limited ? { action: "listSessions", limit: end + 1 } : { action });
+  const requestedLimit = action === "listSessions" && profile.queries[action]?.limitFlag ? end + 1 : undefined;
+  const command = plan(requestedLimit === undefined ? { action } : { action: "listSessions", limit: requestedLimit });
   if (!command.ok) return command;
   const result = await settle(() => capture(command.value));
   if (!result.ok) return fail({ kind: "submission-unknown" });
@@ -68,7 +68,7 @@ export async function queryInventory<I extends string>(
     if (timedOut) return fail({ kind: "timed-out" });
     if (signal || code !== 0) return fail({ kind: "command-failed" });
     if (truncated || Buffer.byteLength(stdout, "utf8") > MAX_BYTES) return fail({ kind: "truncated" });
-    const ids = project(stdout);
+    const ids = project(stdout, requestedLimit);
     if (!safeIds(ids)) return fail({ kind: "unrecognized-output" });
     const { id, scope } = command.value;
     return ok({ id, action, scope, ids: ids.slice(offset, end), nextOffset: ids.length > end ? end : null });
