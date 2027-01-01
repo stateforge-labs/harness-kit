@@ -1,11 +1,13 @@
 import { commandProfile, query } from "../core/commands.ts";
 import { AntigravityCli as cli } from "./constants.ts";
+import { listAgents, listModels, listSessions } from "./inventory.ts";
 
 export const ANTIGRAVITY_COMMANDS = commandProfile({
   options: ["task", "model", "effort", "agent", "project", "mode"],
   efforts: ["none", "low", "medium", "high", "xhigh", "max"],
   resume: true,
   fork: false,
+  inventory: { listModels, listSessions, listAgents },
   queries: {
     version: query([cli.Version], "text", "local"),
     help: query(["--help"], "text", "local"),

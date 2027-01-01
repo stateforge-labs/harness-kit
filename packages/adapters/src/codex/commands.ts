@@ -1,5 +1,6 @@
 import { commandProfile, query } from "../core/commands.ts";
 import { CodexCli as cli } from "./constants.ts";
+import { listModels } from "./inventory.ts";
 
 export const CODEX_COMMANDS = commandProfile({
   options: ["task", "model", "effort", "profile"],
@@ -7,6 +8,7 @@ export const CODEX_COMMANDS = commandProfile({
   efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
   resume: true,
   fork: true,
+  inventory: { listModels },
   queries: {
     version: query([cli.Version], "text", "local"),
     help: query(["--help"], "text", "local"),

@@ -25,6 +25,7 @@ and the project uses [Semantic Versioning](https://semver.org).
 ### `@stateforge-labs/harness-adapters`
 
 - Added `runtime.listHarnesses()` and `runtime.harness(id)` to discover operations, plan and submit interactive and query commands, classify tool names and use existing engine and credential APIs through one bound client.
+- Added `client.query` for bounded model, session and agent IDs. Keep titles, prompts, configuration and native instructions out of the returned pages.
 - Shared the argument builder with `interactiveArgv` and documented CLI coverage, session selectors and result scopes across the four drivers.
 
 ## harness-hooks 0.7.0 - 2027-01-01

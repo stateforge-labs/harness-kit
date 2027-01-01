@@ -11,6 +11,7 @@ import { ok, fail, type Result } from "../core/result.ts";
 import type { HeadlessOptions } from "../core/run.ts";
 import type { Availability, ProbeIo, Runtime } from "./create-runtime.ts";
 import { captureThrow, settle } from "./execute.ts";
+import { queryInventory, type HarnessCapture, type HarnessPage, type HarnessQuery, type HarnessQueryFailure } from "./inventory.ts";
 import type { HeadlessHandle } from "./handle.ts";
 import type { HarnessDriver } from "./port.ts";
 
@@ -39,6 +40,7 @@ export interface HarnessClient<I extends string = string> {
   tool(nativeName: string, input?: Readonly<Record<string, unknown>>): HarnessTool;
   supports(action: HarnessAction): boolean;
   plan(request: HarnessRequest): Result<HarnessCommand<I>, HarnessCommandFailure>;
+  query(request: HarnessQuery, capture: (command: HarnessCommand<I>) => Promise<HarnessCapture>): Promise<Result<HarnessPage<I>, HarnessQueryFailure>>;
   execute<T>(request: HarnessRequest, submit: (command: HarnessCommand<I>) => Promise<T>): Promise<Result<T, HarnessCommandFailure>>;
   available(io: ProbeIo): Promise<Availability>;
   headless(options: HeadlessOptions<I>): HeadlessHandle<I>;
@@ -82,6 +84,7 @@ export function bindHarness<H extends string>(
     }),
     supports: action => descriptor.operations.some(entry => entry.action === action),
     plan,
+    query: (request, capture) => queryInventory(commands, plan, request, capture),
     async execute<T>(request: HarnessRequest, submit: (command: HarnessCommand<H>) => Promise<T>): Promise<Result<T, HarnessCommandFailure>> {
       const planned = plan(request);
       if (!planned.ok) return planned;

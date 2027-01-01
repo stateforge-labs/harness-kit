@@ -1,5 +1,6 @@
 import { commandProfile, query } from "../core/commands.ts";
 import { ClaudeCli as cli } from "./constants.ts";
+import { listSessions } from "./inventory.ts";
 
 const SUBCOMMANDS = new Set([
   "accept-program", "agents", "attach", "auth", "auto-mode", "doctor", "gateway", "help", "import", "install", "kill",
@@ -12,6 +13,7 @@ export const CLAUDE_COMMANDS = commandProfile({
   efforts: ["low", "medium", "high", "xhigh", "max"],
   resume: true,
   fork: true,
+  inventory: { listSessions },
   queries: {
     version: query([cli.Version], "text", "local"),
     help: query(["--help"], "text", "local"),

@@ -98,3 +98,41 @@ test("invalid, unsupported and closed requests never reach a host, uncertain sub
   expect(await client.execute({ action: "start" }, submit)).toEqual({ ok: false, failure: { kind: "closed" } });
   expect(submissions).toBe(2);
 });
+
+test("inventory plans request one extra ID, project before paging and never return native content", async () => {
+  await using runtime = createRuntime({ source: {} });
+  const client = runtime.harness("opencode")!;
+  const request = { action: "listSessions", limit: 1 } as const;
+  const stdout = JSON.stringify(["ses_one", "ses_two"].map(id => ({ id, title: "private", directory: "/home/private" })));
+  const first = await client.query(request, async command => {
+    expect(command.argv.slice(-2)).toEqual(["--max-count", "2"]);
+    return { code: 0, stdout };
+  });
+  expect(first).toEqual({ ok: true, value: { id: "opencode", action: "listSessions", scope: "saved", ids: ["ses_one"], nextOffset: 1 } });
+  const last = await client.query({ ...request, offset: 1 }, async () => ({ code: 0, stdout }));
+  expect(last).toMatchObject({ value: { ids: ["ses_two"], nextOffset: null } });
+  expect(await client.query(request, async () => ({ code: 0, stdout: "" }))).toMatchObject({ value: { ids: [] } });
+  const catalog = await runtime.harness("codex")!.query({ action: "listModels" }, async () => ({
+    code: 0, stdout: JSON.stringify({ models: [{ slug: "test-model", instructions: "secret".repeat(12000) }] }),
+  }));
+  expect(catalog).toEqual({ ok: true, value: { id: "codex", action: "listModels", scope: "bundled", ids: ["test-model"], nextOffset: null } });
+});
+
+test("an unavailable, interrupted or malformed inventory cannot look like an empty result", async () => {
+  await using runtime = createRuntime({ source: {} });
+  const client = runtime.harness("codex")!;
+  const request = { action: "listModels" } as const;
+  let calls = 0;
+  for (const input of [{ ...request, offset: -1 }, { ...request, limit: 101 }, { action: "listSessions" }] as const) {
+    expect((await client.query(input, async () => { calls++; return { code: 0, stdout: "" }; })).ok).toBeFalse();
+  }
+  expect(calls).toBe(0);
+  for (const [output, kind] of [
+    [{ code: 1 }, "command-failed"], [{ signal: "SIGINT" }, "command-failed"], [{ timedOut: true }, "timed-out"],
+    [{ truncated: true }, "truncated"], [{ stdout: "x".repeat(2097153) }, "truncated"],
+    [{ stdout: "private" }, "unrecognized-output"], [{ stdout: '{"models":[{"slug":"a"},{"slug":"a"}]}' }, "unrecognized-output"],
+  ] as const) {
+    const result = await client.query(request, async () => ({ code: 0, stdout: '{"models":[]}', ...output }));
+    expect(result).toEqual({ ok: false, failure: { kind } });
+  }
+});

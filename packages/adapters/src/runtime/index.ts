@@ -72,10 +72,11 @@ export {
 export type { HeadlessHandle } from "../driver/handle.ts";
 export type { Runtime, Availability, ProbeIo } from "../driver/create-runtime.ts";
 export type { CommonToolName } from "../core/harness-facts.ts";
+export type { HarnessCapture, HarnessPage, HarnessQuery, HarnessQueryFailure } from "../driver/inventory.ts";
 export type { HarnessClient, HarnessDescriptor, HarnessTool } from "../driver/client.ts";
 export type {
   CommandProfile, HarnessAction, HarnessCommand, HarnessCommandFailure, HarnessOperation, HarnessOption,
-  HarnessRequest, InteractiveOptions, InteractiveRequest, QueryAction, SessionSelector,
+  HarnessRequest, InventoryAction, InteractiveOptions, InteractiveRequest, QueryAction, SessionSelector,
 } from "../core/commands.ts";
 export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "../agent/index.ts";
 export type {

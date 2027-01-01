@@ -1,11 +1,13 @@
 import { commandProfile, query } from "../core/commands.ts";
 import { OpenCodeCli as cli } from "./constants.ts";
+import { listAgents, listModels, listSessions } from "./inventory.ts";
 
 export const OPENCODE_COMMANDS = commandProfile({
   options: ["task", "model", "agent"],
   efforts: [],
   resume: true,
   fork: true,
+  inventory: { listModels, listSessions, listAgents },
   queries: {
     version: query([cli.Version], "text", "local"),
     help: query([cli.Help], "text", "local"),

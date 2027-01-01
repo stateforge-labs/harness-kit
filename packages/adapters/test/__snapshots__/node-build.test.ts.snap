@@ -157,8 +157,9 @@ export { SpawnPurpose, type Cost, type CliPlan, type CommonOptions, type CwdSpec
 export type { HeadlessHandle } from "../driver/handle.ts";
 export type { Runtime, Availability, ProbeIo } from "../driver/create-runtime.ts";
 export type { CommonToolName } from "../core/harness-facts.ts";
+export type { HarnessCapture, HarnessPage, HarnessQuery, HarnessQueryFailure } from "../driver/inventory.ts";
 export type { HarnessClient, HarnessDescriptor, HarnessTool } from "../driver/client.ts";
-export type { CommandProfile, HarnessAction, HarnessCommand, HarnessCommandFailure, HarnessOperation, HarnessOption, HarnessRequest, InteractiveOptions, InteractiveRequest, QueryAction, SessionSelector, } from "../core/commands.ts";
+export type { CommandProfile, HarnessAction, HarnessCommand, HarnessCommandFailure, HarnessOperation, HarnessOption, HarnessRequest, InventoryAction, InteractiveOptions, InteractiveRequest, QueryAction, SessionSelector, } from "../core/commands.ts";
 export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "../agent/index.ts";
 export type { Agent, AgentBinary, AgentCredential, AgentDirs, AgentEnd, AgentEngineImpl, AgentEngineRun, AgentEvent, AgentOptions, AgentOutput, AgentResume, AgentRun, AgentRunInput, AgentStart, ClosedEnv, HookTarget, StoreEntry, StoreKey, TranscriptStore, TurnUsage, } from "../agent/index.ts";
 export type { ClaudeHarnessOptions } from "../claude/harness-options.ts";
@@ -1156,6 +1157,33 @@ export interface TuiChrome {
 }
 export {};
 
+// driver/inventory.d.ts
+import { type CommandProfile, type HarnessCommand, type HarnessCommandFailure, type HarnessOperation, type HarnessRequest, type InventoryAction } from "../core/commands.ts";
+import { type Result } from "../core/result.ts";
+export interface HarnessQuery {
+    readonly action: InventoryAction;
+    readonly limit?: number;
+    readonly offset?: number;
+}
+export interface HarnessCapture {
+    readonly code: number | null;
+    readonly stdout: string;
+    readonly signal?: number | string | null;
+    readonly timedOut?: boolean;
+    readonly truncated?: boolean;
+}
+export interface HarnessPage<I extends string = string> {
+    readonly id: I;
+    readonly action: InventoryAction;
+    readonly scope: HarnessOperation["scope"];
+    readonly ids: readonly string[];
+    readonly nextOffset: number | null;
+}
+export type HarnessQueryFailure = HarnessCommandFailure | {
+    readonly kind: "command-failed" | "timed-out" | "truncated" | "unrecognized-output";
+};
+export declare function queryInventory<I extends string>(profile: CommandProfile | undefined, plan: (request: HarnessRequest) => Result<HarnessCommand<I>, HarnessCommandFailure>, request: HarnessQuery, capture: (command: HarnessCommand<I>) => Promise<HarnessCapture>): Promise<Result<HarnessPage<I>, HarnessQueryFailure>>;
+
 // driver/client.d.ts
 import type { Agent, AgentOptions } from "../agent/types.ts";
 import type { Capabilities, Engine } from "../core/capability.ts";
@@ -1168,6 +1196,7 @@ import type { CredentialInspection } from "../core/inspect.ts";
 import { type Result } from "../core/result.ts";
 import type { HeadlessOptions } from "../core/run.ts";
 import type { Availability, ProbeIo, Runtime } from "./create-runtime.ts";
+import { type HarnessCapture, type HarnessPage, type HarnessQuery, type HarnessQueryFailure } from "./inventory.ts";
 import type { HeadlessHandle } from "./handle.ts";
 import type { HarnessDriver } from "./port.ts";
 export interface HarnessDescriptor<I extends string = string> {
@@ -1193,6 +1222,7 @@ export interface HarnessClient<I extends string = string> {
     tool(nativeName: string, input?: Readonly<Record<string, unknown>>): HarnessTool;
     supports(action: HarnessAction): boolean;
     plan(request: HarnessRequest): Result<HarnessCommand<I>, HarnessCommandFailure>;
+    query(request: HarnessQuery, capture: (command: HarnessCommand<I>) => Promise<HarnessCapture>): Promise<Result<HarnessPage<I>, HarnessQueryFailure>>;
     execute<T>(request: HarnessRequest, submit: (command: HarnessCommand<I>) => Promise<T>): Promise<Result<T, HarnessCommandFailure>>;
     available(io: ProbeIo): Promise<Availability>;
     headless(options: HeadlessOptions<I>): HeadlessHandle<I>;
@@ -1224,7 +1254,8 @@ export type InteractiveRequest = InteractiveOptions & ({
     readonly action: "resume" | "fork";
     readonly session: SessionSelector;
 });
-export type QueryAction = "version" | "help" | "listModels" | "listAgents" | "listSessions" | "listMcpServers" | "listPlugins" | "listProviders" | "listFeatures" | "authStatus" | "usage" | "serverStatus" | "remoteStatus";
+export type InventoryAction = "listModels" | "listAgents" | "listSessions";
+export type QueryAction = "version" | "help" | InventoryAction | "listMcpServers" | "listPlugins" | "listProviders" | "listFeatures" | "authStatus" | "usage" | "serverStatus" | "remoteStatus";
 export type HarnessRequest = InteractiveRequest | {
     readonly action: "listSessions";
     readonly limit?: number;
@@ -1242,6 +1273,7 @@ export interface HarnessOperation {
     readonly format: "terminal" | "json" | "text";
     readonly scope: "interactive" | "local" | "saved" | "active" | "bundled" | "configured" | "account" | "quota" | "history";
     readonly options: readonly HarnessOption[];
+    readonly identifiers?: true;
 }
 export interface HarnessCommand<I extends string = string> extends HarnessOperation {
     readonly id: I;
@@ -1258,6 +1290,7 @@ export interface CommandProfile {
     readonly efforts: readonly string[];
     readonly resume: boolean;
     readonly fork: boolean;
+    readonly inventory?: Readonly<Partial<Record<InventoryAction, (stdout: string) => readonly string[] | null>>>;
     readonly queries: Readonly<Partial<Record<QueryAction, Query>>>;
     readonly accepts?: Partial<Record<keyof InteractiveOptions, (value: string) => boolean>>;
     readonly interactive: (request: InteractiveRequest) => readonly string[];
@@ -1265,6 +1298,7 @@ export interface CommandProfile {
 export declare function commandProfile(profile: CommandProfile): CommandProfile;
 export declare function query(args: readonly string[], format: Query["format"], scope: Query["scope"], limitFlag?: string): Query;
 export declare function operationsOf(profile?: CommandProfile): readonly HarnessOperation[];
+export declare function dataFields(source: unknown): Record<string, unknown> | null;
 export declare function planCommand<I extends string>(id: I, binary: string, profile: CommandProfile | undefined, input: HarnessRequest, operations?: readonly HarnessOperation[]): Result<HarnessCommand<I>, HarnessCommandFailure>;
 export {};
 

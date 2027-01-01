@@ -15,8 +15,9 @@ export type InteractiveRequest = InteractiveOptions & (
   | { readonly action: "start" }
   | { readonly action: "resume" | "fork"; readonly session: SessionSelector }
 );
+export type InventoryAction = "listModels" | "listAgents" | "listSessions";
 export type QueryAction =
-  | "version" | "help" | "listModels" | "listAgents" | "listSessions"
+  | "version" | "help" | InventoryAction
   | "listMcpServers" | "listPlugins" | "listProviders" | "listFeatures"
   | "authStatus" | "usage" | "serverStatus" | "remoteStatus";
 export type HarnessRequest = InteractiveRequest
@@ -33,6 +34,7 @@ export interface HarnessOperation {
   readonly format: "terminal" | "json" | "text";
   readonly scope: "interactive" | "local" | "saved" | "active" | "bundled" | "configured" | "account" | "quota" | "history";
   readonly options: readonly HarnessOption[];
+  readonly identifiers?: true;
 }
 export interface HarnessCommand<I extends string = string> extends HarnessOperation {
   readonly id: I;
@@ -51,6 +53,7 @@ export interface CommandProfile {
   readonly efforts: readonly string[];
   readonly resume: boolean;
   readonly fork: boolean;
+  readonly inventory?: Readonly<Partial<Record<InventoryAction, (stdout: string) => readonly string[] | null>>>;
   readonly queries: Readonly<Partial<Record<QueryAction, Query>>>;
   readonly accepts?: Partial<Record<keyof InteractiveOptions, (value: string) => boolean>>;
   readonly interactive: (request: InteractiveRequest) => readonly string[];
@@ -71,7 +74,10 @@ export function operationsOf(profile?: CommandProfile): readonly HarnessOperatio
     if (profile[action]) operations.push({ action, format: "terminal", scope: "interactive", options: ["session", ...profile.options] });
   }
   for (const [key, spec] of Object.entries(profile.queries)) {
-    operations.push({ action: key as QueryAction, format: spec.format, scope: spec.scope, options: spec.limitFlag ? ["limit"] : [] });
+    const identifiers = profile.inventory && Object.hasOwn(profile.inventory, key);
+    operations.push({ action: key as QueryAction, format: spec.format, scope: spec.scope, options: spec.limitFlag ? ["limit"] : [],
+      ...(identifiers ? { identifiers: true as const } : {}),
+    });
   }
   return deepFreeze(operations);
 }
@@ -80,7 +86,7 @@ function plain(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 }
 
-function dataFields(source: unknown): Record<string, unknown> | null {
+export function dataFields(source: unknown): Record<string, unknown> | null {
   if (!plain(source)) return null;
   const copy: Record<string, unknown> = Object.create(null);
   for (const key of Reflect.ownKeys(source)) {

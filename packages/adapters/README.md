@@ -82,6 +82,7 @@ try {
 
 - `runtime.listHarnesses()` reports driver declarations without probing the host. `runtime.harness(id)` accepts registered aliases too, including `agy` for `antigravity`. An unknown word returns `null`.
 - Inspect `client.descriptor.operations` for the allowed options, output format and scope of each action. `client.supports(action)` checks an action, while `client.plan(request)` also checks its options. Use `client.available({ timeoutMs: 2000 })` to probe the runtime machine. For remote execution resolve and check the binary on the destination.
+- `client.query({ action, limit, offset }, capture)` returns identifier pages for `listModels`, `listSessions` and `listAgents` when `operation.identifiers` is true. See [identifier pages](#identifier-pages) for the exact capture contract.
 - A successful plan contains immutable `argv`, beginning with the bare executable name. Pass the array to a trusted process host with shell interpretation disabled. `client.execute(request, submit)` calls your asynchronous `submit(command)` at most once and wraps the returned value in a `Result`. The host owns execution, isolation, timeouts and output filtering. Catching a rejected submission gives `submission-unknown`. Check the destination before retrying.
 - `client.headless(options)`, `client.agent(options)`, `client.credentialFrom(spec)`, `client.inspectCredentials()`, `client.policyNotice(mode)` and `client.promptLimit(engine)` use the same driver and policy as the runtime methods below. Check `client.capabilities` for engine-specific support. Interactive support alone says nothing about availability of an agent engine.
 - `client.tool(nativeName, input?)` labels observed events with `run_command`, `read_file`, `search_files`, `list_files`, `edit_file`, `write_file`, `apply_patch`, `web_search`, `web_fetch` or `spawn_agent`. It preserves the native name, the established class and a target when available. An unknown or ambiguous name yields `name: null`. Classification grants no permissions.
@@ -116,6 +117,25 @@ An em dash means the command planner returns `unsupported`. For example, Codex h
 | `limit` | Positive integer for OpenCode and Antigravity `listSessions` |
 
 Malformed requests return `invalid`, unavailable actions or options return `unsupported` and a closed runtime returns `closed`. These failures do not call the host. The interactive planner exposes no arbitrary flags, shell commands, login changes or permission bypass.
+
+### Identifier pages
+
+Use `query` to show available IDs without passing raw CLI output into a model. Pass a capture callback for the host where the CLI is installed. It receives a validated command and must report the process outcome faithfully. The callback can use a local runner or a remote terminal service.
+
+```ts
+import type { HarnessCapture, HarnessClient, HarnessCommand } from "@stateforge-labs/harness-adapters/runtime"
+
+async function models(client: HarnessClient, capture: (command: HarnessCommand) => Promise<HarnessCapture>) {
+  const page = await client.query({ action: "listModels", limit: 10 }, capture)
+  if (!page.ok) return page.failure
+  return { scope: page.value.scope, ids: page.value.ids, nextOffset: page.value.nextOffset }
+}
+```
+
+- Capture `{ code, stdout, signal, timedOut, truncated }` with a host timeout and an output budget of up to 2 MiB. Report loss explicitly. Nonzero exits, signals, timeouts, truncation and unknown shapes return failures. No stderr, titles, paths, prompts, permissions or model instructions are included in a page.
+- Each result contains `id` (harness), `action`, `scope`, `ids` and `nextOffset`. Page size defaults to 20 and accepts 1–100. Pass the returned `nextOffset` as `offset` until `nextOffset` is `null`. A new query reads a fresh inventory. IDs can move between pages when the source changes.
+- Claude uses `sessionId` for resumption. Its background job ID controls a different lifecycle. OpenCode 1.18.30 returns an empty stdout on success when there are no sessions. Antigravity 1.6.7 prints a table. A changed table format requires review. Codex `listModels` returns only the bundled model slugs.
+- Check the local CLI and profile before calling `query`. Commands can read settings or contact a service. The host remains responsible for execution permissions. Raw `plan` and `execute` remain available for the other actions and for explicit native integrations.
 
 ## Interactive terminal sessions
 
