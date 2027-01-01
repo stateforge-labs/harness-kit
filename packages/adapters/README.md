@@ -1,11 +1,13 @@
 # @stateforge-labs/harness-adapters
 
-Harness knowledge that is not a hook, for Claude Code, Codex and OpenCode: transcript and store readers, in-flight and background
-detection, CLI invocation, usage and context windows, tool facts, TUI screen chrome, a headless runtime that runs each harness's CLI and an
-agent facet that runs a harness through its vendor SDK.
-One module per harness. It is built on
-[`@stateforge-labs/harness-hooks`](https://github.com/stateforge-labs/harness-kit/blob/main/packages/hooks/README.md), which holds the hook
-events, the closed value sets and the schemas.
+Use the adapters for interactive terminal arguments, transcript and store readers, process state, usage and context windows, tool facts and TUI screen recognition. The supported harnesses are Claude Code, Codex, Antigravity and OpenCode.
+
+| Choose this API | When you need | Who executes the work |
+| --- | --- | --- |
+| [`interactiveArgv`](#interactive-terminal-sessions) | A prompt in a supervised terminal with a local profile | Your terminal host on the selected machine |
+| [Headless runtime](#quick-start) | A planned one-shot run with explicit policy and credentials | The chosen driver and process runner |
+| [`runtime.agent`](#agent-runs) | An event stream and settled result | An agent engine supported by the driver |
+| [Harness Hooks](https://github.com/stateforge-labs/harness-kit/blob/main/packages/hooks/README.md) | Event decoding and middleware | The hook client or hook server |
 
 ## Install
 
@@ -15,7 +17,7 @@ npm install @stateforge-labs/harness-adapters
 ```
 
 The Claude engine of the agent facet needs `@anthropic-ai/claude-agent-sdk`, an optional peer dependency that this package does not
-install. Add it, at exactly the version the engine is written against, only if you start agent runs:
+install. Add it, at exactly the version the engine is written against, only for Claude Agent SDK runs. Interactive commands do not load either optional peer.
 
 ```sh
 bun add --exact @anthropic-ai/claude-agent-sdk@0.3.358
@@ -41,12 +43,14 @@ Pass an explicit object to test a module without touching the real environment.
 
 | Import | What | Tier |
 | --- | --- | --- |
-| `@stateforge-labs/harness-adapters` | `adapterEnv`, `EnvVar`, `AdapterEnv`, `EnvSource` | 0.x, stable within 0.x |
+| `@stateforge-labs/harness-adapters` | `HARNESS_BINARY`, `harnessBinary`, `interactiveArgv`, environment, transcript, compaction and tool helpers | 0.x, stable within 0.x |
+| `@stateforge-labs/harness-adapters/antigravity` | Antigravity CLI, transcripts, tool calls, usage, options and measurements | 0.x |
+| `@stateforge-labs/harness-adapters/antigravity/store` | `antigravityStorePaths` and `openAntigravityStore`. Loads `node:sqlite` | 0.x |
 | `@stateforge-labs/harness-adapters/claude` | the Claude Code module | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/codex` | the Codex module | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/opencode` | the OpenCode module | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/opencode/agent` | the agent engine for OpenCode, `openCodeSdkEngine`, passed to `createRuntime` | 0.x, stable within 0.x |
-| `@stateforge-labs/harness-adapters/opencode/store` | the OpenCode store reader. It imports `node:sqlite`, which prints an `ExperimentalWarning` on Node 22 (checked on 22.23); the other subpaths never load it | 0.x, stable within 0.x |
+| `@stateforge-labs/harness-adapters/opencode/store` | the OpenCode store reader. Like `antigravity/store`, it imports `node:sqlite` and may emit an experimental warning on Node 22 | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/tui` | the TUI screen chrome | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/runtime` | `createRuntime`, `Harness`, credentials, policy, results, failures and the agent types | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/declaration` | `harnessDeclarations`, `declarationOf`, `declarationDigest`: what each harness can do, as plain data that loads nothing that runs | 0.x, stable within 0.x |
@@ -58,11 +62,31 @@ Pass an explicit object to test a module without touching the real environment.
 
 ## Interactive terminal sessions
 
-Use `interactiveArgv(id, task?)` from the package root for a supervised terminal. For example, `interactiveArgv("codex", "Review the diff")` returns `["codex", "--no-daemon", "--", "Review the diff"]`. Omitting the task opens the interactive prompt. Unknown IDs, blank tasks and NUL bytes are rejected.
+Available from 0.11.0. The package exports the executable map and argument builder from its root. The following example prepares four commands without starting a process.
 
-Pass the vector to a terminal host as separate arguments. Never concatenate it into a command string. Resolve the executable on the destination machine using a trusted search path, with the intended user's local profile and permissions. The helper only builds arguments. It never spawns, installs a CLI, changes credentials or loads a vendor SDK. A missing CLI or an unsupported option must fail on that machine. Codex requires a version with `--no-daemon` for local process ownership.
+```js
+import { HARNESS_BINARY, interactiveArgv } from "@stateforge-labs/harness-adapters"
 
-Tasks can be visible in process listings and terminal history. Keep secrets out of arguments. Supplying an initial task can start a model turn and consume quota. Only use tasks authorized by the operator.
+for (const id of Object.keys(HARNESS_BINARY)) {
+  const [executable, ...args] = interactiveArgv(id, "Review the diff")
+  console.log(id, executable, args)
+}
+```
+
+| `id` | Installed executable | Idle arguments | Arguments with a task |
+| --- | --- | --- | --- |
+| `claude` | `claude` | `[]` | `["--", task]` |
+| `codex` | `codex` | `["--no-daemon"]` | `["--no-daemon", "--", task]` |
+| `antigravity` | `agy` | `[]` | `["--prompt-interactive=" + task]` |
+| `opencode` | `opencode` | `[]` | `["--prompt=" + task]` |
+
+The helper returns a fresh array beginning with the executable name. Omit `task` for the idle form. Unknown IDs, blank tasks and NUL bytes raise `TypeError`. Codex needs a CLI version that accepts `--no-daemon` for local process ownership.
+
+1. On the destination, resolve the executable using the intended user's trusted `PATH`. Use the profile and working directory on that same machine. Stop if the executable or a required flag is unavailable.
+2. Pass the resolved executable and remaining arguments separately to the terminal host. Keep shell interpolation disabled. The helper never installs binaries, starts processes, reads credentials or imports a vendor SDK.
+3. Keep the host's terminal address. Check the process and any sign-in or workspace prompts before treating the agent as available. If a launch times out, locate the original terminal before retrying.
+
+An initial task can start a paid turn and appear in process listings or terminal history. Use an authorized task with no credentials or private data. Herdr MCP wraps this API in `herdr_terminal_run`. Its `launch-agents` skill handles destination selection and readiness. Conversation mail uses [Herdr SDK Core](https://github.com/stateforge-labs/herdr-sdk/blob/main/docs/api/core.md#agent-addressing-and-mailboxes).
 
 ## Credentials and policy
 
@@ -70,10 +94,10 @@ A headless run names its credential. The runtime never reads a credential from t
 
 | Mode | Harness | What it means |
 | --- | --- | --- |
-| `api-key` | Claude, Codex, OpenCode | a `secret(...)` value is injected for the run. Claude also takes a `baseUrl` |
-| `login-store` | Claude, Codex, OpenCode | the harness reuses its own sign-in. Claude's login store needs `acknowledgePolicy: true` |
+| `api-key` | Claude, Codex, OpenCode, Antigravity | Supply a `secret(...)` value. OpenCode also needs a `provider`. Consult the selected driver for endpoint overrides |
+| `login-store` | Claude, Codex, OpenCode, Antigravity | the harness reuses its own sign-in. Claude's login store needs `acknowledgePolicy: true` |
 | `token` | Claude | a bearer token, with `acknowledgePolicy: true` |
-| `cloud` | Claude | the harness's cloud provider settings |
+| `cloud` | Claude, Antigravity | Use the harness's provider settings. Antigravity accepts `selector: "adc"` |
 
 `runtime.policyNotice(harness, mode)` returns the notice a consumer shows before the mode is used. A run whose mode needs
 acknowledgement and is not acknowledged fails with `policy-not-acknowledged` before anything is spawned. `createRuntime({ allowedModes })`
@@ -109,14 +133,12 @@ returns `plan(...)`, to see the invocation without running it, and `stream(...)`
 
 ## Agent runs
 
-`runtime.agent(word, options)` returns an `Agent` whose `start(...)` runs the harness through its vendor SDK and returns a run: a stream of
-events and a `settled` result that never rejects. This release has the Claude Agent SDK engine (`@anthropic-ai/claude-agent-sdk` at
+`runtime.agent(word, options)` returns a `Result`. On success, `agent.start(...)` returns a run with a stream of events and a `settled` result. Antigravity's agent engine communicates with `agy` through stream JSON. Codex requires a supplied engine for this API. All four interactive commands remain available through `interactiveArgv`. This release has the Claude Agent SDK engine (`@anthropic-ai/claude-agent-sdk` at
 exactly 0.3.358, an optional peer dependency you add yourself, see Install). The SDK is loaded by a dynamic import at the first run, so
 importing the package never loads it; a run without it ends `unavailable` with a message that names the package and the version to add.
-A CLI agent run is refused as
-`unsupported` before anything starts. The OpenCode 2.5.1 engine is attached to the built-in `opencode` driver by default; pass
+Passing `engine: "cli"` to `runtime.agent` returns `unsupported` before anything starts. The OpenCode 2.5.1 engine is attached to the built-in `opencode` driver by default; pass
 `agentEngines: { opencode: openCodeSdkEngine({ installDir }) }` from `@stateforge-labs/harness-adapters/opencode/agent` to override
-the install directory or inject test seams. [docs/agent.md](docs/agent.md#opencode) says how to install OpenCode, which Node it needs, what differs and what is refused. The program below reads `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_BASE_URL`) from its own environment
+the install directory or inject test seams. [OpenCode setup](https://github.com/stateforge-labs/harness-kit/blob/main/packages/adapters/docs/agent.md#opencode) says how to install OpenCode, which Node it needs, what differs and what is refused. The program below reads `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_BASE_URL`) from its own environment
 and prints the answer; the library never reads a credential from the environment on its own.
 
 ```ts
@@ -216,55 +238,55 @@ says what each measurement shows and what was not established.
 CLI engine:
 
 <!-- cells:start -->
-| Capability | Claude | Codex | OpenCode |
-| --- | --- | --- | --- |
-| `effort` | supported | supported | unmeasured: 2.2.6 documents provider/model#variant in --model; is there an effort flag? |
-| `structured-output` | supported | supported | unsupported: not-implemented |
-| `sessions-delete` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `ephemeral` | supported | supported | emulated: every run leaves a session; session delete --standalone removes it in about 0.24 s after the run (opencode v2.2.6, 2026-11-09) |
-| `cost` | supported | unsupported: harness-limit | supported |
-| `settings-sources` | supported | supported | emulated: an empty OPENCODE_CONFIG_DIR replaces the global config directory and OPENCODE_DISABLE_PROJECT_CONFIG and OPENCODE_DISABLE_CLAUDE_CODE are set; an AGENTS.md marker in the global config was not obeyed, global plugins untested, auth stays in the data directory (opencode v2.2.6, 2026-11-09) |
-| `builtin-tools-off` | supported | emulated: read-only sandbox, --ignore-user-config and --disable features; apply_patch and MCP resource tools remain | emulated: permissions deny rules in OPENCODE_CONFIG_CONTENT hide read, edit, glob, grep, shell, subagent, webfetch, websearch, execute and question; the model still lists skill, experimental_image_generate, opencode_models, opencode_session_move, opencode_session_rename, opencode_worktree_create, opencode_worktree_list (opencode v2.2.6, 2026-11-09); whether those leftovers can run is untested |
-| `mcp-none` | supported | emulated: --ignore-user-config drops configured MCP servers; MCP resource tools remain | unmeasured: does a deny on the MCP resource tools plus an empty config directory leave no MCP server tool callable in a headless run? |
-| `mcp-allowlist` | supported | unsupported: engine-limit | unsupported: engine-limit |
-| `mcp-stdio` | supported | supported | unsupported: not-implemented |
-| `closed-env` | supported | unmeasured: does a closed environment with only CODEX_HOME and PATH keep a headless run working? | unmeasured: does a closed environment keep an OpenCode headless run working? |
-| `base-url` | supported | unmeasured: which config key or variable points a codex run at another base url? | unmeasured: which config key points an OpenCode run at another base url? |
-| `resume` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
-| `resume-checkpoint` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
-| `per-turn-usage` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
-| `unknown-tool-detection` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
-| `session-store` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? |
-| `max-budget` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `text-delta` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `tool-end` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| Capability | Claude | Codex | OpenCode | Antigravity |
+| --- | --- | --- | --- | --- |
+| `effort` | supported | supported | unmeasured: 2.2.6 documents provider/model#variant in --model; is there an effort flag? | supported |
+| `structured-output` | supported | supported | unsupported: not-implemented | supported |
+| `sessions-delete` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| `ephemeral` | supported | supported | emulated: every run leaves a session; session delete --standalone removes it in about 0.24 s after the run (opencode v2.2.6, 2026-11-09) | emulated: agy conversations clean --yes <id> deletes conversations/<id>.db and removes brain/<id>/ |
+| `cost` | supported | unsupported: harness-limit | supported | unsupported: harness-limit |
+| `settings-sources` | supported | supported | emulated: an empty OPENCODE_CONFIG_DIR replaces the global config directory and OPENCODE_DISABLE_PROJECT_CONFIG and OPENCODE_DISABLE_CLAUDE_CODE are set; an AGENTS.md marker in the global config was not obeyed, global plugins untested, auth stays in the data directory (opencode v2.2.6, 2026-11-09) | unsupported: harness-limit |
+| `builtin-tools-off` | supported | emulated: read-only sandbox, --ignore-user-config and --disable features; apply_patch and MCP resource tools remain | emulated: permissions deny rules in OPENCODE_CONFIG_CONTENT hide read, edit, glob, grep, shell, subagent, webfetch, websearch, execute and question; the model still lists skill, experimental_image_generate, opencode_models, opencode_session_move, opencode_session_rename, opencode_worktree_create, opencode_worktree_list (opencode v2.2.6, 2026-11-09); whether those leftovers can run is untested | unsupported: not-implemented |
+| `mcp-none` | supported | emulated: --ignore-user-config drops configured MCP servers; MCP resource tools remain | unmeasured: does a deny on the MCP resource tools plus an empty config directory leave no MCP server tool callable in a headless run? | unsupported: not-implemented |
+| `mcp-allowlist` | supported | unsupported: engine-limit | unsupported: engine-limit | unsupported: engine-limit |
+| `mcp-stdio` | supported | supported | unsupported: not-implemented | unsupported: not-implemented |
+| `closed-env` | supported | unmeasured: does a closed environment with only CODEX_HOME and PATH keep a headless run working? | unmeasured: does a closed environment keep an OpenCode headless run working? | supported |
+| `base-url` | supported | unmeasured: which config key or variable points a codex run at another base url? | unmeasured: which config key points an OpenCode run at another base url? | supported |
+| `resume` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? | supported |
+| `resume-checkpoint` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? | unsupported: not-implemented |
+| `per-turn-usage` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? | supported |
+| `unknown-tool-detection` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? | unsupported: not-implemented |
+| `session-store` | unsupported: not-implemented | unmeasured: has this harness been measured for the agent facet? | unmeasured: has this harness been measured for the agent facet? | unsupported: not-implemented |
+| `max-budget` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented | unsupported: harness-limit |
+| `text-delta` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| `tool-end` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
 <!-- cells:end -->
 
 SDK engine:
 
 <!-- sdk-cells:start -->
-| Capability | Claude | Codex | OpenCode |
-| --- | --- | --- | --- |
-| `effort` | supported | unsupported: not-implemented | supported |
-| `structured-output` | supported | unmeasured: has this harness been measured for the agent facet? | supported |
-| `sessions-delete` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `ephemeral` | supported | unsupported: harness-limit | supported |
-| `cost` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `settings-sources` | supported | unsupported: not-implemented | supported |
-| `builtin-tools-off` | supported | unsupported: not-implemented | supported |
-| `mcp-none` | supported | unsupported: not-implemented | supported |
-| `mcp-allowlist` | supported | unsupported: not-implemented | supported |
-| `mcp-stdio` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
-| `closed-env` | supported | unmeasured: does a closed environment keep a Codex SDK run working? | supported |
-| `base-url` | supported | unsupported: not-implemented | supported |
-| `resume` | supported | unmeasured: has this harness been measured for the agent facet? | supported |
-| `resume-checkpoint` | supported | unmeasured: has this harness been measured for the agent facet? | supported |
-| `per-turn-usage` | supported | unsupported: not-implemented | supported |
-| `unknown-tool-detection` | supported | unmeasured: one exec tool nests the other tools; can an unknown tool be told apart? | supported |
-| `session-store` | supported | unsupported: harness-limit | supported |
-| `max-budget` | supported | unsupported: not-implemented | unsupported: not-implemented |
-| `text-delta` | supported | unsupported: not-implemented | unmeasured: has the measuring script run this cell? |
-| `tool-end` | supported | unsupported: not-implemented | unmeasured: has the measuring script run this cell? |
+| Capability | Claude | Codex | OpenCode | Antigravity |
+| --- | --- | --- | --- | --- |
+| `effort` | supported | unsupported: not-implemented | supported | supported |
+| `structured-output` | supported | unmeasured: has this harness been measured for the agent facet? | supported | supported |
+| `sessions-delete` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| `ephemeral` | supported | unsupported: harness-limit | supported | emulated: agy conversations clean --yes <id> deletes conversations/<id>.db and removes brain/<id>/ |
+| `cost` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| `settings-sources` | supported | unsupported: not-implemented | supported | unsupported: harness-limit |
+| `builtin-tools-off` | supported | unsupported: not-implemented | supported | emulated: fail-closed PreToolUse hook denies all tools except call_mcp_tool (and finish when outputSchema is set); built-in tools remain listed in init.tools |
+| `mcp-none` | supported | unsupported: not-implemented | supported | emulated: empty mcp_config.json (mcpServers: {}) disables MCP servers and PreToolUse denies any call_mcp_tool |
+| `mcp-allowlist` | supported | unsupported: not-implemented | supported | emulated: run-scoped 0600 mcp_config.json mounts only requested endpoints with bearer headers and PreToolUse enforces (ServerName, ToolName) allowlists |
+| `mcp-stdio` | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented | unsupported: not-implemented |
+| `closed-env` | supported | unmeasured: does a closed environment keep a Codex SDK run working? | supported | supported |
+| `base-url` | supported | unsupported: not-implemented | supported | supported |
+| `resume` | supported | unmeasured: has this harness been measured for the agent facet? | supported | supported |
+| `resume-checkpoint` | supported | unmeasured: has this harness been measured for the agent facet? | supported | unsupported: not-implemented |
+| `per-turn-usage` | supported | unsupported: not-implemented | supported | supported |
+| `unknown-tool-detection` | supported | unmeasured: one exec tool nests the other tools; can an unknown tool be told apart? | supported | supported |
+| `session-store` | supported | unsupported: harness-limit | supported | supported |
+| `max-budget` | supported | unsupported: not-implemented | unsupported: not-implemented | unsupported: harness-limit |
+| `text-delta` | supported | unsupported: not-implemented | unmeasured: has the measuring script run this cell? | supported |
+| `tool-end` | supported | unsupported: not-implemented | unmeasured: has the measuring script run this cell? | supported |
 <!-- sdk-cells:end -->
 
 ## Errors
@@ -360,6 +382,8 @@ processes are signalled with it. `close()` waits for runs in flight before it re
 running harness.
 
 ## TUI screen chrome
+
+Use `tuiChrome("antigravity")` for Antigravity or import `ANTIGRAVITY_TUI_CHROME` from `@stateforge-labs/harness-adapters/antigravity`. The named constants below are exported by `/tui`.
 
 `@stateforge-labs/harness-adapters/tui` lists the lines each harness's interactive screen draws around the conversation: borders, the
 prompt, key hints, spinners and status footers. A screen reader strips them before it reads the text. Each harness has its own list,

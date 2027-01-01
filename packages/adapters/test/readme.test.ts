@@ -16,6 +16,7 @@ const COLUMNS: readonly (readonly [string, HarnessId])[] = [
   ["Claude", Harness.Claude],
   ["Codex", Harness.Codex],
   ["OpenCode", Harness.OpenCode],
+  ["Antigravity", Harness.Antigravity],
 ];
 const CELLS_START = "<!-- cells:start -->";
 const CELLS_END = "<!-- cells:end -->";

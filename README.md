@@ -1,27 +1,41 @@
 # harness-kit
 
-Hook events from Claude Code, Codex and OpenCode in one neutral form, with a middleware pipeline, a local hook server and the
-installers that connect each harness to it.
+Harness Kit supports Claude Code, Codex, Antigravity and OpenCode. Choose the package for the part of the session you own.
 
-| Package | What it ships | Runtime |
+| Goal | Package | Runtime |
 | --- | --- | --- |
-| [`@stateforge-labs/harness-hooks`](packages/hooks/README.md) | Library: neutral events and replies, per-harness decode and encode, the middleware pipeline, the command shim and the OpenCode plugin | Node 22 or later (`dist/`), or Bun (sources) |
-| [`@stateforge-labs/harness-hooks-server`](packages/hooks-server/README.md) | HTTP hook server (`POST /hook/<harness>`) and the installer that connects each harness to it | Bun 1.4.4 |
-
-Install the library from npm with `npm install @stateforge-labs/harness-hooks`. The server package is not published to npm; run it from the repository.
+| Build an interactive command, inspect a transcript or run a headless job | [`@stateforge-labs/harness-adapters`](packages/adapters/README.md) | Node 22.13+ or Bun |
+| Decode hook events and run middleware | [`@stateforge-labs/harness-hooks`](packages/hooks/README.md) | Node 22+ or Bun for the library |
+| Host `POST /hook/<harness>` and distribute hook clients | [`@stateforge-labs/harness-hooks-server`](packages/hooks-server/README.md) | Bun 1.4.4 from a checkout |
 
 ## Install
 
+For interactive terminal commands, install the adapters package. It depends on the hooks library. The four CLI programs are separate installations on the machine that will run the session.
+
 ```sh
-npm install @stateforge-labs/harness-hooks
+npm install @stateforge-labs/harness-adapters
 ```
+
+For hook processing alone, install `@stateforge-labs/harness-hooks`. To run the hook server or develop these packages, use Bun 1.4.4 as pinned in [mise.toml](mise.toml).
+
+## Start with a local profile
+
+```js
+import { HARNESS_BINARY, interactiveArgv } from "@stateforge-labs/harness-adapters"
+
+console.log(HARNESS_BINARY.antigravity) // agy
+console.log(interactiveArgv("codex"))   // ["codex", "--no-daemon"]
+```
+
+This example only prepares arguments. A terminal host such as [Herdr MCP](https://github.com/stateforge-labs/herdr-mcp) selects the destination, resolves its installed executable and starts the process with the local user's settings. The host owns the address, readiness checks and any message delivery. See [interactive terminal sessions](packages/adapters/README.md#interactive-terminal-sessions) for all four commands and [the architecture](docs/architecture.md#interactive-sessions) for the boundary between the libraries.
 
 ## Requirements
 
-- Bun 1.4.4 for development (pinned in [`mise.toml`](mise.toml)) and for `harness-hooks-server`.
-- Node 22 or later to run the built `harness-hooks` package from `dist/`.
+Use an interactive terminal and a configured local CLI for interactive launches. The headless and agent APIs have their own credential and engine requirements. The [agent guide](packages/adapters/docs/agent.md) lists the optional dependencies for those paths.
 
 ## Quick start
+
+The rest of this guide covers the hook pipeline and server. Interactive launches can run independently of the hook server.
 
 Clone the repository, then install and run the test suite:
 
@@ -48,10 +62,10 @@ Expected output, because the default pipeline adds no context and no decision to
 {}
 ```
 
-Start the hook server on loopback and send it the same payload:
+Start the hook server on loopback from the repository root. Run the curl command in a second terminal from the same directory.
 
 ```sh
-bun --filter @stateforge-labs/harness-hooks-server start
+bun run start
 curl -s -X POST -H 'content-type: application/json' \
   --data-binary @packages/hooks/fixtures/claude/PreToolUse/02-bash.json \
   http://127.0.0.1:8787/hook/claude
@@ -195,7 +209,7 @@ one-operator lab. The hooks-server to OHS leg has no login: hooks-server forward
 person's identity (the headers the gateway wrote) with the plain caller name `x-eng-internal-caller: hooks-server`, and sends no token, no
 `authorization` header and no static secret; `HOOK_POLICY_TOKEN` is refused at start. Details: [ADR 0006](docs/decisions/0006-the-server-distributes-its-own-clients-and-authentik-authenticates-every-caller.md).
 
-**Developer install.** From a checkout, build a bundle with `packages/hooks-server/scripts/build-install.ts --out <dir>` and run its `install.sh`, as on any machine (ADR 0008). `packages/hooks-server/scripts/install.ts` now only writes the local hooks-server user unit (`service`); `claude`, `codex` and `opencode` exit 1 and name `install.sh`. The
+**Developer install.** From a checkout, build a bundle with `packages/hooks-server/scripts/build-install.ts --out <dir>` and run its `install.sh`, as on any machine (ADR 0008). Use `packages/hooks-server/scripts/install.ts service` for the local user unit. Its per-harness subcommands exit 1. The bundled `install.sh --harness` accepts `claude`, `codex` and `opencode`. For Antigravity, use the [hook configuration helpers](packages/hooks/README.md#supported-harness-events) and `POST /hook/antigravity`. The
 [server README](packages/hooks-server/README.md) has its flags.
 
 ## Documentation

@@ -1,6 +1,6 @@
 # @stateforge-labs/harness-hooks-server
 
-An HTTP service that receives the hook events of Claude Code, Codex and OpenCode and answers each one in that harness's own format.
+An HTTP service that receives the hook events of Claude Code, Codex, Antigravity and OpenCode and answers each one in that harness's own format.
 It puts [`@stateforge-labs/harness-hooks`](https://github.com/stateforge-labs/harness-kit/blob/main/packages/hooks/README.md) behind `POST /hook/<harness>`. On each request it checks admission (a bearer
 token, or loopback only), writes one JSON line to the log, and runs the middleware modules you name in `HOOK_MIDDLEWARE`. It shuts down
 gracefully on SIGTERM and SIGINT.
@@ -24,7 +24,7 @@ MIT. See [LICENSE](../../LICENSE).
 
 ```sh
 bun run start
-PORT=0 HOOK_TOKEN=change-me bun src/server.ts
+PORT=0 bun run start
 ```
 
 On start the server prints the listening address, for example:
@@ -108,13 +108,13 @@ The installer reads `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `CODEX_HOME` for the
 | Server | 1 | The grace period ran out with requests still open (they were closed), or a second signal arrived while shutting down |
 | Server | 2 | Invalid configuration, or a `HOOK_MIDDLEWARE` module failed to load or has the wrong shape |
 | Installer (`scripts/install.ts`) | 0 | Printed or applied the configuration |
-| Installer | 1 | Usage error, an invalid `--url`, a file with different content that it will not overwrite, `claude`, `codex` or `opencode` (moved to `install.sh`), or a failed `systemctl --user` call |
+| Installer | 1 | Usage error, an invalid `--url`, a file with different content that it will not overwrite, a per-harness subcommand, or a failed `systemctl --user` call |
 
 ## Connect a harness
 
-Claude Code, Codex and OpenCode are connected by `install.sh`, from the install endpoint or from a bundle built with `scripts/build-install.ts`
-(ADR 0008): it wires the prebuilt `harness-hooks` command for every Claude Code and Codex event, and the OpenCode plugin. `scripts/install.ts claude|codex|opencode` no longer
-renders anything: it exits 1 and names `install.sh --harness <harness> --apply`. There are no `http` hooks.
+The server accepts `POST /hook/antigravity` through the default adapter registry. For Antigravity hook settings, see `antigravityHooksConfigPaths` and `mergeAntigravityHooksFile` in the [hooks library](https://github.com/stateforge-labs/harness-kit/blob/main/packages/hooks/README.md#supported-harness-events). Registering a hook and launching an interactive CLI are independent operations.
+
+The bundled `install.sh` accepts `--harness claude,codex,opencode` and wires the compiled command or plugin. Obtain it from the install endpoint or build a bundle with `scripts/build-install.ts`. The older `scripts/install.ts` exits 1 for each per-harness command. Despite its generic hint, `install.sh --harness antigravity` is unsupported by this bundle. Configure those hooks with the helpers above.
 
 What stays in `scripts/install.ts` is the local server unit, written only with `--apply`:
 
@@ -236,7 +236,7 @@ SCENARIO=agents10 mise exec k6@2.3.0 -- k6 run load/hook-load.js
 
 | Route | Answer |
 | --- | --- |
-| `POST /hook/<harness>` | The harness's response to the hook. `<harness>` is `claude`, `codex` or `opencode` |
+| `POST /hook/<harness>` | The harness's response to the hook. The default registry accepts `claude`, `codex`, `antigravity` and `opencode` |
 | `POST /hook` | The same as `POST /hook/claude` |
 | `GET /healthz` | Health check |
 | `GET /install/manifest?os=&arch=&claude=&codex=&opencode=` | The negotiated install manifest (JSON, `schema: 2`): the transport per harness and event, and the files for this client's platform. Needs `HOOK_INSTALL_DIR` |

@@ -4,8 +4,22 @@ This page spans the packages. Each package's own README says what it exports, it
 [`@stateforge-labs/harness-hooks`](../packages/hooks/README.md) (library), [`@stateforge-labs/harness-hooks-server`](../packages/hooks-server/README.md)
 (the HTTP service), [`@stateforge-labs/harness-adapters`](../packages/adapters/README.md) (the public package for harness knowledge that is not a hook). Paths below are from the repo root.
 
-One server receives the hook events of several coding-agent harnesses (Claude Code, Codex, OpenCode), checks what they send, logs
+One server receives the hook events of several coding-agent harnesses (Claude Code, Codex, Antigravity, OpenCode), checks what they send, logs
 metadata and answers with the harness's own response format. The core knows no harness; each harness is an adapter plugged into one port.
+
+## Interactive sessions
+
+Starting a terminal and handling a hook have separate entry points. The [interactive API](../packages/adapters/README.md#interactive-terminal-sessions) is a pure argument builder. It works without a hook endpoint.
+
+| Responsibility | Owner |
+| --- | --- |
+| Map the four harness IDs to executable names and interactive arguments | `packages/adapters/src/harness.ts` |
+| Select a machine, resolve the executable on its trusted path, supply local configuration and open the terminal | The terminal host, for example [Herdr MCP](https://github.com/stateforge-labs/herdr-mcp) |
+| Report readiness and manage the terminal address | The host and its terminal backend |
+| Bind one conversation to an inbox and process receipts | [Herdr SDK Core](https://github.com/stateforge-labs/herdr-sdk/blob/main/docs/api/core.md#agent-addressing-and-mailboxes) when the host opts in |
+| Decode hook payloads and encode replies | `packages/hooks/src/adapters/<harness>/` and the selected middleware |
+
+A terminal can contain several conversations. A host tracking individual conversations supplies their identities separately. The adapters carry no account directory, message queue or machine-specific configuration.
 
 ## Request path
 
@@ -69,7 +83,7 @@ Every event passes through a pipeline between decode and encode. A layer is `(ct
   default export a `Middleware` or an array of them; a module that fails to import, or exports anything else, is a start-up error naming the file (exit 2), never a silent skip. Module loading runs
   arbitrary code and is a service feature only .
 - **Same layer, every harness.** A layer returns a `NeutralReply`; each adapter encodes it by its own rules (the matrix below), so one
-  layer reaches all three harnesses. Tool names still differ per harness (`mcp__sf__submit` on Claude Code and Codex, `sf_submit` on
+  layer reaches the registered harnesses. Tool names still differ per harness (`mcp__sf__submit` on Claude Code and Codex, `sf_submit` on
   OpenCode), so a layer that matches tool names is built once per harness.
 
 ## Contract v1 (ADR 0001)
@@ -270,6 +284,10 @@ maintainers have not picked an OpenCode subagent model.
   that never fires looks the same as one that works. Only names seen firing are treated as verified (`session.compaction` stays
   registered but unseen). One hook failing to register does not stop the others, and without an event stream the hooks still work.
 
+### Antigravity notes
+
+The `antigravity` adapter maps six events. `SessionStart` and `Stop` cover session boundaries. `PreInvocation` and `PostInvocation` bracket an invocation, while `PreToolUse` and `PostToolUse` bracket a tool call. Consult the [generated schemas](../packages/hooks/schemas/antigravity/) and `packages/hooks/src/adapters/antigravity/output.ts` before interpreting a response.
+
 ### Validation never rejects
 
 A schema reports; it does not decide. A missing key, a wrong type or a value outside a closed set is written to the log
@@ -288,17 +306,20 @@ packages/adapters/src/
   index.ts          package root: cross-harness facts, adapterEnv, EnvVar
   env.ts            the only process.env reader (HOME, XDG_DATA_HOME, CODEX_HOME)
   constants.ts      path constants
+  harness.ts         shared executable map, interactive argument builder and transcript helpers
+  antigravity/index.ts  Antigravity CLI, transcript and tool facts (.../antigravity)
+  antigravity/store.ts  Antigravity store reader (.../antigravity/store)
   claude/index.ts   Claude Code module   (@stateforge-labs/harness-adapters/claude)
   codex/index.ts    Codex module         (.../codex)
   opencode/index.ts OpenCode module      (.../opencode)
   opencode/parts.ts  OpenCode parts and messages, in-flight tools, human text (.../opencode)
-  opencode/store.ts OpenCode store reader, the only node:sqlite importer (.../opencode/store)
-  tui/chrome.ts     TUI screen chrome per harness (.../tui): CLAUDE/CODEX/OPENCODE_TUI_CHROME, tuiChrome, isChromeLine
+  opencode/store.ts OpenCode store reader, also uses node:sqlite (.../opencode/store)
+  tui/chrome.ts     TUI screen chrome per harness (.../tui): CLAUDE/CODEX/OPENCODE/ANTIGRAVITY_TUI_CHROME, tuiChrome, isChromeLine
   tui/constants.ts  the chrome patterns
   tui/index.ts      re-exports the chrome module
 ```
 
-Each module is a subpath export, so a consumer that imports only one harness never loads another's code or `node:sqlite`.
+The `/opencode/store` and `/antigravity/store` subpaths import `node:sqlite`. Import the package root for the executable map and interactive arguments without loading those stores.
 
 The runtime (`@stateforge-labs/harness-adapters/runtime`) starts every harness process through an injected `ProcessRunner`, set by `RuntimeConfig.spawn`. The default, `nodeRunner` in `packages/adapters/src/driver/node-defaults.ts`, starts each process detached in its own process group, so a timeout or abort signals the whole group. Tests inject `fakeProcessRunner` instead, which replays scripted output without starting a process, so the driver logic runs with no harness installed.
 

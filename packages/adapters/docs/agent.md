@@ -1,11 +1,13 @@
 # The agent facet
 
-`runtime.agent(word, options)` returns a `Result<Agent, RunFailure>`. An `Agent` starts runs with `start(start)`; a run yields a stream of
-events and one settled result. An agent run goes through the vendor SDK engine of the harness. The CLI engine is never used for an agent run:
-an options object that asks for it (`engine: "cli"`, which the type does not allow) returns `unsupported` with `why: "agent-runs-use-the-sdk-engine"` before anything starts.
+Use `runtime.agent(word, options)` for programmatic agent turns. It returns a `Result<Agent, RunFailure>`. A successful agent starts runs with `start(start)` and each run yields events and one settled result. Asking for `engine: "cli"` on this API returns `unsupported` with `why: "agent-runs-use-the-sdk-engine"`.
+
+For an interactive terminal with a user's installed CLI and local profile, use [`interactiveArgv`](../README.md#interactive-terminal-sessions). For a one-shot invocation with explicit credentials and policy, use [the headless runtime](../README.md#quick-start). The agent API and interactive launches have different execution requirements.
+
+Antigravity exposes an agent engine using `agy` with stream JSON input and output. Its driver also supplies a separate headless CLI engine. The built-in Codex driver supports the headless and interactive paths. An agent run for Codex requires a supplied agent engine.
 
 The built-in SDK engines are Claude's, OpenCode's and Antigravity's. Claude runs through `@anthropic-ai/claude-agent-sdk` at exactly 0.3.358. The SDK is an optional peer
-dependency: the package does not install it, so a consumer that starts agent runs adds it with
+dependency. Consumers starting Claude Agent SDK runs add it with
 `bun add --exact @anthropic-ai/claude-agent-sdk@0.3.358` or `npm install --save-exact @anthropic-ai/claude-agent-sdk@0.3.358`. The package
 loads it with a dynamic import inside the first `start`, so importing the package, or using the one-shot `headless` facet, never loads it.
 When it cannot be loaded, the run ends `unavailable` with reason `spawn-failed` and a message that names the package and the version to

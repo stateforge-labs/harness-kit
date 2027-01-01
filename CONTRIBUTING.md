@@ -54,7 +54,7 @@ After a schema change, run `bun run gen` in `packages/hooks`, then review the re
   - `contract-v1-pipeline.test.ts`: per-layer timeouts and fault modes, deny-wins, fail-closed `handle()`, and `toolAllowlist`, in process.
   - `log-meta-keys.test.ts`: for every fixture, a handler's `meta` uses no reserved log field, and repeats a common field only with its value.
 - `packages/adapters/test/` checks the public package as it ships: `env.test.ts` (the environment defaults and overrides),
-  `boundaries.test.ts` (every `exports` target exists, and `default` points into `dist/` at the file the `bun` condition names),
+  `boundaries.test.ts` (every `exports` target exists, and `default` points into `dist/` at the file the `stateforge-source` condition names),
   `node-build.test.ts` (builds `dist/`, has Node import every subpath by name, and lists the `npm pack` contents: `dist/`, `src/`, the
   README and the license only). Each harness module adds its fixture-driven tests beside them.
 - `packages/hooks-server/test/` is end to end only. `test/e2e/harness.ts` spawns `bun src/server.ts`, and every test talks to it over
@@ -96,13 +96,14 @@ fixture was `captured` or `synthetic`, with where it came from.
 | `src/index.ts` | the package root: cross-harness facts and the environment helper |
 | `src/env.ts` | the only reader of `process.env` in the package (`adapterEnv`, `EnvVar`) |
 | `src/constants.ts` | path constants shared by the modules |
-| `src/<harness>/` | one module per harness (`claude/`, `codex/`, `opencode/`), each exported as `@stateforge-labs/harness-adapters/<harness>` |
-| `src/opencode/store.ts` | the OpenCode store reader, the only file that imports `node:sqlite`, exported as `.../opencode/store` |
+| `src/<harness>/` | one module per harness (`claude/`, `codex/`, `opencode/`, `antigravity/`), each exported as `@stateforge-labs/harness-adapters/<harness>` |
+| `src/harness.ts` | executable names, interactive arguments and transcript helpers for the four harnesses |
+| `src/opencode/store.ts` and `src/antigravity/store.ts` | the two `node:sqlite` readers, exported on their respective `/store` subpaths |
 | `src/tui/` | the TUI screen chrome, exported as `.../tui` |
 | `fixtures/<harness>/` | masked captures, see Captures and fixtures below |
 | `test/` | the package tests (see Tests) |
 
-Every subpath has its `bun` condition pointing at `src/` and its `default` condition at the matching file in `dist/`. `boundaries.test.ts`
+Every subpath has its `stateforge-source` condition pointing at `src/` and its `default` condition at the matching file in `dist/`. `boundaries.test.ts`
 keeps the two in step.
 
 ### Server layout (`packages/hooks-server`)
@@ -135,7 +136,7 @@ Captures carry the home path, user name and email of the machine they came from.
 ## Captures and fixtures (`packages/adapters/fixtures/`)
 
 The fixtures of `harness-adapters` are masked captures of real harness output: transcripts, rollouts, store rows, headless runs and
-TUI screens, one directory per harness (`claude/`, `codex/`, `opencode/`), each with a `provenance.json` that records the source
+TUI screens, one directory per harness (`claude/`, `codex/`, `opencode/`, `antigravity/`), each with a `provenance.json` that records the source
 (`local-capture`, `headless-run`, `tmux-capture` or `synthetic`), the harness version and the masker's commit.
 
 `tools/mask-captures.ts` builds them from a raw directory that stays outside the repository:

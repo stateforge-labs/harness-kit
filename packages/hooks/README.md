@@ -1,6 +1,6 @@
 # @stateforge-labs/harness-hooks
 
-Turns a hook payload from Claude Code, Codex or OpenCode into a neutral event, runs it through a middleware pipeline, and turns the
+Turns a hook payload from Claude Code, Codex, Antigravity or OpenCode into a neutral event, runs it through a middleware pipeline, and turns the
 neutral reply back into that harness's own response. The `./endpoint` subpath serves a pipeline over HTTP, on a TCP port or a unix
 socket. Nothing else in the shipped code needs Bun, so the same built `dist/` runs under Node and under Bun; the library writes no log.
 
@@ -153,11 +153,16 @@ and `.log.json` snapshots, live in the repository under [`packages/hooks/fixture
 
 ## Supported harness events
 
+Look up the adapter by its wire name, one of `claude`, `codex`, `antigravity` or `opencode`. These are also the keys in the default server's `/hook/<harness>` route. The executable name for Antigravity is `agy`. Its hook route is `/hook/antigravity`.
+
 | Harness | Events |
 | --- | --- |
 | Claude Code | every event in `schemas/claude/`, from `ConfigChange` to `WorktreeRemove` |
 | Codex | `PostModelRequest`, `PreToolUse`, `PostToolUse`, `SessionStart` and the others in `schemas/codex/` |
+| Antigravity | `SessionStart`, `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse` and `Stop` in `schemas/antigravity/` |
 | OpenCode | the events in `schemas/opencode/` (for example `tool.execute.before` and `session.prompt`) |
+
+Use `antigravityHooksConfigPaths(homeDir, workspaceDir?)` to locate the global and optional workspace files. Review the existing configuration before calling `mergeAntigravityHooksFile(file, hookName, spec)`. A `differs` result needs explicit review.
 
 Each event's JSON Schema is in `schemas/<harness>/<Event>.json`. The zod schema is the source of truth, and the JSON Schema is generated
 from it.
