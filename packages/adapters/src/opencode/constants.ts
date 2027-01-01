@@ -98,6 +98,7 @@ export const OpenCodeSql = {
 } as const;
 
 export const OpenCodeCli = {
+  Prompt: "--prompt",
   Binary: "opencode",
   Run: "run",
   Format: "--format",

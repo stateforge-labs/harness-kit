@@ -6,6 +6,7 @@ import {
   compactCommand,
   harnessBinary,
   harnessOfTranscriptPath,
+  interactiveArgv,
   sessionIdOfTranscriptPath,
   transcriptLocatorKey,
 } from "../src/harness.ts";
@@ -24,6 +25,19 @@ describe("harnessBinary", () => {
     expect(harnessBinary(Harness.Antigravity)).toBe("agy");
     expect(HARNESS_BINARY).toEqual({ claude: "claude", codex: "codex", opencode: "opencode", antigravity: "agy" });
   });
+});
+
+test("interactiveArgv keeps the local executable and a literal initial task in a supervised terminal", () => {
+  const text = "--help 'hello' $(echo test)\nnext";
+  for (const id of Object.values(Harness)) {
+    expect(interactiveArgv(id)).toEqual(id === Harness.Codex ? ["codex", "--no-daemon"] : [harnessBinary(id)]);
+  }
+  expect(interactiveArgv(Harness.Claude, text)).toEqual(["claude", "--", text]);
+  expect(interactiveArgv(Harness.Codex, text)).toEqual(["codex", "--no-daemon", "--", text]);
+  expect(interactiveArgv(Harness.OpenCode, text)).toEqual(["opencode", `--prompt=${text}`]);
+  expect(interactiveArgv(Harness.Antigravity, text)).toEqual(["agy", `--prompt-interactive=${text}`]);
+  for (const invalid of [" ", "a\0b"]) expect(() => interactiveArgv(Harness.Codex, invalid)).toThrow(TypeError);
+  expect(() => interactiveArgv("constructor" as never)).toThrow(TypeError);
 });
 
 describe("transcriptLocatorKey", () => {

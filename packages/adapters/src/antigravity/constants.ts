@@ -1,4 +1,5 @@
 export const AntigravityCli = {
+  PromptInteractive: "--prompt-interactive",
   Binary: "agy",
   Print: "--print",
   OutputFormat: "--output-format",

@@ -92,6 +92,7 @@ export const CodexInjected = {
 } as const;
 
 export const CodexCli = {
+  NoDaemon: "--no-daemon",
   Binary: "codex",
   Exec: "exec",
   Ephemeral: "--ephemeral",

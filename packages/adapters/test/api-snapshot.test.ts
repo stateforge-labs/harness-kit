@@ -6,7 +6,7 @@ const src = (rel: string): string => join(import.meta.dir, "..", "src", rel);
 describe("public export keys", () => {
   test("the root entry exports exactly the stable root names", async () => {
     const keys = Object.keys(await import(src("index.ts"))).sort();
-    expect(keys).toEqual(["EnvVar", "HARNESS_BINARY", "LocatorKey", "SlashCommand", "ToolClass", "TranscriptPath", "adapterEnv", "compactCommand", "harnessBinary", "harnessOfTranscriptPath", "sessionIdOfTranscriptPath", "toolClass", "toolTarget", "transcriptLocatorKey"]);
+    expect(keys).toEqual(["EnvVar", "HARNESS_BINARY", "LocatorKey", "SlashCommand", "ToolClass", "TranscriptPath", "adapterEnv", "compactCommand", "harnessBinary", "harnessOfTranscriptPath", "interactiveArgv", "sessionIdOfTranscriptPath", "toolClass", "toolTarget", "transcriptLocatorKey"]);
   });
 
   test("the runtime entry exports exactly the stable runtime names", async () => {

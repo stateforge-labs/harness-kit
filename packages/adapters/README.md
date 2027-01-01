@@ -56,6 +56,14 @@ Pass an explicit object to test a module without touching the real environment.
 | `@stateforge-labs/harness-adapters/text` | `unfenced` (strips one code fence around an answer) and `fitBytes` (keeps the newest lines that fit a byte budget) | 0.x, stable within 0.x |
 | `@stateforge-labs/harness-adapters/telemetry` | `RESOURCE_ATTRIBUTES_ENV`, `serializeJobAttribute`, `mergeResourceAttributes` and `withJobAttribute`, which add one job attribute to `OTEL_RESOURCE_ATTRIBUTES` in an environment object | experimental |
 
+## Interactive terminal sessions
+
+Use `interactiveArgv(id, task?)` from the package root for a supervised terminal. For example, `interactiveArgv("codex", "Review the diff")` returns `["codex", "--no-daemon", "--", "Review the diff"]`. Omitting the task opens the interactive prompt. Unknown IDs, blank tasks and NUL bytes are rejected.
+
+Pass the vector to a terminal host as separate arguments. Never concatenate it into a command string. Resolve the executable on the destination machine using a trusted search path, with the intended user's local profile and permissions. The helper only builds arguments. It never spawns, installs a CLI, changes credentials or loads a vendor SDK. A missing CLI or an unsupported option must fail on that machine. Codex requires a version with `--no-daemon` for local process ownership.
+
+Tasks can be visible in process listings and terminal history. Keep secrets out of arguments. Supplying an initial task can start a model turn and consume quota. Only use tasks authorized by the operator.
+
 ## Credentials and policy
 
 A headless run names its credential. The runtime never reads a credential from the environment on its own.
