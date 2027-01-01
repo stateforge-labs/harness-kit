@@ -7,6 +7,8 @@ and the project uses [Semantic Versioning](https://semver.org).
 
 ### `@stateforge-labs/harness-hooks-server` (private)
 
+- Added Antigravity installation, version negotiation, preview, refresh, rollback checks and safe removal of the managed entry in the global hooks file.
+
 - Added fast hooks (G13): the login agent forwards hooks (socket op `hook` on its unix socket, a kept-alive gateway connection; every Claude Code and Codex hook is the compiled command, ADR 0008; a cold first hook may wait up to 1 s for the login), `harness-hooks` is compiled for `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64` (darwin signed ad hoc) and served from the install bundle, and `GET /install/manifest(.txt)` picks the transport per harness and event from the capability matrix. A client on the binary path needs only `sh`, `curl`, `gzip` and a sha256 tool. Hook answers carry `Server-Timing`. The shim stays for other platforms and older harness versions. See `docs/plans/g13-fast-hook-client/`.
 
 - Added `HOOK_ADMISSION`, the identity header settings, `HOOK_CLAIMS` and `HOOK_BUDGET_MS`.
@@ -17,6 +19,20 @@ and the project uses [Semantic Versioning](https://semver.org).
 - Aligned the policy and usage contract with the policy service: gateway tool prefixes, skill-name guides, UUID uids, a `200` usage answer with a required `idempotency-key`, and fail-open on `404`, `403` and `422`.
 - Added the install bundle (`HOOK_INSTALL_DIR`, `GET`/`HEAD /install/<path>`), `scripts/build-install.ts` and `install/install.sh` (install, `--check`, `--refresh`, `--rollback`). The bundle is **not signed**: the gateway's Authentik check covers every download, and the manifest's sha256 and size values catch a corrupt one. A lower `serial` is refused unless `--allow-downgrade`. There is no `manifest.json.sig`, no `allowed_signers`, no `not_after` and no signing job in CI (ADR 0006).
 - Changed: the calls to the policy service forward the person's identity (`x-eng-uid`, `x-eng-user`, `x-eng-groups`, `x-eng-locale`) and name the service with `x-eng-internal-caller`; hooks-server has no login of its own and sends no `authorization` header and no `x-eng-internal-token`. `HOOK_POLICY_TOKEN` is removed: a set value stops the server at start (exit 2). `HOOK_ADMISSION=trusted-proxy` with `HOOK_TOKEN` also stops it. See ADR 0006.
+
+## harness-adapters 0.12.0 - 2027-01-01
+
+### `@stateforge-labs/harness-adapters`
+
+- Added `runtime.listHarnesses()` and `runtime.harness(id)` to discover operations, plan and submit interactive and query commands, classify tool names and use existing engine and credential APIs through one bound client.
+- Shared the argument builder with `interactiveArgv` and documented CLI coverage, session selectors and result scopes across the four drivers.
+
+## harness-hooks 0.7.0 - 2027-01-01
+
+### `@stateforge-labs/harness-hooks`
+
+- Recognize the additional Antigravity tool decision values and optional `PostToolUse.result`. Preserve the native failure response in the compiled and portable clients when offline policy is closed.
+- Hardened Antigravity hooks file handling for conflicting entries, links and safe updates.
 
 ## harness-adapters 0.11.0 - 2027-01-01
 

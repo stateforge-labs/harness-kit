@@ -1,13 +1,14 @@
 {
   "name": "@stateforge-labs/harness-hooks",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "type": "module",
-  "description": "Neutral hook events and replies, per-harness decode/encode for Claude Code, Codex and OpenCode, and the middleware pipeline.",
+  "description": "Neutral hook events and replies, per-harness decode/encode for Claude Code, Codex, OpenCode and Antigravity, and the middleware pipeline.",
   "license": "MIT",
   "keywords": [
     "claude-code",
     "codex",
     "opencode",
+    "antigravity",
     "hooks",
     "coding-agent",
     "middleware",
