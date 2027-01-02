@@ -3,6 +3,7 @@ import { AntigravityCli as cli } from "./constants.ts";
 import { listAgents, listModels, listSessions } from "./inventory.ts";
 
 export const ANTIGRAVITY_COMMANDS = commandProfile({
+  behaviors: { goal: { prefix: "/goal" }, swarm: { prefix: "/swarm", reserved: ["board"] } },
   options: ["task", "model", "effort", "agent", "project", "mode"],
   efforts: ["none", "low", "medium", "high", "xhigh", "max"],
   resume: true,

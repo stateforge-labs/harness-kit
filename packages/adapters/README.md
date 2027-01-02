@@ -87,6 +87,14 @@ try {
 - `client.headless(options)`, `client.agent(options)`, `client.credentialFrom(spec)`, `client.inspectCredentials()`, `client.policyNotice(mode)` and `client.promptLimit(engine)` use the same driver and policy as the runtime methods below. Check `client.capabilities` for engine-specific support. Interactive support alone says nothing about availability of an agent engine.
 - `client.tool(nativeName, input?)` labels observed events with `run_command`, `read_file`, `search_files`, `list_files`, `edit_file`, `write_file`, `apply_patch`, `web_search`, `web_fetch` or `spawn_agent`. It preserves the native name, the established class and a target when available. An unknown or ambiguous name yields `name: null`. Classification grants no permissions.
 
+From 0.13.0, use `client.descriptor.behaviors` to discover native commands for a running interactive session. Call `client.planPrompt("goal", "Finish the migration and verify the results")` to get a single line of terminal input. The client validates the objective and returns the text without starting a process. Verify the intended CLI is ready before submitting the text once. Check the session for acceptance before continuing. Setting a goal can replace an active goal. A running CLI may have different permissions or feature availability.
+
+| Behavior | Claude Code | Codex | OpenCode | Antigravity |
+| --- | --- | --- | --- | --- |
+| `goal` | [`/goal`](https://code.claude.com/docs/en/commands) | [`/goal`](https://developers.openai.com/codex/cli/slash-commands) | — | [`/goal`](https://antigravity.google/docs/commands/goal/) |
+| `swarm` | — | — | — | [`/swarm`](https://antigravity.google/docs/swarm/?tab=cli) |
+| `ultracode` | [`ultracode:`](https://code.claude.com/docs/en/workflows) | — | — | — |
+
 | Action | Claude Code | Codex | OpenCode | Antigravity |
 | --- | --- | --- | --- | --- |
 | `start`, `resume` | terminal | terminal | terminal | terminal |

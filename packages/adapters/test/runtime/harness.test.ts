@@ -55,6 +55,33 @@ test("selectors and first tasks stay positional, even with spaces and leading da
     .toEqual(["agy", "--project", "Two words", "--mode", "plan", "--conversation=123", "--prompt-interactive=--version"]);
 });
 
+test("interactive objectives use only the driver's native behaviors and never turn into controls", async () => {
+  const runtime = createRuntime({ source: {} });
+  const agy = runtime.harness("agy")!;
+  const claude = runtime.harness("claude")!;
+  const codex = runtime.harness("codex")!;
+  const opencode = runtime.harness("opencode")!;
+  expect(agy.descriptor.behaviors).toEqual(["goal", "swarm"]);
+  expect(claude.descriptor.behaviors).toEqual(["goal", "ultracode"]);
+  expect(codex.descriptor.behaviors).toEqual(["goal"]);
+  expect(opencode.descriptor.behaviors).toEqual([]);
+  for (const client of [agy, claude, codex]) {
+    expect(client.planPrompt("goal", " Verify Δ ")).toEqual({ ok: true, value: "/goal Verify Δ" });
+    for (const task of ["", "\rStop", "a\n/b", "go\u001b", "a\u2028b", " /goal again", "ultracode: task"]) {
+      expect(client.planPrompt("goal", task).ok).toBe(false);
+    }
+  }
+  expect(agy.planPrompt("swarm", "Review changes")).toMatchObject({ value: "/swarm Review changes" });
+  expect(claude.planPrompt("ultracode", "Plan")).toMatchObject({ value: "ultracode: Plan" });
+  expect(agy.planPrompt("swarm", "BOARD").ok).toBe(false);
+  expect(claude.planPrompt("goal", " Clear ").ok).toBe(false);
+  expect(codex.planPrompt("goal", "pause").ok).toBe(false);
+  expect(opencode.planPrompt("goal", "Plan")).toMatchObject({ failure: { kind: "unsupported" } });
+  expect(agy.planPrompt("constructor" as "goal", "Plan").ok).toBe(false);
+  await runtime[Symbol.asyncDispose]();
+  expect(agy.planPrompt("goal", "Plan")).toMatchObject({ failure: { kind: "closed" } });
+});
+
 test("the response scope distinguishes saved history, active processes and bundled models", async () => {
   await using runtime = createRuntime({ source: {} });
   const list = { action: "listSessions", limit: 5 } as const;

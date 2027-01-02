@@ -3,6 +3,7 @@ import { CodexCli as cli } from "./constants.ts";
 import { listModels } from "./inventory.ts";
 
 export const CODEX_COMMANDS = commandProfile({
+  behaviors: { goal: { prefix: "/goal", reserved: ["edit", "pause", "resume", "clear"] } },
   options: ["task", "model", "effort", "profile"],
   accepts: { profile: value => /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value) },
   efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],

@@ -2,6 +2,8 @@ import { deepFreeze } from "./profile.ts";
 import { fail, ok, type Result } from "./result.ts";
 
 export type SessionSelector = "latest" | { readonly id: string };
+export type HarnessBehavior = "goal" | "swarm" | "ultracode";
+type PromptBinding = { readonly prefix: string; readonly reserved?: readonly string[] };
 export type InteractiveOptions = {
   readonly task?: string;
   readonly model?: string;
@@ -49,6 +51,7 @@ type Query = {
 };
 
 export interface CommandProfile {
+  readonly behaviors?: Readonly<Partial<Record<HarnessBehavior, PromptBinding>>>;
   readonly options: readonly (keyof InteractiveOptions)[];
   readonly efforts: readonly string[];
   readonly resume: boolean;
@@ -99,6 +102,21 @@ export function dataFields(source: unknown): Record<string, unknown> | null {
 
 function text(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && !value.includes("\0");
+}
+
+export function planPrompt(
+  profile: CommandProfile | undefined, behavior: HarnessBehavior, objective: string,
+): Result<string, HarnessCommandFailure> {
+  const bindings = profile?.behaviors;
+  if (typeof behavior !== "string" || !bindings || !Object.hasOwn(bindings, behavior)) return fail({ kind: "unsupported" });
+  const binding = bindings[behavior];
+  if (!binding) return fail({ kind: "unsupported" });
+  if (!text(objective) || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(objective)) return fail({ kind: "invalid", field: "task" });
+  const task = objective.trim();
+  if (/^(?:\/|ultracode\s*:)/i.test(task) || binding.reserved?.includes(task.toLowerCase())) {
+    return fail({ kind: "invalid", field: "task" });
+  }
+  return ok(`${binding.prefix} ${task}`);
 }
 
 function valid(option: HarnessOption, value: unknown, profile: CommandProfile): boolean {

@@ -8,6 +8,10 @@ const SUBCOMMANDS = new Set([
 ]);
 
 export const CLAUDE_COMMANDS = commandProfile({
+  behaviors: {
+    goal: { prefix: "/goal", reserved: ["clear", "stop", "off", "reset", "none", "cancel"] },
+    ultracode: { prefix: "ultracode:" },
+  },
   options: ["task", "model", "effort", "agent", "mode"],
   accepts: { task: value => !SUBCOMMANDS.has(value.trim()) },
   efforts: ["low", "medium", "high", "xhigh", "max"],

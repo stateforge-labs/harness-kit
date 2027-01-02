@@ -1,6 +1,6 @@
 import type { Agent, AgentOptions } from "../agent/types.ts";
 import type { Capabilities, Engine } from "../core/capability.ts";
-import { operationsOf, planCommand, type HarnessAction, type HarnessCommand, type HarnessCommandFailure, type HarnessOperation, type HarnessRequest } from "../core/commands.ts";
+import { operationsOf, planCommand, planPrompt, type HarnessAction, type HarnessBehavior, type HarnessCommand, type HarnessCommandFailure, type HarnessOperation, type HarnessRequest } from "../core/commands.ts";
 import type { CredentialOf, CredentialSpec, PolicyNotice } from "../core/credential.ts";
 import { ToolClass } from "../constants.ts";
 import type { CommonToolName } from "../core/harness-facts.ts";
@@ -23,6 +23,7 @@ export interface HarnessDescriptor<I extends string = string> {
   readonly agent: boolean;
   readonly credentials: readonly string[];
   readonly efforts: readonly string[];
+  readonly behaviors: readonly HarnessBehavior[];
   readonly operations: readonly HarnessOperation[];
 }
 
@@ -40,6 +41,7 @@ export interface HarnessClient<I extends string = string> {
   tool(nativeName: string, input?: Readonly<Record<string, unknown>>): HarnessTool;
   supports(action: HarnessAction): boolean;
   plan(request: HarnessRequest): Result<HarnessCommand<I>, HarnessCommandFailure>;
+  planPrompt(behavior: HarnessBehavior, objective: string): Result<string, HarnessCommandFailure>;
   query(request: HarnessQuery, capture: (command: HarnessCommand<I>) => Promise<HarnessCapture>): Promise<Result<HarnessPage<I>, HarnessQueryFailure>>;
   execute<T>(request: HarnessRequest, submit: (command: HarnessCommand<I>) => Promise<T>): Promise<Result<T, HarnessCommandFailure>>;
   available(io: ProbeIo): Promise<Availability>;
@@ -65,6 +67,7 @@ export function bindHarness<H extends string>(
     agent: injected || driver.run.agent !== undefined,
     credentials: [...driver.credentials.modes],
     efforts: [...(commands?.efforts ?? [])],
+    behaviors: Object.keys(commands?.behaviors ?? {}) as HarnessBehavior[],
     operations: operationsOf(commands),
   });
   function plan(request: HarnessRequest): Result<HarnessCommand<H>, HarnessCommandFailure> {
@@ -84,6 +87,7 @@ export function bindHarness<H extends string>(
     }),
     supports: action => descriptor.operations.some(entry => entry.action === action),
     plan,
+    planPrompt: (behavior, objective) => closed() ? fail({ kind: "closed" }) : planPrompt(commands, behavior, objective),
     query: (request, capture) => queryInventory(commands, plan, request, capture),
     async execute<T>(request: HarnessRequest, submit: (command: HarnessCommand<H>) => Promise<T>): Promise<Result<T, HarnessCommandFailure>> {
       const planned = plan(request);

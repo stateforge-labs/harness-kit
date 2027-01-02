@@ -75,7 +75,7 @@ export type { CommonToolName } from "../core/harness-facts.ts";
 export type { HarnessCapture, HarnessPage, HarnessQuery, HarnessQueryFailure } from "../driver/inventory.ts";
 export type { HarnessClient, HarnessDescriptor, HarnessTool } from "../driver/client.ts";
 export type {
-  CommandProfile, HarnessAction, HarnessCommand, HarnessCommandFailure, HarnessOperation, HarnessOption,
+  CommandProfile, HarnessAction, HarnessBehavior, HarnessCommand, HarnessCommandFailure, HarnessOperation, HarnessOption,
   HarnessRequest, InventoryAction, InteractiveOptions, InteractiveRequest, QueryAction, SessionSelector,
 } from "../core/commands.ts";
 export { AgentEventKind, AgentTree, AgentWhy, HookPoint } from "../agent/index.ts";
